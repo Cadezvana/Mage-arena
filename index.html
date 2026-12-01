@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Mage Arena</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="app"></div>
+
+    <div id="crosshair"></div>
+
+    <div id="help">
+      <h1>Mage Arena</h1>
+      <ul>
+        <li><b>Click</b> to look around (WASD to move)</li>
+        <li><b>Shift</b> to open your chant</li>
+        <li><b>Enter</b> new line · <b>Esc</b> cancel</li>
+        <li>Type <i>"I cast fireball"</i> to cast (also <i>water</i>, <i>air</i>, <i>earth</i>)</li>
+        <li><b>Left click</b> to fire the held spell</li>
+      </ul>
+    </div>
+
+    <div id="status">
+      <div id="held"></div>
+      <div id="score"></div>
+    </div>
+
+    <div id="msg"></div>
+
+    <div id="start">Click to play</div>
+
+    <div id="chant-panel" hidden>
+      <div class="title">Chant</div>
+      <textarea
+        id="chant"
+        rows="5"
+        spellcheck="false"
+        autocomplete="off"
+        placeholder='Chant your spell, e.g. "Ember bright and flame so high / the dragon wakes, I cast fireball"'
+      ></textarea>
+      <div id="preview"></div>
+      <div class="hint">
+        Enter: new line · Auto-casts when you finish "cast fireball / water / air / earth" ·
+        Ctrl+Enter: cast now · Esc: cancel
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
