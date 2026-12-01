@@ -1,0 +1,613 @@
+/**
+ * MAGE ARENA — elemental skill tree engine.
+ *
+ * Pure progression logic: no DOM, no three.js. Everything here can be unit
+ * tested, and the same code backs the in-game tree, the HUD readouts and the
+ * chant resolver.
+ *
+ * Vocabulary
+ *  - element   one of the six schools (fire, water, earth, air, light, dark)
+ *  - branch    a themed avenue inside a school (4 per school)
+ *  - node      one unlockable ability, passive, ultimate or transformation
+ *  - pair      two schools combined — 15 unordered pairs across the six
+ *  - fusion    a node owned by a pair rather than a school
+ *  - mastery   0..10 progress inside a school, earned by casting
+ */
+
+export const ELEMENTS = ['fire', 'water', 'earth', 'air', 'light', 'dark'];
+
+export const ELEMENT_META = {
+  fire: {
+    name: 'Fire',
+    epithet: 'Destruction',
+    glyph: '△',
+    blurb: 'Combustion, detonation, and the refusal to stop burning.',
+    css: '#ff7a3c',
+    glow: 'rgba(255,106,42,0.55)',
+    core: 'damage',
+  },
+  water: {
+    name: 'Water',
+    epithet: 'Control',
+    glyph: '▽',
+    blurb: 'Pressure, ice, and the quiet authority of a rising tide.',
+    css: '#3ec6ff',
+    glow: 'rgba(53,184,255,0.55)',
+    core: 'control',
+  },
+  earth: {
+    name: 'Earth',
+    epithet: 'Endurance',
+    glyph: '⬡',
+    blurb: 'Stone, mineral, and the ground that refuses to be moved.',
+    css: '#c08d54',
+    glow: 'rgba(192,141,84,0.55)',
+    core: 'defence',
+  },
+  air: {
+    name: 'Air',
+    epithet: 'Momentum',
+    glyph: '◇',
+    blurb: 'Wind, arc, and the speed to arrive before the thought.',
+    css: '#aef4ff',
+    glow: 'rgba(174,244,255,0.55)',
+    core: 'mobility',
+  },
+  light: {
+    name: 'Light',
+    epithet: 'Consecration',
+    glyph: '✶',
+    blurb: 'Purification, wards, and the healing that costs you nothing.',
+    css: '#ffe9a8',
+    glow: 'rgba(255,233,168,0.55)',
+    core: 'support',
+  },
+  dark: {
+    name: 'Dark',
+    epithet: 'Corruption',
+    glyph: '◑',
+    blurb: 'Hexes, shadows, and the life you take from someone else.',
+    css: '#b48cff',
+    glow: 'rgba(180,140,255,0.55)',
+    core: 'attrition',
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Tiers
+// ---------------------------------------------------------------------------
+
+export const TIERS = {
+  basic: { key: 'basic', label: 'Basic', nodeCost: 1, mastery: 0, order: 0 },
+  intermediate: { key: 'intermediate', label: 'Intermediate', nodeCost: 2, mastery: 2, order: 1 },
+  advanced: { key: 'advanced', label: 'Advanced', nodeCost: 3, mastery: 4, order: 2 },
+  master: { key: 'master', label: 'Master', nodeCost: 4, mastery: 6, order: 3 },
+  ultimate: { key: 'ultimate', label: 'Ultimate', nodeCost: 5, mastery: 8, order: 4 },
+  transformation: { key: 'transformation', label: 'Transformation', nodeCost: 6, mastery: 9, order: 5 },
+};
+
+export const NODE_TYPES = {
+  active: { label: 'Active', symbol: '◆' },
+  passive: { label: 'Passive', symbol: '●' },
+  ultimate: { label: 'Ultimate', symbol: '★' },
+  transformation: { label: 'Transformation', symbol: '✹' },
+};
+
+// ---------------------------------------------------------------------------
+// Mastery curve
+// ---------------------------------------------------------------------------
+
+export const MAX_MASTERY = 10;
+
+/** XP needed to step from `level` to `level + 1`. */
+export function masteryStepCost(level) {
+  return Math.round(120 * Math.pow(level + 1, 1.55));
+}
+
+/** Total XP needed to reach `level` from zero. */
+export function masteryTotalCost(level) {
+  let total = 0;
+  for (let i = 0; i < level; i++) total += masteryStepCost(i);
+  return total;
+}
+
+/** Skill points granted for reaching `level` in a school. */
+function pointsForLevel(level) {
+  // 1 point at levels 1–3, 2 at 4–6, 3 at 7–9, 4 at 10.
+  return level >= 10 ? 4 : level >= 7 ? 3 : level >= 4 ? 2 : 1;
+}
+
+// ---------------------------------------------------------------------------
+// Fusion staging
+// ---------------------------------------------------------------------------
+
+export const FUSION_STAGES = [
+  { stage: 0, key: 'unbound', label: 'Unbound', note: 'Neither school is attuned.' },
+  { stage: 1, key: 'mastery', label: 'Basic Mastery', note: 'Both schools attuned to mastery 3 — the pair becomes visible.' },
+  { stage: 2, key: 'discovery', label: 'Compatibility', note: 'Mastery 5 and four nodes in each school — the first hybrid opens (2 points).' },
+  { stage: 3, key: 'basic', label: 'Basic Fusion', note: 'One hybrid bound — the rest of the cluster opens.' },
+  { stage: 4, key: 'advanced', label: 'Advanced Fusion', note: 'An advanced hybrid bound — master and ultimate open.' },
+  { stage: 5, key: 'hybrid', label: 'Hybrid Mastery', note: 'Every hybrid in the pair bound at mastery 8.' },
+];
+
+export const PAIR_STAGE_REQUIREMENTS = {
+  discovery: { mastery: 5, nodesPerSchool: 4 },
+  fusion: { mastery: 3 },
+  advanced: { mastery: 6 },
+  hybrid: { mastery: 8 },
+};
+
+// ---------------------------------------------------------------------------
+// Flat index
+// ---------------------------------------------------------------------------
+
+/**
+ * Build a flat, id-keyed index over a tree definition.
+ * The result is immutable and shared by every subsystem.
+ */
+export function indexTree(tree) {
+  const nodes = new Map();
+  const byElement = new Map();
+  const pairs = new Map();
+
+  for (const school of tree.schools) {
+    byElement.set(school.id, school);
+    for (const branch of school.branches) {
+      for (const node of branch.nodes) {
+        nodes.set(node.id, { ...node, element: school.id, branch: branch.id, kind: 'node' });
+      }
+    }
+    for (const node of school.capstones) {
+      nodes.set(node.id, { ...node, element: school.id, branch: 'capstone', kind: 'capstone' });
+    }
+  }
+
+  for (const pair of tree.fusions) {
+    pairs.set(pair.id, pair);
+    for (const node of pair.nodes) {
+      nodes.set(node.id, {
+        ...node,
+        element: null,
+        pair: pair.id,
+        kind: 'fusion',
+        tiers: pair.elements,
+      });
+    }
+  }
+
+  for (const secret of tree.secrets) {
+    nodes.set(secret.id, { ...secret, element: secret.element || null, kind: 'secret' });
+  }
+
+  return { nodes, byElement, pairs, tree };
+}
+
+/** All nodes belonging to one school, in tier then branch order. */
+export function schoolNodes(index, elementId) {
+  const out = [];
+  for (const node of index.nodes.values()) {
+    if (node.element === elementId) out.push(node);
+  }
+  return out.sort(
+    (a, b) =>
+      TIERS[a.tier].order - TIERS[b.tier].order ||
+      a.branch.localeCompare(b.branch) ||
+      a.name.localeCompare(b.name),
+  );
+}
+
+/** The 15 unordered pairs across six schools. */
+export function allPairs() {
+  const out = [];
+  for (let i = 0; i < ELEMENTS.length; i++) {
+    for (let j = i + 1; j < ELEMENTS.length; j++) {
+      out.push({ id: pairId(ELEMENTS[i], ELEMENTS[j]), elements: [ELEMENTS[i], ELEMENTS[j]] });
+    }
+  }
+  return out;
+}
+
+export function pairId(a, b) {
+  return [a, b].sort().join('+');
+}
+
+// ---------------------------------------------------------------------------
+// Progression
+// ---------------------------------------------------------------------------
+
+const SAVE_KEY = 'mage-arena.skills.v1';
+
+function blankProgression() {
+  const mastery = {};
+  for (const el of ELEMENTS) mastery[el] = { xp: 0, level: 0 };
+  return {
+    version: 1,
+    points: 6, // a small starting purse so the first choices are real choices
+    spent: 0,
+    unlocked: [],
+    ranks: {},
+    mastery,
+    casts: 0,
+    secretsFound: [],
+    seen: [],
+  };
+}
+
+export function createProgression({ tree, storage = null, startingPoints = 6 } = {}) {
+  const index = tree.__index || indexTree(tree);
+  const state = blankProgression();
+  state.points = startingPoints;
+
+  // ------------------------------------------------------------------ load
+  if (storage) {
+    try {
+      const raw = storage.getItem(SAVE_KEY);
+      if (raw) {
+        const saved = JSON.parse(raw);
+        const known = new Set(index.nodes.keys());
+        if (Array.isArray(saved.unlocked)) {
+          state.unlocked = saved.unlocked.filter((id) => known.has(id));
+        }
+        if (saved.ranks && typeof saved.ranks === 'object') state.ranks = saved.ranks;
+        if (Number.isFinite(saved.points)) state.points = Math.max(0, saved.points);
+        if (Number.isFinite(saved.spent)) state.spent = saved.spent;
+        if (Number.isFinite(saved.casts)) state.casts = saved.casts;
+        if (Array.isArray(saved.secretsFound)) state.secretsFound = saved.secretsFound;
+        if (Array.isArray(saved.seen)) state.seen = saved.seen;
+        for (const el of ELEMENTS) {
+          const m = saved.mastery && saved.mastery[el];
+          if (m && Number.isFinite(m.xp)) {
+            state.mastery[el] = { xp: m.xp, level: clampLevel(m.level || 0) };
+          }
+        }
+      }
+    } catch {
+      /* corrupt save: fall back to a fresh progression */
+    }
+  }
+
+  const unlocked = new Set(state.unlocked);
+
+  function persist() {
+    if (!storage) return;
+    state.unlocked = [...unlocked];
+    try {
+      storage.setItem(SAVE_KEY, JSON.stringify(state));
+    } catch {
+      /* ignore quota / private mode */
+    }
+  }
+
+  // ---------------------------------------------------------------- queries
+  function masteryOf(el) {
+    return state.mastery[el] ? state.mastery[el].level : 0;
+  }
+
+  function node(id) {
+    return index.nodes.get(id) || null;
+  }
+
+  function isUnlocked(id) {
+    return unlocked.has(id);
+  }
+
+  function rankOf(id) {
+    return state.ranks[id] || (unlocked.has(id) ? 1 : 0);
+  }
+
+  function unlockedIn(elementId) {
+    let n = 0;
+    for (const id of unlocked) {
+      const nd = index.nodes.get(id);
+      if (!nd) continue;
+      if (nd.element === elementId) n++;
+      else if (nd.kind === 'fusion' && nd.tiers && nd.tiers.includes(elementId)) n++;
+    }
+    return n;
+  }
+
+  /** Every reason a node cannot be taken right now. Empty means available. */
+  function checkUnlock(id) {
+    const nd = node(id);
+    if (!nd) return { ok: false, reason: 'unknown', blockers: ['Unknown node.'] };
+
+    const blockers = [];
+    const cost = nodeCost(nd);
+
+    if (unlocked.has(id)) blockers.push('Already bound.');
+
+    // Prerequisites ------------------------------------------------------
+    for (const req of nd.requires || []) {
+      if (!unlocked.has(req)) {
+        const r = index.nodes.get(req);
+        blockers.push(`Requires ${r ? r.name : req}.`);
+      }
+    }
+
+    // School mastery -----------------------------------------------------
+    const masteryNeeded = nd.mastery ?? TIERS[nd.tier].mastery;
+    const schools = nd.kind === 'fusion' ? nd.tiers : nd.element ? [nd.element] : [];
+    for (const el of schools) {
+      const have = masteryOf(el);
+      if (have < masteryNeeded) {
+        blockers.push(`${ELEMENT_META[el].name} mastery ${masteryNeeded} (have ${have}).`);
+      }
+    }
+
+    // Pair stage gating ---------------------------------------------------
+    if (nd.kind === 'fusion' && nd.requiresPairStage) {
+      const pair = index.pairs.get(nd.pair);
+      const stage = pairStage(pair.id);
+      const needed = nd.requiresPairStage;
+      if (stage < needed) {
+        blockers.push(`Fusion stage ${FUSION_STAGES[needed].label} (at ${FUSION_STAGES[stage].label}).`);
+      }
+    }
+
+    // Secrets --------------------------------------------------------------
+    if (nd.kind === 'secret' && nd.condition && !nd.condition(state, { masteryOf, isUnlocked })) {
+      blockers.push(nd.hint || 'Conditions not met.');
+    }
+
+    if (state.points < cost) blockers.push(`Needs ${cost} skill points (have ${state.points}).`);
+
+    return { ok: blockers.length === 0, cost, blockers };
+  }
+
+  function nodeCost(nd) {
+    if (nd.kind === 'fusion') {
+      // Hybrids sit between the two parent tiers.
+      return (TIERS[nd.tier].nodeCost || 1) + 1;
+    }
+    return nd.cost ?? TIERS[nd.tier].nodeCost;
+  }
+
+  // ------------------------------------------------------------------ write
+  function unlock(id) {
+    const check = checkUnlock(id);
+    if (!check.ok) return { ok: false, ...check };
+
+    state.points -= check.cost;
+    state.spent += check.cost;
+    unlocked.add(id);
+    state.ranks[id] = 1;
+    if (node(id).kind === 'secret') state.secretsFound.push(id);
+    persist();
+    return { ok: true, node: node(id), cost: check.cost };
+  }
+
+  function reset() {
+    const fresh = blankProgression();
+    fresh.points = startingPoints;
+    Object.assign(state, fresh);
+    unlocked.clear();
+    persist();
+    return { ok: true };
+  }
+
+  // ---------------------------------------------------------------- mastery
+  /** Award XP to a school; returns the levels gained this call. */
+  function grantXp(el, amount) {
+    if (!(el in state.mastery) || amount <= 0) return { levels: 0, points: 0 };
+    const m = state.mastery[el];
+    m.xp += amount;
+    let gainedLevels = 0;
+    let gainedPoints = 0;
+    while (m.level < MAX_MASTERY && m.xp >= masteryTotalCost(m.level + 1)) {
+      m.level += 1;
+      gainedLevels += 1;
+      const p = pointsForLevel(m.level);
+      gainedPoints += p;
+      state.points += p;
+    }
+    if (gainedLevels) persist();
+    return { levels: gainedLevels, points: gainedPoints, level: m.level };
+  }
+
+  function masteryProgress(el) {
+    const m = state.mastery[el];
+    if (!m) return { level: 0, into: 0, need: masteryStepCost(0), ratio: 0 };
+    if (m.level >= MAX_MASTERY) return { level: MAX_MASTERY, into: 0, need: 0, ratio: 1 };
+    const base = masteryTotalCost(m.level);
+    const need = masteryStepCost(m.level);
+    const into = m.xp - base;
+    return { level: m.level, into, need, ratio: Math.max(0, Math.min(1, into / need)) };
+  }
+
+  // ----------------------------------------------------------------- fusion
+  function pairStage(pairIdVal) {
+    const pair = index.pairs.get(pairIdVal);
+    if (!pair) return 0;
+    const [a, b] = pair.elements;
+    const ma = masteryOf(a);
+    const mb = masteryOf(b);
+
+    if (ma < 3 || mb < 3) return 0;
+
+    const req = PAIR_STAGE_REQUIREMENTS;
+    const fusionNodes = pair.nodes;
+    const bound = fusionNodes.filter((n) => unlocked.has(n.id));
+    const advancedBound = bound.some((n) => n.tier === 'advanced' || n.tier === 'master');
+
+    if (bound.length === fusionNodes.length && fusionNodes.length > 0 && ma >= req.hybrid.mastery && mb >= req.hybrid.mastery) {
+      return 5;
+    }
+    if (advancedBound) return 4;
+    if (bound.length > 0) return 3;
+    if (ma >= req.discovery.mastery && mb >= req.discovery.mastery) {
+      const need = req.discovery.nodesPerSchool;
+      if (unlockedIn(a) >= need && unlockedIn(b) >= need) return 2;
+    }
+    return 1;
+  }
+
+  /** Every pair with its current stage, most advanced first. */
+  function pairProgress() {
+    return allPairs()
+      .map((p) => ({ ...p, stage: pairStage(p.id), meta: index.pairs.get(p.id) }))
+      .sort((x, y) => y.stage - x.stage || x.id.localeCompare(y.id));
+  }
+
+  // --------------------------------------------------------------- passives
+  /** Aggregate every passive bonus the player currently owns. */
+  function passives() {
+    const acc = {
+      damage: 1,
+      manaCost: 1,
+      cooldown: 1,
+      range: 1,
+      aoe: 1,
+      duration: 1,
+      crit: 0,
+      lifesteal: 0,
+      healPower: 1,
+      moveSpeed: 1,
+      manaRegen: 1,
+      burn: 0,
+      statusPower: 1,
+    };
+    for (const id of unlocked) {
+      const nd = index.nodes.get(id);
+      if (!nd || !nd.passive) continue;
+      for (const [k, v] of Object.entries(nd.passive)) {
+        if (k in acc) {
+          // Multiplicative for ratios, additive for flat odds.
+          if (k === 'crit' || k === 'lifesteal' || k === 'burn') acc[k] += v;
+          else acc[k] *= v;
+        }
+      }
+    }
+    // School mastery is itself a soft passive: +1.5% damage per level.
+    let masteryDamage = 0;
+    for (const el of ELEMENTS) masteryDamage += masteryOf(el) * 0.015;
+    acc.damage *= 1 + masteryDamage;
+    return acc;
+  }
+
+  /** Active abilities the player can currently invoke, with resolved numbers. */
+  function abilities() {
+    const p = passives();
+    const out = [];
+    for (const id of unlocked) {
+      const nd = index.nodes.get(id);
+      if (!nd || !nd.effect) continue;
+      if (nd.type !== 'active' && nd.type !== 'ultimate' && nd.type !== 'transformation') continue;
+      out.push({
+        id,
+        name: nd.name,
+        element: nd.element || (nd.tiers ? nd.tiers[0] : 'arcane'),
+        tier: nd.tier,
+        ...nd.effect,
+        damage: nd.effect.damage != null ? Math.round(nd.effect.damage * p.damage) : null,
+        mana: nd.effect.mana != null ? Math.round(nd.effect.mana * p.manaCost) : null,
+        cooldown: nd.effect.cooldown != null ? +(nd.effect.cooldown * p.cooldown).toFixed(2) : null,
+        range: nd.effect.range != null ? Math.round(nd.effect.range * p.range) : null,
+        radius: nd.effect.radius != null ? +(nd.effect.radius * p.aoe).toFixed(1) : null,
+      });
+    }
+    return out;
+  }
+
+  /** Secrets whose conditions have quietly come true. */
+  function discoverableSecrets() {
+    const out = [];
+    for (const secret of index.tree.secrets) {
+      if (unlocked.has(secret.id)) continue;
+      if (!secret.condition) continue;
+      if (secret.condition(state, { masteryOf, isUnlocked })) out.push(secret);
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------------------ builds
+  /** Classify the current spread into a named build archetype. */
+  function buildIdentity() {
+    const levels = ELEMENTS.map((el) => ({ el, level: masteryOf(el), xp: state.mastery[el].xp }));
+    // A school counts as "touched" once any xp is in it, so the label updates
+    // on the first cast rather than several casts later.
+    const touched = levels.filter((l) => l.level > 0 || l.xp > 0);
+    const active = touched.slice().sort((a, b) => b.level - a.level || b.xp - a.xp);
+    const light = masteryOf('light');
+    const dark = masteryOf('dark');
+    const fusionBound = [...unlocked].filter((id) => index.nodes.get(id)?.kind === 'fusion').length;
+
+    if (!active.length) return { key: 'unattuned', label: 'Unattuned', note: 'Cast anything to begin.' };
+    const strong = active.filter((l) => l.level >= 3);
+    if (fusionBound >= 12 && strong.length >= 3) {
+      return { key: 'omnimage', label: 'Omnimage', note: 'Every road at once.' };
+    }
+    if (fusionBound >= 6 && strong.length >= 2) {
+      return { key: 'hybrid', label: 'Hybrid Weaver', note: 'Strength lies between schools.' };
+    }
+    if (light >= 6 && dark >= 6) {
+      return { key: 'twilight', label: 'Twilight Adept', note: 'Light and Dark held together.' };
+    }
+    if (strong.length >= 4) return { key: 'multi', label: 'Multi-Elementalist', note: 'Four or more schools answer.' };
+    if (strong.length === 3) return { key: 'triple', label: 'Triple-Threat', note: 'Three schools answer at once.' };
+    if (strong.length === 2) return { key: 'dual', label: 'Dual Adept', note: 'A pair, polished.' };
+    if (strong.length === 1) return { key: 'pure', label: 'Devoted', note: `${ELEMENT_META[strong[0].el].name} above all.` };
+    if (active.length === 1) {
+      return { key: 'attuned', label: `${ELEMENT_META[active[0].el].name} Attuned`, note: 'One school answering so far.' };
+    }
+    if (active.length > 1) {
+      return { key: 'dabbler', label: 'Dabbler', note: `${active.length} schools touched, none mastered.` };
+    }
+    return { key: 'seeker', label: 'Seeker', note: 'Still choosing a path.' };
+  }
+
+  return {
+    // state
+    get points() {
+      return state.points;
+    },
+    get spent() {
+      return state.spent;
+    },
+    get casts() {
+      return state.casts;
+    },
+    unlocked: () => [...unlocked],
+    setCasts(n) {
+      state.casts = n;
+    },
+
+    // queries
+    node,
+    index,
+    isUnlocked,
+    rankOf,
+    masteryOf,
+    masteryProgress,
+    unlockedIn,
+    checkUnlock,
+    nodeCost,
+    passives,
+    abilities,
+    pairStage,
+    pairProgress,
+    discoverableSecrets,
+    buildIdentity,
+    secretsFound: () => [...state.secretsFound],
+
+    // writes
+    unlock,
+    reset,
+    grantXp,
+
+    /** Record a cast; awards mastery XP for the chanted element. */
+    recordCast(elementId, power = 1) {
+      state.casts += 1;
+      const xp = Math.round(14 + power * 11);
+      const res = grantXp(elementId, xp);
+      persist();
+      return res;
+    },
+
+    /** Save without changing anything (after external tweaks). */
+    save: persist,
+  };
+}
+
+function clampLevel(n) {
+  return Math.max(0, Math.min(MAX_MASTERY, Math.round(n)));
+}

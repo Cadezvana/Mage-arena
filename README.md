@@ -1,11 +1,12 @@
 # Mage Arena
 
 A first-person spellcasting game where **your words are your weapon**. Press Shift
-and start typing — a magic circle forms in front of you as you chant. Name a spell
-and it binds instantly; release Shift to cancel. Then left-click to fire it.
+and start typing — a magic circle forms in front of you as you chant. Left-click
+binds the chant; release Shift to cancel. Left-click again to fire it.
 
-Bright blue skies, green grass, an ancient stone circle, and four schools of magic:
-**Fire, Water, Air, and Earth.**
+Bright blue skies, green grass, an ancient stone circle, and **six schools of
+magic** — Fire, Water, Earth, Air, Light and Dark — wired together by a
+191-node skill tree with fifteen elemental fusions and eight secret arts.
 
 ---
 
@@ -30,12 +31,10 @@ npm run preview
 | **Press Shift** | Enter chanting immediately — the magic circle begins to form |
 | **Type** | Compose your chant; the circle charges and changes element live |
 | **Enter** | Start a new line (line endings are what can rhyme) |
-| **Type a spell name** | Casts at once — the only way a chant is bound |
 | **Release Shift** | Cancel the chant and discard it |
-| **Left click** | Fire the held spell (costs mana) |
+| **Left click** | While chanting: bind the chant · otherwise: fire the held spell |
 | **WASD / Space** | Move and jump |
-| **Tab** / **B** | Open or close the spellbook |
-| **Esc** | Pause menu (or close the spellbook) |
+| **Esc** | Pause menu (which opens the skill tree) |
 | **Click** | Lock the mouse for looking around |
 
 Straw training dummies ring the arena and take damage, so you can measure your chants.
@@ -73,12 +72,11 @@ Your chant is scored, not just matched. Power is the sum of four contributions:
 | **Aligned words** | Words belonging to the chant's element — the dominant factor. |
 | **Rhyme** | Two or more line endings that rhyme. The biggest single multiplier. |
 | **Other words** | Unrelated words still count, but only just. |
-| **Named spell** | A recognised spell name at the end of the chant (`fireball`, `riptide`…). |
 
 A few things worth knowing:
 
 - **Element is chosen by weight.** Whichever school owns the most keyword weight
-  wins. Ties are resolved in the order fire → water → air → earth. An explicit
+  wins. Ties are resolved in the order fire → water → earth → air → light → dark. An explicit
   invocation at the very end ("… I cast **tidal wave**") overrides the tally.
 - **Words are tiered.** Core words (`flame`, `blaze`, `inferno`) weigh 1.0.
   Supporting words (`smoke`, `sun`, `ash`) weigh 0.5. Words from a *different*
@@ -88,12 +86,10 @@ A few things worth knowing:
   e's, then compares the final vowel sound plus trailing consonants. `fire` and
   `desire` rhyme; `stone` and `own` rhyme; `blaze` and `wave` are only assonance
   and score much lower. Repeating the exact same word is a deliberately weak rhyme.
-- **Spell names cast instantly.** Type `I cast fireball` and the moment the `l`
-  lands the spell is bound and held. This is the only way to commit a chant —
-  releasing Shift always cancels. Capitalisation never matters (`FIREBALL`,
-  `FireBall`), and small slips are forgiven (`firebal`, `frieball`,
-  `watterbolt`) — but genuinely different words still are not spells, so
-  `I cast fire` stays a plain chant.
+- **A click commits.** Left-click while the composer is open binds the chant and
+  holds it; left-click again fires it. Releasing Shift always cancels, so the
+  composer is safe to experiment in. There are no named spells — the words
+  themselves decide the element.
 
 ### Shift is a trigger, not a hold
 
@@ -104,20 +100,73 @@ and the letters you type arrive normally rather than as capitals or symbols.
 
 Letting go of Shift **cancels** whatever is in the composer. If the chant had
 text in it you get a "Chant cancelled" toast; a quick tap with nothing typed is
-a silent no-op. If a spell name already fired, the held spell survives the
+a silent no-op. A chant that was already bound into a held spell survives the
 release untouched.
 
-### The spellbook
+### The skill tree
 
-Press **Tab** (or **B**) at any time to open the spellbook. It lists all 24 named
-spells — six per school, ordered weakest to strongest — with their tier, mana
-cost and a line of flavour. Filter by element or search by name; the world
-freezes behind it, and **Tab** or **Esc** returns you to play. The pause menu
-has its own **Open Spellbook** button.
+Open it with **Skill Tree** on the title page, or from the pause menu. It is the
+progression spine of the game: 191 nodes across six schools, fifteen elemental
+pairs and eight secrets that cannot be bought — only qualified for.
 
-Casting a spell by name charges exactly its listed cost. Free-form chants are
-priced from their power instead, so a long rhymed invocation of a cantrip costs
-more than the cantrip alone.
+**Skill points** are earned by mastery, not by grinding levels. Casting a chant
+awards XP to that school; each mastery level pays out 1–4 points. Levels 1–10
+per school, and the higher tiers are gated on *both* points and mastery, so a
+lucky point windfall cannot skip the climb.
+
+Every school has four branches of four nodes plus two capstones:
+
+| Tier | Cost | Mastery gate | Shape |
+| --- | --- | --- | --- |
+| Basic | 1 | 0 | the entry trick |
+| Intermediate | 2 | 2 | the branch's identity |
+| Advanced | 3 | 4 | the payoff |
+| Master | 4 | 6 | the branch at full power |
+| Ultimate | 5 | 8 | arena-warping |
+| Transformation | 6 | 9 | a form you wear |
+
+Prerequisites chain along each branch, and each capstone hangs off a branch
+master, so specialising is a real decision rather than a shopping trip.
+
+#### Elemental fusion
+
+Every one of the fifteen unordered pairs owns a five-node hybrid cluster, and
+each cluster climbs the same five-stage ladder:
+
+1. **Basic Mastery** — both schools at mastery 3; the pair becomes visible.
+2. **Compatibility** — mastery 5 *and* four nodes bound in each school; the
+   first hybrid opens.
+3. **Basic Fusion** — one hybrid bound; the rest of the cluster unlocks.
+4. **Advanced Fusion** — an advanced hybrid bound; master and ultimate open.
+5. **Hybrid Mastery** — the whole cluster bound at mastery 8.
+
+Fusion clusters are where the interesting mechanics live: Steamfire vents,
+Magma calderas, Plasma sheaths, Nature groves, perfect storms, sand-crystal
+prisms, Hellfire pacts, abyssal trenches, twilight contracts. Light and Dark
+each pair with all four primary elements.
+
+Eight **secrets** sit above the pairs — triple-element arts like *Abyssal
+Firestorm*, *Primordial Magma* and *Concordance of Six*. They are hidden until
+their condition happens to come true, and they are the only way to hold three
+or more schools at once in a single form.
+
+#### Builds
+
+Your current spread is classified live and shown on the HUD: **Pure**,
+**Dual Adept**, **Triple-Threat**, **Multi-Elementalist**, **Twilight Adept**,
+**Hybrid Weaver** or **Omnimage**. Passives from every bound node feed straight
+into combat — damage, mana cost, cooldown, area, lifesteal, move speed — and the
+next cast picks up a newly bound node immediately.
+
+Progress saves to `localStorage`; there is a **Restore defaults** button in the
+settings if you want a clean slate.
+
+### Settings
+
+The title page carries real, live settings rather than a static menu: mouse
+sensitivity, master volume, a three-step graphics quality (which drives pixel
+ratio and shadow-casting), and inverted look. Everything applies instantly and
+persists across reloads.
 
 ### The wand
 
@@ -133,14 +182,16 @@ the body casts a shadow. Arms swing out of phase with the stride while walking. 
 takes the colour of the element you are channelling and brightens as the chant
 builds; each cast flicks it back with recoil.
 
-### The four elements
+### The six elements
 
-| Element | Sample keywords | Named spells |
+| Element | Domain | Sample keywords |
 | --- | --- | --- |
-| **Fire** | fire, flame, blaze, ember, inferno, scorch, magma | fireball, flamestrike, firestorm, meteor, pyroblast |
-| **Water** | water, tide, wave, ocean, ice, frost, flood, deluge | waterbolt, tidal wave, geyser, riptide, frostbolt |
-| **Air** | wind, storm, gale, thunder, lightning, cyclone, sky | gust, tornado, thunderstrike, lightning bolt, tempest |
-| **Earth** | stone, earth, rock, mountain, boulder, quake, iron | earthquake, stone spike, rockfall, geode, boulder |
+| **Fire** | destruction, combustion, explosions | fire, flame, blaze, ember, inferno, scorch, magma |
+| **Water** | healing, ice, pressure, control | water, tide, wave, ocean, ice, frost, flood, deluge |
+| **Earth** | defence, minerals, earthquakes | stone, earth, rock, mountain, boulder, quake, iron |
+| **Air** | wind, lightning, speed, mobility | wind, storm, gale, thunder, lightning, cyclone, sky |
+| **Light** | holy energy, purification, protection | light, holy, radiant, dawn, bless, sanctify, halo |
+| **Dark** | shadows, curses, corruption, lifesteal | dark, shadow, curse, hex, void, wither, blight |
 
 ### Example chants
 
@@ -153,7 +204,7 @@ fire
 A solid opening:
 
 ```
-I cast fireball
+an ember wakes beneath the ash
 ```
 
 A proper duel-winner:
@@ -177,25 +228,35 @@ bring the trembling mountains down
 ```
 index.html            UI shell: HUD, composer, start & pause screens
 src/main.js           Game loop, input flow, cast orchestration
-src/magic.js          Chant analysis: lexicon, scoring, rhyme, spell names
+src/magic.js          Chant analysis: lexicon, scoring, rhyme
 src/world.js          Sky, terrain, arena, ruins, trees, clouds, birds
 src/circle.js         The magic circle that forms in front of the caster
 src/spells.js         Projectiles, impacts, and lingering effects per element
 src/player.js         First-person controller with pointer lock
 src/dummies.js        Practice targets with spring physics
 src/hud.js            HUD + chant composer UI
-src/spellbook.js      the Tab overlay: filters, search, spell cards
+src/settings.js       persisted player settings (sensitivity, volume, quality)
+src/settings-ui.js    binds the title-page controls to the settings store
+src/skills/engine.js  progression rules: mastery, gating, fusion stages, builds
+src/skills/tree.js    Fire, Water and Earth school content
+src/skills/tree2.js   Air, Light and Dark school content
+src/skills/fusions.js fifteen hybrid clusters and eight triple-element secrets
+src/skills/index.js   assembles the tree and derives every prerequisite
+src/skills/ui.js      the skill tree interface: tabs, network, detail panel
 src/wand.js           first-person wand model, sway and casting feedback
 src/hand.js           the gripping hand: palm, fingers, thumb, sleeve
 src/audio.js          Procedural WebAudio sound effects
 src/style.css         Interface styling
-scripts/test-magic.mjs  Unit tests for the scoring engine
+scripts/test-magic.mjs   Unit tests for the scoring engine
+scripts/test-skills.mjs  Unit tests for the skill tree and progression
 ```
 
 The scoring engine is dependency-free, so it can be tested in plain Node:
 
 ```bash
-npm run test:magic
+npm run test         # both suites
+npm run test:magic   # chant scoring
+npm run test:skills  # skill tree, fusion stages, balance
 ```
 
 ## Notes

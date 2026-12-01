@@ -171,6 +171,8 @@ export function createMagicCircle(camera) {
     water: { base: 0x0088ff, accent: 0x4fd8ff },
     air: { base: 0x4fd6ff, accent: 0xc8fbff },
     earth: { base: 0xb06a1e, accent: 0xe8c46a },
+    light: { base: 0xffd166, accent: 0xfffbe8 },
+    dark: { base: 0x7a3cff, accent: 0xc9a8ff },
     arcane: { base: 0x9a7cff, accent: 0xd8c8ff },
   };
   const color = new THREE.Color(CIRCLE_COLORS.arcane.base);

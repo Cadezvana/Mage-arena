@@ -11,7 +11,8 @@
  *  - Spell names ("I cast fireball") are detected for auto-submit.
  */
 
-export const ELEMENTS = ['fire', 'water', 'air', 'earth'];
+// Order matters: it breaks weight ties, and it is the order the UI lists them.
+export const ELEMENTS = ['fire', 'water', 'earth', 'air', 'light', 'dark'];
 
 export const ELEMENT_INFO = {
   fire: {
@@ -53,6 +54,26 @@ export const ELEMENT_INFO = {
     cssAccent: '#ecdf9f',
     glow: 'rgba(192, 141, 84, 0.55)',
     ringColor: '#d7a86a',
+  },
+  light: {
+    name: 'Light',
+    glyph: '✶',
+    color: 0xffe9a8,
+    accent: 0xffffff,
+    css: '#ffe9a8',
+    cssAccent: '#ffffff',
+    glow: 'rgba(255, 233, 168, 0.55)',
+    ringColor: '#fff3c4',
+  },
+  dark: {
+    name: 'Dark',
+    glyph: '◑',
+    color: 0xb48cff,
+    accent: 0x8a5cff,
+    css: '#b48cff',
+    cssAccent: '#d9c2ff',
+    glow: 'rgba(180, 140, 255, 0.55)',
+    ringColor: '#c9a8ff',
   },
   arcane: {
     name: 'Arcane',
@@ -125,6 +146,41 @@ const LEXICON = {
       'thorn', 'thorns', 'bark', 'leaf', 'leaves',
     ],
   },
+  light: {
+    core: [
+      'light', 'lights', 'holy', 'hallowed', 'sacred', 'divine', 'radiance', 'luminous',
+      'lumen', 'dawn', 'daybreak', 'sunburst', 'sanctify', 'sanctified', 'bless',
+      'blessed', 'blessing', 'consecrate', 'purify', 'pure', 'halo', 'aegis', 'grace',
+      'mercy', 'seraph', 'angel', 'heaven', 'celestial', 'golden', 'glimmer', 'glory',
+      'glorious', 'faith', 'prayer', 'vigil', 'ward', 'halcyon', 'solstice', 'illumine',
+      'beacon', 'lantern', 'starlight', 'moonlight', 'aurora', 'prism', 'judgement',
+    ],
+    secondary: [
+      'bright', 'shine', 'shining', 'radiant', 'glow', 'white', 'silver', 'pale',
+      'hope', 'kindness', 'heal', 'healing', 'mend', 'restore', 'cleanse', 'chaste',
+      'truth', 'oath', 'vow', 'crown', 'saint', 'martyr', 'cherub', 'vesper',
+      'matins', 'lauds', 'candle', 'incense', 'altar', 'temple', 'shrine',
+    ],
+  },
+  dark: {
+    core: [
+      'dark', 'darkness', 'shadow', 'shadows', 'shade', 'shades', 'night', 'midnight',
+      'void', 'abyss', 'abyssal', 'curse', 'cursed', 'hex', 'hexed', 'blight',
+      'blighted', 'wither', 'withering', 'rot', 'rotting', 'decay', 'corrupt',
+      'corrupted', 'corruption', 'malice', 'malefic', 'dread', 'terror', 'horror',
+      'gloom', 'umbra', 'penumbra', 'eclipse', 'oblivion', 'nether', 'infernal',
+      'demon', 'devil', 'fiend', 'wraith', 'specter', 'phantom', 'ghoul', 'grave',
+      'graveborn', 'necro', 'necromancy', 'soul', 'souls', 'blood', 'sanguine',
+      'drain', 'leech', 'hollow', 'sorrow', 'despair', 'doom', 'doomed', 'ruin',
+    ],
+    secondary: [
+      'black', 'blackened', 'deep', 'cold', 'quiet', 'still', 'silent', 'creep',
+      'crawl', 'creeping', 'biting', 'bitter', 'hunger', 'hungry', 'thirst',
+      'famine', 'plague', 'pestilence', 'miasma', 'smog', 'fog', 'mist', 'dusk',
+      'twilight', 'moon', 'raven', 'crow', 'serpent', 'spider', 'wolf', 'coffin',
+      'tomb', 'crypt', 'ossuary', 'bone', 'bones', 'skull', 'ash', 'thorn',
+    ],
+  },
 };
 
 const INTENSIFIERS = new Set([
@@ -148,118 +204,6 @@ const STOPWORDS = new Set([
   'call', 'bring', 'give', 'take', 'make', 'command', 'commanding',
   'hear', 'see', 'feel', 'know', 'like', 'just', 'very', 'too', 'more', 'most',
 ]);
-
-/** Spell names that auto-submit the chant when typed. Order matters for display. */
-export const SPELL_NAMES = [
-  // Fire
-  { phrase: 'ember', element: 'fire', label: 'Ember' },
-  { phrase: 'fireball', element: 'fire', label: 'Fireball' },
-  { phrase: 'fire ball', element: 'fire', label: 'Fireball' },
-  { phrase: 'flamestrike', element: 'fire', label: 'Flamestrike' },
-  { phrase: 'flame strike', element: 'fire', label: 'Flamestrike' },
-  { phrase: 'firestorm', element: 'fire', label: 'Firestorm' },
-  { phrase: 'fire storm', element: 'fire', label: 'Firestorm' },
-  { phrase: 'inferno', element: 'fire', label: 'Inferno' },
-  { phrase: 'meteor', element: 'fire', label: 'Meteor' },
-  { phrase: 'pyroblast', element: 'fire', label: 'Pyroblast' },
-  { phrase: 'flamewave', element: 'fire', label: 'Flame Wave' },
-  { phrase: 'flame wave', element: 'fire', label: 'Flame Wave' },
-  // Water
-  { phrase: 'ripple', element: 'water', label: 'Ripple' },
-  { phrase: 'waterball', element: 'water', label: 'Waterball' },
-  { phrase: 'water ball', element: 'water', label: 'Waterball' },
-  { phrase: 'waterbolt', element: 'water', label: 'Waterbolt' },
-  { phrase: 'water bolt', element: 'water', label: 'Waterbolt' },
-  { phrase: 'tidal wave', element: 'water', label: 'Tidal Wave' },
-  { phrase: 'geyser', element: 'water', label: 'Geyser' },
-  { phrase: 'riptide', element: 'water', label: 'Riptide' },
-  { phrase: 'deluge', element: 'water', label: 'Deluge' },
-  { phrase: 'frostbolt', element: 'water', label: 'Frostbolt' },
-  // Air
-  { phrase: 'gust', element: 'air', label: 'Gust' },
-  { phrase: 'cyclone', element: 'air', label: 'Cyclone' },
-  { phrase: 'tornado', element: 'air', label: 'Tornado' },
-  { phrase: 'thunderstrike', element: 'air', label: 'Thunderstrike' },
-  { phrase: 'thunder strike', element: 'air', label: 'Thunderstrike' },
-  { phrase: 'lightning bolt', element: 'air', label: 'Lightning Bolt' },
-  { phrase: 'lightning', element: 'air', label: 'Lightning' },
-  { phrase: 'tempest', element: 'air', label: 'Tempest' },
-  { phrase: 'zephyr', element: 'air', label: 'Zephyr' },
-  { phrase: 'wind blade', element: 'air', label: 'Wind Blade' },
-  { phrase: 'windblade', element: 'air', label: 'Wind Blade' },
-  { phrase: 'squall', element: 'air', label: 'Squall' },
-  // Earth
-  { phrase: 'pebble', element: 'earth', label: 'Pebble' },
-  { phrase: 'earthquake', element: 'earth', label: 'Earthquake' },
-  { phrase: 'quake', element: 'earth', label: 'Quake' },
-  { phrase: 'boulder', element: 'earth', label: 'Boulder' },
-  { phrase: 'stone spike', element: 'earth', label: 'Stone Spike' },
-  { phrase: 'stonespike', element: 'earth', label: 'Stone Spike' },
-  { phrase: 'rock throw', element: 'earth', label: 'Rock Throw' },
-  { phrase: 'rockfall', element: 'earth', label: 'Rockfall' },
-  { phrase: 'terra', element: 'earth', label: 'Terra' },
-  { phrase: 'geode', element: 'earth', label: 'Geode' },
-];
-
-/**
- * The spellbook, keyed by element and ordered weakest -> strongest.
- *
- * `phrase` is the canonical incantation the player types; `tier` describes the
- * scale of the working; `cost` is its mana price when cast through a named
- * invocation (free-form chants are priced from their power instead).
- */
-export const SPELLBOOK = {
-  fire: [
-    { label: 'Ember', phrase: 'ember', tier: 'Cantrip', cost: 6, blurb: 'A sputtering spark. Cheap, quick, and it still stings.' },
-    { label: 'Fireball', phrase: 'fireball', tier: 'Rite', cost: 14, blurb: 'The workhorse of the school. A roiling sphere that bursts on impact.' },
-    { label: 'Flamestrike', phrase: 'flamestrike', tier: 'Rite', cost: 18, blurb: 'A pillar of fire driven down onto a single target.' },
-    { label: 'Flame Wave', phrase: 'flame wave', tier: 'Greater Rite', cost: 24, blurb: 'Fire that runs along the ground and scours everything in its path.' },
-    { label: 'Firestorm', phrase: 'firestorm', tier: 'Grand Rite', cost: 32, blurb: 'The sky opens. Burning cinders rain across the arena.' },
-    { label: 'Inferno', phrase: 'inferno', tier: 'Grand Rite', cost: 38, blurb: 'A sustained conflagration. The most destructive thing fire can do.' },
-  ],
-  water: [
-    { label: 'Ripple', phrase: 'ripple', tier: 'Cantrip', cost: 6, blurb: 'A thin jet of water. Enough to stagger, not to drown.' },
-    { label: 'Waterbolt', phrase: 'waterbolt', tier: 'Rite', cost: 14, blurb: 'A compressed lance of water that punches through a target.' },
-    { label: 'Frostbolt', phrase: 'frostbolt', tier: 'Rite', cost: 18, blurb: 'Water pulled cold enough to burn. Leaves a rim of ice.' },
-    { label: 'Tidal Wave', phrase: 'tidal wave', tier: 'Greater Rite', cost: 24, blurb: 'A wall of water that sweeps the field and drags foes down.' },
-    { label: 'Geyser', phrase: 'geyser', tier: 'Greater Rite', cost: 26, blurb: 'The ground splits and boiling water erupts beneath a target.' },
-    { label: 'Deluge', phrase: 'deluge', tier: 'Grand Rite', cost: 34, blurb: 'The whole sky becomes rain. Relentless, drowning pressure.' },
-  ],
-  air: [
-    { label: 'Gust', phrase: 'gust', tier: 'Cantrip', cost: 5, blurb: 'A shove of wind. Harmless-looking, surprisingly hard to stand against.' },
-    { label: 'Wind Blade', phrase: 'wind blade', tier: 'Rite', cost: 13, blurb: 'A crescent of compressed air with a razor edge.' },
-    { label: 'Zephyr', phrase: 'zephyr', tier: 'Rite', cost: 16, blurb: 'A fast, gentle current that carries the caster’s next working further.' },
-    { label: 'Cyclone', phrase: 'cyclone', tier: 'Greater Rite', cost: 23, blurb: 'A spinning column that flings anything light into the air.' },
-    { label: 'Thunderstrike', phrase: 'thunderstrike', tier: 'Greater Rite', cost: 28, blurb: 'Lightning called down in a single white instant.' },
-    { label: 'Tempest', phrase: 'tempest', tier: 'Grand Rite', cost: 36, blurb: 'Storm given intent. Wind, thunder and hail at once.' },
-  ],
-  earth: [
-    { label: 'Pebble', phrase: 'pebble', tier: 'Cantrip', cost: 5, blurb: 'One stone, accelerated. The oldest spell there is.' },
-    { label: 'Boulder', phrase: 'boulder', tier: 'Rite', cost: 15, blurb: 'A heavy mass of rock hurled hard enough to crack stone.' },
-    { label: 'Stone Spike', phrase: 'stone spike', tier: 'Rite', cost: 18, blurb: 'A spear of bedrock erupting from the ground beneath a foe.' },
-    { label: 'Rockfall', phrase: 'rockfall', tier: 'Greater Rite', cost: 24, blurb: 'The cliff face lets go. Rubble comes down in a wide curtain.' },
-    { label: 'Earthquake', phrase: 'earthquake', tier: 'Greater Rite', cost: 30, blurb: 'The arena itself shudders, bucking everything standing on it.' },
-    { label: 'Geode', phrase: 'geode', tier: 'Grand Rite', cost: 34, blurb: 'A buried crystal blooms outward in a lattice of cutting facets.' },
-  ],
-};
-
-/** Flat, de-duplicated list of every named spell, in element order. */
-export const SPELL_CATALOGUE = ELEMENTS.flatMap((element) =>
-  SPELLBOOK[element].map((spell) => ({ ...spell, element, info: ELEMENT_INFO[element] })),
-);
-
-/** Look up catalogue metadata for a recognised spell label, if any. */
-const CATALOGUE_BY_LABEL = (() => {
-  const map = new Map();
-  for (const spell of SPELL_CATALOGUE) {
-    if (!map.has(spell.label)) map.set(spell.label, spell);
-  }
-  return map;
-})();
-
-export function lookupSpell(label) {
-  return CATALOGUE_BY_LABEL.get(label) || null;
-}
 
 // ---------------------------------------------------------------------------
 // Word utilities
@@ -287,17 +231,18 @@ const WORD_LOOKUP = (() => {
   return map;
 })();
 
-const SPELL_PHRASE_TOKENS = SPELL_NAMES.map((s) => ({
-  ...s,
-  tokens: s.phrase.split(' '),
-}));
-
 /**
  * Resolve a typed word to a lexicon entry, forgiving small typos.
  * Exact matches always win; typo'd matches are cached because analysis runs on
  * every keystroke and this scan is over a few hundred words.
  */
 const FUZZY_CACHE = new Map();
+
+function commonPrefix(a, b) {
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i++;
+  return i;
+}
 
 /** Distance between two words for keyword matching (single slip only). */
 function keywordDistance(a, b) {
@@ -322,10 +267,16 @@ function lookupWord(word) {
     for (const [candidate, entry] of WORD_LOOKUP) {
       if (Math.abs(candidate.length - word.length) > 1) continue;
       const dist = keywordDistance(word, candidate);
-      if (dist < bestDist) {
-        bestDist = dist;
-        best = entry;
+      if (dist >= bestDist) continue;
+      // Only forgive slips that keep the word recognisable. Requiring a shared
+      // opening keeps real typos ("shadwo", "curze", "firebal") and rejects
+      // ordinary words that happen to sit one edit away ("friend" -> "fiend",
+      // "bless" -> "bliss"), which would otherwise summon an element from prose.
+      if (dist === 1 && commonPrefix(word, candidate) < Math.min(3, Math.floor(word.length * 0.6))) {
+        continue;
       }
+      bestDist = dist;
+      best = entry;
     }
     if (best) best = { ...best, typo: bestDist };
   }
@@ -399,146 +350,6 @@ export function isSpreadTypo(got, want, budget) {
     if (editDistance(shorter, want, budget - 1) <= budget - 1) return true;
   }
   return false;
-}
-
-/**
- * Finds every spell-name occurrence in the text.
- *
- * Matching is case-insensitive and tolerant of small typos ("frieball",
- * "watrebolt", "litening bolt"). Results include the matched span in the
- * *original* string so the UI can highlight it.
- */
-export function findSpellNames(text) {
-  const source = String(text);
-  const tokenRe = /[A-Za-z]+/g;
-  const tokens = [];
-  let m;
-  while ((m = tokenRe.exec(source))) {
-    tokens.push({
-      raw: m[0],
-      word: normalizeWord(m[0]),
-      start: m.index,
-      end: m.index + m[0].length,
-    });
-  }
-
-  const matches = [];
-  for (const spell of SPELL_PHRASE_TOKENS) {
-    const target = spell.tokens; // lower-case words of the phrase
-    const n = target.length;
-    if (!n) continue;
-
-    for (let i = 0; i + n <= tokens.length; i++) {
-      let totalCost = 0;
-      let ok = true;
-      for (let k = 0; k < n; k++) {
-        const got = tokens[i + k].word;
-        const want = target[k];
-        if (got === want) continue;
-        const budget = typoBudget(want);
-        if (budget === 0) {
-          ok = false;
-          break;
-        }
-        const dist = editDistance(got, want, budget);
-        if (dist > budget || !isSpreadTypo(got, want, dist)) {
-          ok = false;
-          break;
-        }
-        totalCost += dist;
-      }
-      if (!ok) continue;
-
-      const startChar = tokens[i].start;
-      const endChar = tokens[i + n - 1].end;
-      const before = startChar === 0 ? '' : source[startChar - 1];
-      const after = source[endChar] || '';
-      if (/[A-Za-z]/.test(before) || /[A-Za-z]/.test(after)) continue;
-
-      matches.push({
-        phrase: source.slice(startChar, endChar),
-        canonical: spell.phrase,
-        label: spell.label,
-        element: spell.element,
-        start: startChar,
-        end: endChar,
-        typos: totalCost,
-      });
-    }
-  }
-
-  // Best match first: exact spelling beats a typo, then the longer phrase wins
-  // ("waterbolt" must not be swallowed by the looser "waterball").
-  matches.sort(
-    (a, b) =>
-      a.start - b.start ||
-      a.typos - b.typos ||
-      b.end - b.start - (a.end - a.start),
-  );
-
-  // Remove near-duplicates that cover the same span.
-  const filtered = [];
-  for (const match of matches) {
-    const duplicate = filtered.some(
-      (kept) => match.start === kept.start && match.end === kept.end,
-    );
-    if (!duplicate) filtered.push(match);
-  }
-
-  // A match that overlaps a strictly better one is discarded.
-  return filtered.filter(
-    (match) =>
-      !filtered.some(
-        (other) =>
-          other !== match &&
-          other.typos < match.typos &&
-          match.start < other.end &&
-          other.start < match.end,
-      ),
-  );
-}
-
-/**
- * Words that are spell names on their own but also ordinary English nouns.
- * "squall", "boulder" and "gust" only trigger a cast when they are clearly
- * being invoked ("I cast a boulder", "... a boulder!").
- */
-const WEAK_SPELL_WORDS = new Set([
-  'gust', 'squall', 'cyclone', 'inferno', 'boulder', 'geyser', 'quake', 'terra',
-  'geode', 'meteor', 'tempest', 'zephyr', 'riptide', 'deluge', 'lightning',
-  'tornado', 'ember', 'embers', 'ripple', 'pebble',
-]);
-
-// Words that mark an invocation of a spell rather than incidental use.
-const INVOCATION_WORDS =
-  /\b(cast|casting|casts|summon|summoning|invoke|invoking|release|unleash|conjure|conjuring|call forth|strike with|throw|hurl|launch|speak|channel|weave|shape|form|i cast)\b/;
-
-/**
- * Returns the most recently completed spell invocation at the very end of the
- * chant, or null. Used for auto-submit ("I cast fireball" casts immediately).
- */
-export function detectSpellName(text) {
-  const source = String(text);
-  const matches = findSpellNames(source);
-  if (!matches.length) return null;
-
-  for (let i = matches.length - 1; i >= 0; i--) {
-    const match = matches[i];
-    // Must sit at the end of the chant (only punctuation may follow).
-    const tail = source.slice(match.end).replace(/[\s.,!?;:…'"-]+/g, '');
-    if (tail.length > 0) continue;
-
-    // Ambiguous common nouns ("squall", "boulder", "gust") need a clear
-    // invocation so ordinary prose doesn't cast by accident. Small typos are
-    // still forgiven, since the invocation word makes the intent obvious.
-    if (WEAK_SPELL_WORDS.has(match.canonical)) {
-      const before = source.slice(0, match.start);
-      if (!INVOCATION_WORDS.test(before)) continue;
-    }
-
-    return match;
-  }
-  return null;
 }
 
 /**
@@ -719,7 +530,6 @@ function emptyAnalysis() {
     elementInfo: ELEMENT_INFO.arcane,
     title: 'Arcane Flicker',
     tier: 'Flicker',
-    spellName: null,
     tokens: [],
     words: [],
     wordCount: 0,
@@ -738,7 +548,7 @@ function emptyAnalysis() {
     offPts: 0,
     namedBonus: 0,
     elementRaw: 0,
-    elementScores: { fire: 0, water: 0, air: 0, earth: 0 },
+    elementScores: Object.fromEntries(ELEMENTS.map((el) => [el, 0])),
     breakdown: { length: 0, element: 0, rhyme: 0, offkey: 0, name: 0 },
   };
 }
@@ -787,19 +597,7 @@ export function analyzeChant(text) {
   const tokens = tokenize(raw);
   if (!tokens.length) return analysis;
 
-  const nameMatches = findSpellNames(raw);
-
-  // Mark tokens that are part of spell names.
-  const nameTokenIndex = new Map(); // token index -> {element, label}
-  for (const match of nameMatches) {
-    tokens.forEach((t, i) => {
-      if (t.start >= match.start && t.end <= match.end) {
-        nameTokenIndex.set(i, { element: match.element, label: match.label });
-      }
-    });
-  }
-
-  const elementScores = { fire: 0, water: 0, air: 0, earth: 0 };
+  const elementScores = Object.fromEntries(ELEMENTS.map((el) => [el, 0]));
   const classified = [];
 
   tokens.forEach((t, i) => {
@@ -808,32 +606,24 @@ export function analyzeChant(text) {
     let weight = 0.1;
     let typo = 0;
 
-    const nameInfo = nameTokenIndex.get(i);
-    if (nameInfo) {
-      type = 'name';
-      element = nameInfo.element;
-      weight = 1.6;
-      elementScores[element] += 1.6;
+    const hit = lookupWord(t.word);
+    if (hit) {
+      type = hit.tier;
+      element = hit.element;
+      typo = hit.typo || 0;
+      // A guessed word is worth a little less than a correctly spelled one.
+      weight = typo ? Math.max(0.15, hit.weight * 0.75) : hit.weight;
+      elementScores[element] += weight;
+    } else if (INTENSIFIERS.has(t.word)) {
+      type = 'intensify';
+      weight = 0.35;
+    } else if (STOPWORDS.has(t.word)) {
+      type = 'stop';
+      weight = 0.04;
     } else {
-      const hit = lookupWord(t.word);
-      if (hit) {
-        type = hit.tier;
-        element = hit.element;
-        typo = hit.typo || 0;
-        // A guessed word is worth a little less than a correctly spelled one.
-        weight = typo ? Math.max(0.15, hit.weight * 0.75) : hit.weight;
-        elementScores[element] += weight;
-      } else if (INTENSIFIERS.has(t.word)) {
-        type = 'intensify';
-        weight = 0.35;
-      } else if (STOPWORDS.has(t.word)) {
-        type = 'stop';
-        weight = 0.04;
-      } else {
-        // A real, unrelated word: slight boost only.
-        type = 'foreign';
-        weight = 0.12;
-      }
+      // A real, unrelated word: slight boost only.
+      type = 'foreign';
+      weight = 0.12;
     }
 
     classified.push({
@@ -848,19 +638,14 @@ export function analyzeChant(text) {
     });
   });
 
-  // Choose element: an invoked spell name at the end wins, otherwise the
-  // element with the most aligned keyword weight.
+  // Choose element purely from aligned keyword weight. There are no named
+  // spells any more: a chant is whatever its words make it.
   let element = 'arcane';
-  const invoked = detectSpellName(raw);
-  if (invoked) {
-    element = invoked.element;
-  } else {
-    let best = 0;
-    for (const el of ELEMENTS) {
-      if (elementScores[el] > best + 0.0001) {
-        best = elementScores[el];
-        element = el;
-      }
+  let best = 0;
+  for (const el of ELEMENTS) {
+    if (elementScores[el] > best + 0.0001) {
+      best = elementScores[el];
+      element = el;
     }
   }
   const hasElement = element !== 'arcane';
@@ -947,14 +732,11 @@ export function analyzeChant(text) {
   const rhymeFactor = pairs.length ? 1 - Math.exp(-rhymeScore / 0.85) : 0;
   const rhymePts = 1.4 * rhymeFactor;
 
-  // ----- Named spell bonus ------------------------------------------------
-  const namedBonus = invoked ? 0.45 : 0;
-
-  let power = 1 + lengthPts + elementPts + offPts + rhymePts + namedBonus;
+  let power = 1 + lengthPts + elementPts + offPts + rhymePts;
   power = Math.min(8.5, Math.round(power * 100) / 100);
 
   const tier = powerTier(power);
-  const title = invoked ? invoked.label : `${info.name} ${tier}`;
+  const title = `${info.name} ${tier}`;
 
   analysis.power = power;
   analysis.charge = Math.min(1, (power - 1) / 6.2);
@@ -963,7 +745,7 @@ export function analyzeChant(text) {
   analysis.elementInfo = info;
   analysis.tier = tier;
   analysis.title = title;
-  analysis.spellName = invoked ? invoked.label : null;
+
   analysis.tokens = classified;
   analysis.words = classified.map((t) => t.word);
   analysis.wordCount = wordCount;
@@ -980,7 +762,6 @@ export function analyzeChant(text) {
   analysis.rhymeScore = rhymeScore;
   analysis.offStrength = offStrength;
   analysis.offPts = offPts;
-  analysis.namedBonus = namedBonus;
   analysis.elementRaw = alignedRaw;
   analysis.elementScores = elementScores;
   analysis.breakdown = {
@@ -988,7 +769,7 @@ export function analyzeChant(text) {
     element: elementPts,
     rhyme: rhymePts,
     offkey: offPts,
-    name: namedBonus,
+    name: 0,
   };
   return analysis;
 }

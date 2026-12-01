@@ -300,11 +300,133 @@ function buildEarthBolt() {
   };
 }
 
+
+/** Light: a radiant core with a slowly turning halo ring. */
+function buildLightBolt() {
+  const group = new THREE.Group();
+  const core = new THREE.Mesh(
+    new THREE.SphereGeometry(0.2, 14, 12),
+    additiveMat({ color: 0xffffff, opacity: 0.95 }),
+  );
+  group.add(core);
+  const glow = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: glowTex,
+      color: 0xffe9a8,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      opacity: 0.95,
+    }),
+  );
+  glow.scale.setScalar(1.5);
+  group.add(glow);
+
+  // Two thin rings, offset, like a halo seen edge-on.
+  const ringMat = additiveMat({ color: 0xfff3c4, opacity: 0.85 });
+  const rings = [0, 1].map((i) => {
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.34 + i * 0.09, 0.012, 6, 32), ringMat.clone());
+    ring.rotation.x = Math.PI / 2 + i * 0.4;
+    group.add(ring);
+    return ring;
+  });
+
+  // Sparks trailing behind.
+  const sparks = [];
+  for (let i = 0; i < 7; i++) {
+    const s = new THREE.Mesh(
+      new THREE.SphereGeometry(0.025 + Math.random() * 0.02, 5, 4),
+      additiveMat({ color: 0xfff8dc, opacity: 0.9 }),
+    );
+    group.add(s);
+    sparks.push({ mesh: s, a: Math.random() * 6.28, r: 0.34 + Math.random() * 0.18, s: 1.5 + Math.random() * 2 });
+  }
+
+  return {
+    group,
+    update(t) {
+      core.rotation.y += 0.05;
+      rings[0].rotation.z += 0.05;
+      rings[1].rotation.z -= 0.035;
+      sparks.forEach((sp) => {
+        const a = sp.a + t * sp.s;
+        sp.mesh.position.set(Math.cos(a) * sp.r, Math.sin(a * 1.4) * sp.r * 0.8, -Math.abs(Math.sin(a)) * 0.35);
+      });
+    },
+    color: 0xffe9a8,
+  };
+}
+
+/** Dark: a ragged void shard eating the light around it. */
+function buildDarkBolt() {
+  const group = new THREE.Group();
+  const core = new THREE.Mesh(
+    new THREE.IcosahedronGeometry(0.24, 0),
+    new THREE.MeshBasicMaterial({ color: 0x140c22 }),
+  );
+  group.add(core);
+  const shell = new THREE.Mesh(
+    new THREE.IcosahedronGeometry(0.34, 0),
+    additiveMat({ color: 0x8a5cff, opacity: 0.4 }),
+  );
+  group.add(shell);
+  const glow = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: glowTex,
+      color: 0x9a6cff,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      opacity: 0.7,
+    }),
+  );
+  glow.scale.setScalar(1.25);
+  group.add(glow);
+
+  // Shards orbiting inward, reading as something being consumed.
+  const shards = [];
+  for (let i = 0; i < 8; i++) {
+    const sh = new THREE.Mesh(
+      new THREE.TetrahedronGeometry(0.055 + Math.random() * 0.03, 0),
+      additiveMat({ color: 0xc9a8ff, opacity: 0.8 }),
+    );
+    group.add(sh);
+    shards.push({
+      mesh: sh,
+      a: Math.random() * 6.28,
+      r: 0.42 + Math.random() * 0.22,
+      s: 1.2 + Math.random() * 1.8,
+      tilt: Math.random() * 3,
+    });
+  }
+
+  return {
+    group,
+    update(t) {
+      core.rotation.x += 0.07;
+      core.rotation.y -= 0.05;
+      shell.rotation.y -= 0.03;
+      shards.forEach((sh) => {
+        const a = sh.a - t * sh.s;
+        // Pull inward over time, then the shot moves on and they respawn.
+        const r = sh.r * (0.6 + 0.4 * Math.abs(Math.cos(t * 0.7 + sh.tilt)));
+        sh.mesh.position.set(Math.cos(a) * r, Math.sin(a * 1.3) * r * 0.8, -Math.abs(Math.sin(a)) * 0.4);
+        sh.mesh.rotation.x += 0.09;
+        sh.mesh.rotation.z += 0.07;
+      });
+    },
+    color: 0x9a6cff,
+  };
+}
+
 const BUILDERS = {
   fire: buildFireBolt,
   water: buildWaterBolt,
+
   air: buildAirBolt,
   earth: buildEarthBolt,
+  light: buildLightBolt,
+  dark: buildDarkBolt,
 };
 
 // ---------------------------------------------------------------------------
@@ -764,11 +886,130 @@ export function createSpellSystem(scene, { getTargets } = {}) {
     });
   }
 
+
+  /** Light: an expanding halo and a shower of sparks, no fire. */
+  function impactRadiant(p, pos) {
+    const scale = 0.8 + Math.min(2.2, p.power * 0.3);
+    spawnRing(pos, 0xfff3c4, 2.2 * scale, 0.45, { flat: true, thickness: 0.05 });
+    spawnRing(pos, 0xffe9a8, 1.5 * scale, 0.65, { flat: false, thickness: 0.03 });
+    spawnFlash(pos, 0xfffbe8, 1.6 * scale);
+
+    const sparks = [];
+    const sparkGroup = new THREE.Group();
+    for (let i = 0; i < 18; i++) {
+      const m = new THREE.Mesh(
+        new THREE.SphereGeometry(0.035 + Math.random() * 0.03, 5, 4),
+        additiveMat({ color: 0xfff8dc, opacity: 0.95 }),
+      );
+      sparkGroup.add(m);
+      const a = Math.random() * Math.PI * 2;
+      const e = Math.random() * 0.9;
+      sparks.push({
+        mesh: m,
+        v: new THREE.Vector3(Math.cos(a) * Math.cos(e), Math.sin(e) + 0.5, Math.sin(a) * Math.cos(e)).multiplyScalar(4 + Math.random() * 5),
+      });
+    }
+    sparkGroup.position.copy(pos);
+    scene.add(sparkGroup);
+    effects.push({
+      kind: 'light',
+      object: sparkGroup,
+      t: 0,
+      life: 0.9,
+      update(dt) {
+        this.t += dt;
+        for (const sp of sparks) {
+          sp.mesh.position.addScaledVector(sp.v, dt);
+          sp.v.y -= 9 * dt;
+          const k = Math.max(0, 1 - this.t / this.life);
+          sp.mesh.scale.setScalar(k);
+        }
+        return this.t >= this.life;
+      },
+      dispose() {
+        scene.remove(sparkGroup);
+        sparkGroup.children.forEach((c) => {
+          c.geometry.dispose();
+          c.material.dispose();
+        });
+      },
+    });
+  }
+
+  /** Dark: the light pulls inward and collapses. */
+  function impactDark(p, pos) {
+    const scale = 0.8 + Math.min(2.2, p.power * 0.3);
+    spawnRing(pos, 0x8a5cff, 2.0 * scale, 0.55, { flat: true, thickness: 0.06 });
+    spawnFlash(pos, 0x6a3cff, 1.0 * scale);
+
+    // A dark sphere that shrinks to nothing.
+    const collapse = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(1, 1),
+      new THREE.MeshBasicMaterial({ color: 0x0c0616, transparent: true, opacity: 0.95 }),
+    );
+    collapse.position.copy(pos);
+    scene.add(collapse);
+    const rim = new THREE.Mesh(
+      new THREE.TorusGeometry(1, 0.02, 4, 40),
+      additiveMat({ color: 0xc9a8ff, opacity: 0.9 }),
+    );
+    rim.position.copy(pos);
+    rim.rotation.x = Math.PI / 2;
+    scene.add(rim);
+
+    const wisps = [];
+    for (let i = 0; i < 12; i++) {
+      const w = new THREE.Mesh(
+        new THREE.TetrahedronGeometry(0.05 + Math.random() * 0.04, 0),
+        additiveMat({ color: 0x9a6cff, opacity: 0.85 }),
+      );
+      scene.add(w);
+      wisps.push({ mesh: w, a: Math.random() * 6.28, r: 1.2 + Math.random() * 1.6, y: (Math.random() - 0.3) * 1.6 });
+    }
+
+    effects.push({
+      kind: 'dark',
+      object: collapse,
+      t: 0,
+      life: 0.8,
+      update(dt) {
+        this.t += dt;
+        const k = Math.max(0.001, 1 - this.t / this.life);
+        collapse.scale.setScalar(k * 1.5 * scale);
+        rim.scale.setScalar(1 + (this.t / this.life) * 2.2 * scale);
+        rim.material.opacity = 0.9 * k;
+        for (const w of wisps) {
+          const rr = w.r * k;
+          const a = w.a + this.t * 2.2;
+          w.mesh.position.set(pos.x + Math.cos(a) * rr, pos.y + w.y * k, pos.z + Math.sin(a) * rr);
+          w.mesh.scale.setScalar(k);
+          w.mesh.rotation.x += 0.2;
+        }
+        return this.t >= this.life;
+      },
+      dispose() {
+        scene.remove(collapse);
+        scene.remove(rim);
+        collapse.geometry.dispose();
+        collapse.material.dispose();
+        rim.geometry.dispose();
+        rim.material.dispose();
+        wisps.forEach((w) => {
+          scene.remove(w.mesh);
+          w.mesh.geometry.dispose();
+          w.mesh.material.dispose();
+        });
+      },
+    });
+  }
+
   const IMPACTS = {
     fire: impactFire,
     water: impactWater,
     air: impactAir,
     earth: impactEarth,
+    light: impactRadiant,
+    dark: impactDark,
   };
 
   function detonate(p, point) {

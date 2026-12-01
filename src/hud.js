@@ -8,7 +8,7 @@
  *  - element badge, spell title, tier
  *  - toast messages, damage numbers, boss/health UI
  */
-import { ELEMENT_INFO, analyzeChant, detectSpellName } from './magic.js';
+import { ELEMENT_INFO, analyzeChant } from './magic.js';
 
 const $ = (sel) => document.querySelector(sel);
 

@@ -18,6 +18,7 @@ export function createAudio() {
   let master = null;
   let noiseBuffer = null;
   let enabled = true;
+  let masterVolume = 0.5;
 
   function ensure() {
     if (ctx) return ctx;
@@ -28,7 +29,7 @@ export function createAudio() {
     }
     ctx = new AudioCtx();
     master = ctx.createGain();
-    master.gain.value = 0.5;
+    master.gain.value = masterVolume;
     master.connect(ctx.destination);
 
     // Reusable white-noise buffer for whooshes and impacts.
@@ -181,6 +182,13 @@ export function createAudio() {
   return {
     resume,
     type,
+
+    /** Master volume, 0..1. Safe to call before the audio context exists. */
+    setVolume(v) {
+      masterVolume = Math.max(0, Math.min(1, v));
+      if (master) master.gain.value = masterVolume;
+    },
+
     openChant,
     charge,
     rhyme,

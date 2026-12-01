@@ -18,11 +18,14 @@ import { createSpellSystem } from './spells.js';
 import { createPlayer } from './player.js';
 import { createDummies } from './dummies.js';
 import { createHud } from './hud.js';
+import { createSettings, QUALITY_PRESETS } from './settings.js';
+import { createSettingsUi } from './settings-ui.js';
+import { createProgression, TREE } from './skills/index.js';
+import { createSkillTreeUi } from './skills/ui.js';
 import { createAudio } from './audio.js';
 import { createWand } from './wand.js';
 import { buildCharacter } from './character.js';
-import { createSpellbook } from './spellbook.js';
-import { analyzeChant, detectSpellName, ELEMENT_INFO, lookupSpell } from './magic.js';
+import { analyzeChant, ELEMENT_INFO } from './magic.js';
 
 // ---------------------------------------------------------------------------
 // Renderer / scene
@@ -50,13 +53,68 @@ scene.add(camera);
 const world = createWorld(scene);
 const hud = createHud();
 const audio = createAudio();
+const settings = createSettings();
+const settingsUi = createSettingsUi(settings);
+
+// Progression persists to localStorage; the tree UI is opened from the title
+// page and from the pause menu.
+const storage = (() => {
+  try {
+    const k = '__mage_arena_probe__';
+    window.localStorage.setItem(k, '1');
+    window.localStorage.removeItem(k);
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+})();
+
+const progression = createProgression({ tree: TREE, storage });
+
+const skillTree = createSkillTreeUi({
+  progression,
+  onClose: () => {
+    // Returning from the tree restores the menu you came from.
+    if (!state.started) {
+      hud.showStartScreen(true);
+    } else {
+      togglePause(true);
+    }
+  },
+  onChanged: () => {
+    hud.toast('Node bound', 'info', 1200);
+    syncSkillCounters();
+  },
+});
+
+/** Mirror progression into the small always-visible counters. */
+function syncSkillCounters() {
+  const pausePoints = document.getElementById('pause-points');
+  if (pausePoints) pausePoints.textContent = String(progression.points);
+
+  const chipPoints = document.getElementById('pc-points');
+  const chipBuild = document.getElementById('pc-build');
+  const chip = document.getElementById('path-chip');
+  if (chipPoints) chipPoints.textContent = String(progression.points);
+  if (chipBuild) chipBuild.textContent = progression.buildIdentity().label;
+  if (chip) chip.classList.toggle('has-points', progression.points > 0);
+}
+
+
+
+function openSkillTree() {
+  hud.showStartScreen(false);
+  hud.showMenu(false);
+  document.exitPointerLock?.();
+  if (hud.typing) hud.setTyping(false);
+  skillTree.show(true);
+}
 const player = createPlayer(camera, canvas);
 player.handlers.onStep = (sprinting) => audio.step(sprinting);
 const dummies = createDummies(scene);
 const spells = createSpellSystem(scene, { getTargets: () => dummies.list });
 const magicCircle = createMagicCircle(camera);
 const wand = createWand(camera);
-const spellbook = createSpellbook(hud);
 
 // The player's own body. In first person it is hidden from the camera, but it
 // still casts a shadow and it is what the wand-hand belongs to.
@@ -166,10 +224,14 @@ function fireHeldSpell() {
   const info = ELEMENT_INFO[element];
   const power = analysis.power;
 
-  // Mana gate: a named spell costs its listed price, otherwise the cost scales
-  // with how much power the chant actually carried.
-  const named = lookupSpell(analysis.title);
-  const manaCost = named ? named.cost : Math.round(8 + power * 7);
+  // Skill-tree passives shape every cast: damage multipliers, cheaper mana,
+  // better range. Resolved fresh each time so a newly bound node applies at
+  // once without a reload.
+  const bonuses = progression.passives();
+  const damage = Math.round(analysis.damage * bonuses.damage);
+
+  // Mana cost scales with how much power the chant actually carried.
+  const manaCost = Math.max(1, Math.round((8 + power * 7) * bonuses.manaCost));
   if (!hud.vitals.spendMana(manaCost)) {
     hud.toast('Not enough mana — let it recover', 'warn', 1300);
     audio.deny();
@@ -211,13 +273,28 @@ function fireHeldSpell() {
   spells.cast({
     element,
     power,
-    damage: analysis.damage,
+    damage,
     origin,
     direction,
     speed: element === 'earth' ? 27 : element === 'air' ? 40 : 33,
     title: analysis.title,
     analysis,
   });
+
+  // Mastery is earned by casting, not bought.
+  const beforeLevel = progression.masteryOf(element);
+  const gain = progression.recordCast(element, power);
+  if (gain.levels > 0) {
+    hud.toast(
+      `${ELEMENT_INFO[element].name} mastery ${gain.level} · +${gain.points} skill point${gain.points === 1 ? '' : 's'}`,
+      element,
+      2600,
+    );
+    audio.rhyme();
+  } else if (beforeLevel === 0) {
+    hud.toast(`${ELEMENT_INFO[element].name} path opened — see the Skill Tree`, 'info', 2400);
+  }
+  syncSkillCounters();
 
   audio.cast(element, power);
   wand.kick(Math.min(1, 0.45 + power * 0.16));
@@ -232,6 +309,36 @@ function fireHeldSpell() {
   hud.resetChant();
   showPreview(analyzeChant(''));
 }
+
+// ---------------------------------------------------------------------------
+// Settings
+// ---------------------------------------------------------------------------
+
+function applyQuality() {
+  const preset = QUALITY_PRESETS[settings.get('quality')] || QUALITY_PRESETS.high;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, preset.pixelRatio));
+  renderer.shadowMap.enabled = preset.shadows;
+  // Toggling shadows needs every material to recompile.
+  scene.traverse((obj) => {
+    if (!obj.isMesh || !obj.material) return;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (const m of mats) m.needsUpdate = true;
+  });
+  renderer.setSize(window.innerWidth, window.innerHeight);
+}
+
+settings.onChange((state, changed) => {
+  if (changed.includes('sensitivity')) player.sensitivity = state.sensitivity;
+  if (changed.includes('invertY')) player.invertY = state.invertY;
+  if (changed.includes('volume')) audio.setVolume(state.volume);
+  if (changed.includes('quality')) applyQuality();
+});
+
+// Push the loaded settings into the systems that care.
+player.sensitivity = settings.get('sensitivity');
+player.invertY = settings.get('invertY');
+audio.setVolume(settings.get('volume'));
+applyQuality();
 
 // ---------------------------------------------------------------------------
 // Chant / input flow
@@ -297,6 +404,8 @@ function armComposer() {
  * flashing an empty composer.
  */
 window.addEventListener('keydown', (e) => {
+  if (skillTree.isOpen()) return; // the tree owns the keyboard
+
   if (e.key === 'Shift') {
     if (hud.typing) {
       // The composer is open; Shift must not shadow the letters being typed.
@@ -310,20 +419,7 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
-  // Spellbook: Tab (or B) opens/closes it.
-  if ((e.code === 'Tab' || e.code === 'KeyB') && state.started) {
-    e.preventDefault();
-    if (hud.typing) return; // typing mode owns the keyboard
-    if (spellbook.isOpen) closeSpellbook();
-    else if (!state.paused) openSpellbook();
-    return;
-  }
-
   if (e.code === 'Escape') {
-    if (spellbook.isOpen) {
-      closeSpellbook();
-      return;
-    }
     if (hud.typing) {
       hud.setTyping(false);
       showPreview(state.heldSpell || analyzeChant(''));
@@ -366,29 +462,22 @@ window.addEventListener('blur', () => {
   if (state.shiftDown && !hud.typing) state.shiftDown = false;
 });
 
-/// Auto-submit the instant a spell name lands at the end of the chant.
-///
-/// This is now the *only* way a chant is bound, so it deliberately does not
-/// depend on Shift still being down — releasing Shift just after typing the last
-/// letter must not eat a valid spell. `hud.typing` is what says the chant is
-/// still live; cancelling clears it.
-hud.el.chantInput.addEventListener('input', () => {
+/**
+ * Bind the chant currently being composed and hold it.
+ *
+ * There are no named spells to trigger on, so committing is explicit: while the
+ * composer is open, left-click binds what you have written. Elements still come
+ * from the words themselves, so a chant with no elemental weight is refused.
+ */
+function commitChant() {
+  if (!hud.typing) return false;
   const text = hud.el.chantInput.value;
-  if (!hud.typing || state.autoSubmitted) return;
-  if (!detectSpellName(text)) return;
-
-  const analysis = analyzeChant(text);
-  if (!analysis.wordCount) return;
-  if (!analysis.element || analysis.element === 'arcane') return;
-
-  // Defer a tick so the final keystroke is painted into the composer first.
-  setTimeout(() => {
-    if (!hud.typing || state.autoSubmitted) return;
-    if (hud.el.chantInput.value !== text) return;
-    state.autoSubmitted = true;
-    submitChant(text, { auto: true });
-  }, 60);
-});
+  if (!text.trim()) {
+    audio.deny();
+    return false;
+  }
+  return !!submitChant(text);
+}
 
 // ---------------------------------------------------------------------------
 // Pointer lock & mouse
@@ -416,10 +505,14 @@ document.addEventListener('pointerlockchange', () => {
   if (locked) hud.setLockHint(false);
 });
 
-// A single click both restores mouse look and casts, so the player never has to
-// "wake up" the game with a wasted first click.
+// A single left-click does the obvious thing in whatever state you are in:
+// while composing it binds the chant, otherwise it casts and restores mouse look.
 canvas.addEventListener('click', () => {
-  if (!state.started || state.paused || hud.typing) return;
+  if (!state.started || state.paused) return;
+  if (hud.typing) {
+    commitChant();
+    return;
+  }
   if (document.pointerLockElement !== canvas) requestLock();
   fireHeldSpell();
 });
@@ -429,8 +522,10 @@ canvas.addEventListener('click', () => {
 // ---------------------------------------------------------------------------
 
 function startGame() {
+  syncSkillCounters();
   audio.resume();
   audio.ui();
+  if (skillTree.isOpen()) skillTree.show(false);
   state.started = true;
   hud.showStartScreen(false);
   hud.showMenu(false);
@@ -444,7 +539,6 @@ function startGame() {
 function togglePause(paused) {
   if (!state.started) return;
   state.paused = paused;
-  if (paused && spellbook.isOpen) spellbook.close();
   hud.showMenu(paused);
   hud.setLockHint(false);
   if (paused) {
@@ -455,37 +549,18 @@ function togglePause(paused) {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Spellbook
-// ---------------------------------------------------------------------------
-
-function openSpellbook() {
-  if (!state.started || state.paused || hud.typing || spellbook.isOpen) return;
-  state.bookWasRunning = true;
-  document.exitPointerLock?.();
-  spellbook.open();
-}
-
-function closeSpellbook() {
-  spellbook.close();
-  if (state.started && !state.paused) requestLock();
-}
-
-// Escape closes the book before anything else.
-hud.onSpellbookClosed = () => {
-  if (state.started && !state.paused) requestLock();
-};
-
 document.getElementById('start-button').addEventListener('click', startGame);
+document.getElementById('open-tree-button').addEventListener('click', () => {
+  audio.ui();
+  openSkillTree();
+});
+document.getElementById('pause-tree-button').addEventListener('click', () => {
+  audio.ui();
+  openSkillTree();
+});
 document.getElementById('resume-button').addEventListener('click', () => {
   togglePause(false);
   requestLock();
-});
-
-// The pause menu can open the book directly.
-document.getElementById('menu-book-button').addEventListener('click', () => {
-  hud.showMenu(false);
-  spellbook.open();
 });
 
 // ---------------------------------------------------------------------------
@@ -496,7 +571,8 @@ function onResize() {
   const w = window.innerWidth;
   const h = window.innerHeight;
   renderer.setSize(w, h);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  const preset = QUALITY_PRESETS[settings.get('quality')] || QUALITY_PRESETS.high;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, preset.pixelRatio));
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
 }
@@ -534,7 +610,7 @@ function animate() {
   state.time += dt;
 
   // Player
-  player.enabled = !hud.typing && !state.paused && !spellbook.isOpen && state.started;
+  player.enabled = !hud.typing && !state.paused && state.started;
   player.update(dt);
 
   // Body follows the player. In first person the camera sits *inside* the head,
@@ -652,8 +728,12 @@ window.__mageArena = {
   dummies,
   magicCircle,
   wand,
-  spellbook,
   hud,
+  settings,
+  progression,
+  skillTree,
+
+  settingsUi,
   analyzeChant,
   ELEMENT_INFO,
   ARENA_RADIUS,

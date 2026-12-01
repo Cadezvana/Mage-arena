@@ -29,6 +29,7 @@ export function createPlayer(camera, domElement) {
     stepDistance: 0,
     enabled: true,
     sensitivity: 0.0021,
+    invertY: false,
     fovBase: 74,
     fovTarget: 74,
     shake: 0,
@@ -104,7 +105,7 @@ export function createPlayer(camera, domElement) {
     if (!player.enabled) return;
     if (document.pointerLockElement !== domElement) return;
     player.yaw -= e.movementX * player.sensitivity;
-    player.pitch -= e.movementY * player.sensitivity;
+    player.pitch -= e.movementY * player.sensitivity * (player.invertY ? -1 : 1);
     player.pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, player.pitch));
   }
 

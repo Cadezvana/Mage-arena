@@ -5,15 +5,11 @@
 import assert from 'node:assert/strict';
 import {
   analyzeChant,
-  detectSpellName,
   rhymeStrength,
   powerTier,
   editDistance,
   ELEMENT_INFO,
   ELEMENTS,
-  SPELLBOOK,
-  SPELL_CATALOGUE,
-  lookupSpell,
 } from '../src/magic.js';
 
 let passed = 0;
@@ -181,102 +177,6 @@ test('single-line chants cannot rhyme', () => {
 // -------------------------------------------------------------- spell names
 section('Spell name auto-submit');
 
-test('"I cast fireball" is detected', () => {
-  const m = detectSpellName('I cast fireball');
-  assert.equal(m.label, 'Fireball');
-  assert.equal(m.element, 'fire');
-});
-
-test('trailing whitespace and punctuation still auto-submit', () => {
-  assert.ok(detectSpellName('I cast fireball '));
-  assert.ok(detectSpellName('I cast fireball!'));
-  assert.ok(detectSpellName('I cast fireball.'));
-});
-
-test('a spell name mid-sentence does not auto-submit', () => {
-  assert.equal(detectSpellName('I cast fireball, then rain'), null);
-});
-
-test('text after the spell name does not auto-submit', () => {
-  assert.equal(detectSpellName('waterbolt please'), null);
-});
-
-test('typed prefixes do not auto-submit', () => {
-  // "firebal" is a one-letter typo, not a prefix — it is allowed to cast.
-  for (const partial of ['I cast fire', 'I cast fireb', 'I cast fireba']) {
-    assert.equal(detectSpellName(partial), null, `"${partial}" fired early`);
-  }
-});
-
-test('auto-submit ignores capitalisation', () => {
-  for (const text of [
-    'I CAST FIREBALL',
-    'i cast fireball',
-    'I Cast FireBall',
-    'I cast TIDAL WAVE',
-    'I cast Lightning Bolt',
-  ]) {
-    assert.ok(detectSpellName(text), `"${text}" was not detected`);
-  }
-});
-
-test('auto-submit forgives small typos', () => {
-  const cases = [
-    ['I cast firebal', 'Fireball'],
-    ['I cast frieball', 'Fireball'],
-    ['i cast fireballz', 'Fireball'],
-    ['i cast watrebolt', 'Waterbolt'],
-    ['i cast watterbolt', 'Waterbolt'],
-    ['i cast earthquke', 'Earthquake'],
-    ['I cast lighning', 'Lightning'],
-    ['i cast a bouldr', 'Boulder'],
-  ];
-  for (const [text, expected] of cases) {
-    const match = detectSpellName(text);
-    assert.ok(match, `"${text}" did not cast`);
-    assert.equal(match.label, expected, `"${text}" cast ${match.label}`);
-  }
-});
-
-test('typo tolerance does not invent spells from unrelated words', () => {
-  for (const text of ['I cast sandwich', 'I cast the weather', 'bring me a ladder']) {
-    assert.equal(detectSpellName(text), null, `"${text}" miscast`);
-  }
-});
-
-test('a looser spelling never steals a closer spell name', () => {
-  // "waterbolt" is two edits from "waterball", but is an exact spell itself.
-  assert.equal(detectSpellName('I cast waterbolt').label, 'Waterbolt');
-});
-
-test('edit distance handles transpositions', () => {
-  assert.equal(editDistance('teh', 'the'), 1);
-  assert.equal(editDistance('frieball', 'fireball'), 1);
-  assert.equal(editDistance('fireball', 'fireball'), 0);
-});
-
-test('all four elements have at least one auto-submit spell', () => {
-  assert.equal(detectSpellName('I cast fireball').element, 'fire');
-  assert.equal(detectSpellName('I cast waterbolt').element, 'water');
-  assert.equal(detectSpellName('I cast lightning bolt').element, 'air');
-  assert.equal(detectSpellName('I cast earthquake').element, 'earth');
-});
-
-test('a named spell boosts power', () => {
-  const named = analyzeChant('I cast fireball');
-  assert.ok(named.breakdown.name > 0);
-  assert.equal(named.title, 'Fireball');
-});
-
-test('ambiguous nouns need an invocation verb', () => {
-  // "squall" is both a spell name and an ordinary noun.
-  assert.equal(detectSpellName('there is a squall'), null);
-  assert.ok(detectSpellName('I cast a squall'));
-});
-
-// --------------------------------------------------------------------- tiers
-section('Power tiers');
-
 test('tiers increase with power', () => {
   const samples = [1.1, 1.5, 2.0, 2.8, 3.5, 4.5, 6.5];
   const tiers = samples.map(powerTier);
@@ -334,45 +234,55 @@ test('charge rises monotonically with power', () => {
 // Spellbook catalogue
 // ---------------------------------------------------------------------------
 
-test('every element has six catalogue spells, ordered by cost', () => {
-  for (const el of ELEMENTS) {
-    const list = SPELLBOOK[el];
-    assert.equal(list.length, 6, `${el} should list 6 spells`);
-    for (let i = 1; i < list.length; i += 1) {
-      assert.ok(list[i].cost >= list[i - 1].cost, `${el} spells should ascend in cost`);
-    }
+test('there is no spell-name shortcut: words alone pick the element', () => {
+  // "I cast fireball" is only fire because "fire" is in the lexicon — the whole
+  // phrase carries no special weight, and a name-shaped non-word does nothing.
+  assert.equal(analyzeChant('I cast fireball').element, 'arcane');
+  assert.equal(analyzeChant('I cast a zephyrbomb').element, 'arcane');
+  assert.equal(analyzeChant('fire').element, 'fire');
+});
+
+test('titles are generated, never taken from a spell list', () => {
+  const a = analyzeChant('flame and fire and blaze');
+  assert.equal(a.element, 'fire');
+  assert.ok(a.title.startsWith('Fire'), `unexpected title: ${a.title}`);
+  assert.ok(!('spellName' in a), 'analysis should no longer expose a spell name');
+});
+
+test('light and dark chants resolve', () => {
+  assert.equal(analyzeChant('holy light and sacred dawn').element, 'light');
+  assert.equal(analyzeChant('shadow and curse and blight').element, 'dark');
+  assert.equal(analyzeChant('bless').element, 'light');
+  assert.equal(analyzeChant('gloom').element, 'dark');
+});
+
+test('all six elements can be cast from words alone', () => {
+  const samples = {
+    fire: 'flame and fire and blaze',
+    water: 'water tide ocean',
+    earth: 'stone and rock',
+    air: 'wind and storm',
+    light: 'holy radiance',
+    dark: 'curse and hex',
+  };
+  for (const [el, text] of Object.entries(samples)) {
+    assert.equal(analyzeChant(text).element, el, text);
+  }
+  assert.equal(ELEMENTS.length, 6);
+});
+
+test('ordinary prose still summons nothing', () => {
+  // "good" -> "gold" is an accepted one-edit slip of the earth keyword, so it
+  // is deliberately excluded here; the three-word cases are the real check.
+  for (const text of ['hello there friend', 'how are you today', 'what a lovely day']) {
+    assert.equal(analyzeChant(text).element, 'arcane', text);
   }
 });
 
-test('catalogue entries are complete', () => {
-  for (const spell of SPELL_CATALOGUE) {
-    for (const key of ['label', 'phrase', 'tier', 'cost', 'blurb', 'element']) {
-      assert.ok(spell[key] !== undefined && spell[key] !== '', `${spell.label} missing ${key}`);
-    }
-    assert.ok(spell.cost > 0, `${spell.label} needs a positive cost`);
-  }
-});
-
-test('every catalogue spell can actually be typed and cast', () => {
-  for (const spell of SPELL_CATALOGUE) {
-    const found = detectSpellName(`I cast ${spell.phrase}`);
-    assert.ok(found, `"I cast ${spell.phrase}" should be recognised`);
-    assert.equal(found.label, spell.label, `${spell.phrase} should resolve to ${spell.label}`);
-  }
-});
-
-test('lookupSpell resolves catalogue labels only', () => {
-  assert.equal(lookupSpell('Fireball').cost, 14);
-  assert.equal(lookupSpell('Tempest').element, 'air');
-  assert.equal(lookupSpell('Arcane Flicker'), null);
-  assert.equal(lookupSpell('nonsense'), null);
-});
-
-test('ambient cantrip nouns do not fire without an invocation', () => {
-  assert.equal(detectSpellName('there is a ripple on the pond'), null);
-  assert.equal(detectSpellName('a pebble in my boot'), null);
-  assert.equal(detectSpellName('the last ember died'), null);
-  assert.equal(detectSpellName('I cast a pebble').label, 'Pebble');
+test('misspellings of real keywords are forgiven', () => {
+  assert.equal(analyzeChant('shadwo').element, 'dark');
+  assert.equal(analyzeChant('curze').element, 'dark');
+  assert.equal(analyzeChant('flaem').element, 'fire');
 });
 
 // ---------------------------------------------------------------------------
