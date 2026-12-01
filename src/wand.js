@@ -10,14 +10,15 @@
  * screen, pointing forward.
  */
 import * as THREE from 'three';
+import { buildHand } from './hand.js';
 
 // Camera-space placement. The model is built at ~0.33m tall and then scaled
 // down, so it reads as a wand held at arm's length rather than a staff.
-const WAND_SCALE = 0.52;
-const REST_POS = new THREE.Vector3(0.235, -0.27, -0.36);
-const AIM_POS = new THREE.Vector3(0.115, -0.185, -0.4);
+const WAND_SCALE = 0.66;
+const REST_POS = new THREE.Vector3(0.245, -0.235, -0.4);
+const AIM_POS = new THREE.Vector3(0.115, -0.17, -0.43);
 // Lean the shaft up and inwards, tilting the tip toward the crosshair.
-const REST_ROT = new THREE.Euler(0.24, 0.16, 0.5);
+const REST_ROT = new THREE.Euler(0.22, 0.16, 0.5);
 const AIM_ROT = new THREE.Euler(0.05, 0.05, 0.2);
 
 const SHAFT_LEN = 0.3;
@@ -41,6 +42,12 @@ export function createWand(camera) {
   const wood = new THREE.MeshStandardMaterial({ color: 0x5b3a26, roughness: 0.68, metalness: 0.04 });
   const shaft = new THREE.Mesh(new THREE.LatheGeometry(profile, 12), wood);
   root.add(shaft);
+
+  // The hand that holds it. Parented to the shaft so it inherits every sway.
+  const hand = buildHand();
+  hand.position.set(0.004, 0.016, 0.014);
+  hand.rotation.set(0.05, 0.1, -0.08);
+  root.add(hand);
 
   // Leather grip band at the base.
   const leather = new THREE.MeshStandardMaterial({ color: 0x2e1d14, roughness: 0.95 });

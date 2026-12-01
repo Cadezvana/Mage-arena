@@ -288,7 +288,7 @@ export function createHud() {
       heldSpell = null;
       document.body.classList.remove('holding');
       refresh();
-      el.chantStatus.textContent = 'Type · Enter = new line · release Shift to hold';
+      el.chantStatus.textContent = 'Type · Enter = new line · release Shift to cancel';
       // Focus synchronously, then once more on the next frame. Focusing an
       // element inside a `visibility: hidden` subtree is a no-op in some
       // browsers, so we retry after the overlay has begun to appear.
@@ -296,6 +296,13 @@ export function createHud() {
       requestAnimationFrame(() => {
         if (typing) el.chantInput.focus({ preventScroll: true });
       });
+      // A short safety net: if focus was lost to the pointer-lock teardown,
+      // grab it again immediately so the first keystrokes land in the chant.
+      setTimeout(() => {
+        if (typing && document.activeElement !== el.chantInput) {
+          el.chantInput.focus({ preventScroll: true });
+        }
+      }, 0);
     } else {
       el.chantInput.blur();
       el.chantMirror.innerHTML = '<span class="w w-stop">…</span>';
@@ -325,6 +332,18 @@ export function createHud() {
     toast,
     damageNumber,
     updatePlaceholder,
+
+    /** Select-all so the first keystroke replaces any leftover chant. */
+    primeInput() {
+      el.chantInput.value = '';
+      el.chantInput.focus({ preventScroll: true });
+      try {
+        el.chantInput.setSelectionRange(0, 0);
+      } catch {
+        /* ignore */
+      }
+      refresh();
+    },
 
     setPlaying(playing) {
       document.body.classList.toggle('playing', playing);

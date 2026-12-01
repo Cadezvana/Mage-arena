@@ -235,37 +235,65 @@ function beginTyping() {
   lastChargeBucket = -1;
 }
 
-function endTypingAndHold() {
-  if (!hud.typing) return;
-  const text = hud.el.chantInput.value;
-  if (!text.trim()) {
-    hud.setTyping(false);
-    showPreview(analyzeChant(''));
-    return;
-  }
-  if (state.autoSubmitted || (state.heldSpell && state.lastSubmittedText === text)) {
-    hud.setTyping(false);
-    state.autoSubmitted = false;
-    return;
-  }
-  const result = submitChant(text);
-  if (!result) {
-    // Invalid chant: keep composing so the mage can fix it.
-    hud.setTyping(true);
+/**
+ * Shift released -> discard the chant.
+ *
+ * Holding Shift no longer "submits" anything. A chant is bound only by typing a
+ * complete spell name (which auto-casts), so letting go is always a cancel.
+ */
+function cancelChant({ quiet = false } = {}) {
+  if (!hud.typing && !state.shiftDown) return;
+
+  const hadText = hud.el.chantInput.value.trim().length > 0;
+
+  state.shiftDown = false;
+  state.chanting = false;
+  state.autoSubmitted = false;
+
+  hud.setTyping(false);
+  hud.el.chantInput.value = '';
+  hud.setHeldSpell(state.heldSpell);
+  showPreview(state.heldSpell || analyzeChant(''));
+
+  if (hadText && !quiet) {
+    audio.deny();
+    hud.toast('Chant cancelled', 'warn', 1100);
   }
 }
 
+/** Open the composer and make sure the very next keystroke lands in it. */
+function armComposer() {
+  if (hud.typing) {
+    hud.primeInput();
+    return;
+  }
+  if (state.paused || !state.started) return;
+  state.chanting = true;
+  beginTyping();
+  hud.primeInput();
+}
+
+/**
+ * Shift is a one-shot modifier, not a hold.
+ *
+ * The physical key stays down while the mage types, which would otherwise turn
+ * every letter into a capital (or a symbol, with Shift+number). So rather than
+ * leaving Shift "held", we consume the first Shift keystroke to open the
+ * composer and then let go of it logically. The real keyup only cancels when no
+ * typing has started yet, which means a quick tap is a clean no-op instead of
+ * flashing an empty composer.
+ */
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Shift') {
-    if (!state.shiftDown) {
-      state.shiftDown = true;
-      if (!state.paused && state.started && document.activeElement !== hud.el.chantInput) {
-        state.chanting = true;
-        beginTyping();
-      }
+    if (hud.typing) {
+      // The composer is open; Shift must not shadow the letters being typed.
+      e.preventDefault();
+      return;
     }
-    // Don't let Shift's default behaviour interfere while typing.
-    if (hud.typing) e.preventDefault();
+    if (state.shiftDown) return; // auto-repeat
+    state.shiftDown = true;
+    if (state.started && !state.paused) armComposer();
+    e.preventDefault();
     return;
   }
 
@@ -301,11 +329,16 @@ window.addEventListener('keydown', (e) => {
 
 function releaseShift() {
   if (!state.shiftDown) return;
-  state.shiftDown = false;
+
   if (hud.typing) {
-    // Auto-submit on release.
-    endTypingAndHold();
+    // Letting go of Shift cancels the chant.
+    cancelChant();
+    return;
   }
+
+  // Tapped Shift without typing yet: just lower it, nothing to cancel.
+  state.shiftDown = false;
+  state.chanting = false;
 }
 
 // Capture phase so the composer textarea can't swallow the Shift release.
@@ -321,9 +354,14 @@ window.addEventListener('blur', () => {
 });
 
 /// Auto-submit the instant a spell name lands at the end of the chant.
+///
+/// This is now the *only* way a chant is bound, so it deliberately does not
+/// depend on Shift still being down — releasing Shift just after typing the last
+/// letter must not eat a valid spell. `hud.typing` is what says the chant is
+/// still live; cancelling clears it.
 hud.el.chantInput.addEventListener('input', () => {
   const text = hud.el.chantInput.value;
-  if (!state.shiftDown || state.autoSubmitted) return;
+  if (!hud.typing || state.autoSubmitted) return;
   if (!detectSpellName(text)) return;
 
   const analysis = analyzeChant(text);
@@ -332,7 +370,7 @@ hud.el.chantInput.addEventListener('input', () => {
 
   // Defer a tick so the final keystroke is painted into the composer first.
   setTimeout(() => {
-    if (!state.shiftDown || !hud.typing) return;
+    if (!hud.typing || state.autoSubmitted) return;
     if (hud.el.chantInput.value !== text) return;
     state.autoSubmitted = true;
     submitChant(text, { auto: true });

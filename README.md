@@ -1,8 +1,8 @@
 # Mage Arena
 
-A first-person spellcasting game where **your words are your weapon**. Hold Shift,
-chant a spell out loud on your keyboard, and a magic circle forms in front of you.
-Release Shift to hold the spell, then left-click to fire it.
+A first-person spellcasting game where **your words are your weapon**. Press Shift
+and start typing — a magic circle forms in front of you as you chant. Name a spell
+and it binds instantly; release Shift to cancel. Then left-click to fire it.
 
 Bright blue skies, green grass, an ancient stone circle, and four schools of magic:
 **Fire, Water, Air, and Earth.**
@@ -27,10 +27,11 @@ npm run preview
 
 | Input | Action |
 | --- | --- |
-| **Hold Shift** | Enter chanting mode — the magic circle begins to form |
+| **Press Shift** | Enter chanting immediately — the magic circle begins to form |
 | **Type** | Compose your chant; the circle charges and changes element live |
 | **Enter** | Start a new line (line endings are what can rhyme) |
-| **Release Shift** | Auto-submit — the spell is bound and held, hovering in front of you |
+| **Type a spell name** | Casts at once — the only way a chant is bound |
+| **Release Shift** | Cancel the chant and discard it |
 | **Left click** | Fire the held spell (costs mana) |
 | **WASD / Space** | Move and jump |
 | **Tab** / **B** | Open or close the spellbook |
@@ -76,11 +77,24 @@ A few things worth knowing:
   e's, then compares the final vowel sound plus trailing consonants. `fire` and
   `desire` rhyme; `stone` and `own` rhyme; `blaze` and `wave` are only assonance
   and score much lower. Repeating the exact same word is a deliberately weak rhyme.
-- **Spell names auto-submit.** Type `I cast fireball` and the moment the `l`
-  lands the chant is bound, no Shift release needed. Capitalisation never
-  matters (`FIREBALL`, `FireBall`), and small slips are forgiven (`firebal`,
-  `frieball`, `watterbolt`) — but genuinely different words still are not
-  spells, so `I cast fire` stays a plain chant.
+- **Spell names cast instantly.** Type `I cast fireball` and the moment the `l`
+  lands the spell is bound and held. This is the only way to commit a chant —
+  releasing Shift always cancels. Capitalisation never matters (`FIREBALL`,
+  `FireBall`), and small slips are forgiven (`firebal`, `frieball`,
+  `watterbolt`) — but genuinely different words still are not spells, so
+  `I cast fire` stays a plain chant.
+
+### Shift is a trigger, not a hold
+
+Pressing Shift opens the composer **on the keystroke itself**, so you can type
+without waiting for a transition. Because the physical key stays down while you
+type, Shift is treated as a one-shot modifier: the opening keystroke is consumed
+and the letters you type arrive normally rather than as capitals or symbols.
+
+Letting go of Shift **cancels** whatever is in the composer. If the chant had
+text in it you get a "Chant cancelled" toast; a quick tap with nothing typed is
+a silent no-op. If a spell name already fired, the held spell survives the
+release untouched.
 
 ### The spellbook
 
@@ -96,8 +110,10 @@ more than the cantrip alone.
 
 ### The wand
 
-A small wooden wand sits in the lower right of the view. It breathes while idle,
-bobs as you walk, and lifts toward the crosshair while you chant. The crystal
+A mage's hand grips a small wooden wand in the lower right of the view — palm,
+curled fingers, thumb across the grip and a dark sleeve cuff at the wrist. The
+hand and wand breathe while idle, bob as you walk, and lift toward the crosshair
+while you chant. The crystal
 takes the colour of the element you are channelling and brightens as the chant
 builds; each cast flicks it back with recoil.
 
@@ -154,6 +170,7 @@ src/dummies.js        Practice targets with spring physics
 src/hud.js            HUD + chant composer UI
 src/spellbook.js      the Tab overlay: filters, search, spell cards
 src/wand.js           first-person wand model, sway and casting feedback
+src/hand.js           the gripping hand: palm, fingers, thumb, sleeve
 src/audio.js          Procedural WebAudio sound effects
 src/style.css         Interface styling
 scripts/test-magic.mjs  Unit tests for the scoring engine
