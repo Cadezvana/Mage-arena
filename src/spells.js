@@ -1,0 +1,977 @@
+/**
+ * MAGE ARENA — spell projectiles, impacts, and lingering area effects.
+ *
+ * Four basic spells: Fire, Water, Air, Earth. Each has its own silhouette,
+ * flight behaviour, trail, and impact so they read differently at a glance.
+ */
+import * as THREE from 'three';
+import { ELEMENT_INFO } from './magic.js';
+
+// ---------------------------------------------------------------------------
+// Shared resources
+// ---------------------------------------------------------------------------
+
+const glowTex = (() => {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.3, 'rgba(255,255,255,0.6)');
+  g.addColorStop(0.7, 'rgba(255,255,255,0.1)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+})();
+
+const runeSpriteTex = (() => {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  ctx.translate(size / 2, size / 2);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `${size * 0.6}px "Segoe UI Symbol", serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const runes = 'ᚠᚢᚦᚨᚱᚲᚷᚹᚺᚾᛁᛃᛈᛉᛊᛏᛒᛖᛗᛚ';
+  ctx.fillText(runes[Math.floor(Math.random() * runes.length)], 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+})();
+
+function additiveMat(opts) {
+  return new THREE.MeshBasicMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    ...opts,
+  });
+}
+
+function standardMat(opts) {
+  return new THREE.MeshStandardMaterial({ roughness: 0.6, metalness: 0.05, ...opts });
+}
+
+// ---------------------------------------------------------------------------
+// Caster-visible bolt visuals
+// ---------------------------------------------------------------------------
+
+function buildFireBolt() {
+  const group = new THREE.Group();
+  const core = new THREE.Mesh(
+    new THREE.IcosahedronGeometry(0.24, 1),
+    additiveMat({ color: 0xffd27a, opacity: 0.95 }),
+  );
+  group.add(core);
+  const shell = new THREE.Mesh(
+    new THREE.IcosahedronGeometry(0.36, 1),
+    additiveMat({ color: 0xff5a1e, opacity: 0.55 }),
+  );
+  group.add(shell);
+  const glow = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: glowTex,
+      color: 0xff7a30,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      opacity: 0.9,
+    }),
+  );
+  glow.scale.setScalar(1.5);
+  group.add(glow);
+  const flames = [];
+  for (let i = 0; i < 6; i++) {
+    const f = new THREE.Mesh(
+      new THREE.ConeGeometry(0.13, 0.45, 5),
+      additiveMat({ color: i % 2 ? 0xffc35a : 0xff6a20, opacity: 0.6 }),
+    );
+    group.add(f);
+    flames.push({ mesh: f, phase: Math.random() * 6.28, speed: 4 + Math.random() * 3 });
+  }
+  return {
+    group,
+    update(t, dir) {
+      core.rotation.x += 0.05;
+      core.rotation.y += 0.07;
+      shell.rotation.y -= 0.09;
+      shell.scale.setScalar(1 + Math.sin(t * 14) * 0.08);
+      flames.forEach((f, i) => {
+        const a = (i / flames.length) * Math.PI * 2;
+        f.mesh.position.set(
+          Math.cos(a) * 0.22,
+          Math.sin(a) * 0.22,
+          -0.3 - Math.abs(Math.sin(t * f.speed + f.phase)) * 0.5,
+        );
+        f.mesh.scale.setScalar(0.7 + Math.sin(t * f.speed + f.phase) * 0.4);
+      });
+    },
+    color: 0xff7a30,
+  };
+}
+
+function buildWaterBolt() {
+  const group = new THREE.Group();
+  const core = new THREE.Mesh(
+    new THREE.IcosahedronGeometry(0.2, 2),
+    additiveMat({ color: 0xbdf1ff, opacity: 0.9 }),
+  );
+  group.add(core);
+  const globe = new THREE.Mesh(
+    new THREE.IcosahedronGeometry(0.32, 1),
+    new THREE.MeshStandardMaterial({
+      color: 0x2b9fe0,
+      transparent: true,
+      opacity: 0.55,
+      roughness: 0.15,
+      metalness: 0.3,
+    }),
+  );
+  group.add(globe);
+  const glow = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: glowTex,
+      color: 0x53c8ff,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      opacity: 0.85,
+    }),
+  );
+  glow.scale.setScalar(1.3);
+  group.add(glow);
+  const droplets = [];
+  for (let i = 0; i < 9; i++) {
+    const d = new THREE.Mesh(
+      new THREE.SphereGeometry(0.045 + Math.random() * 0.04, 6, 5),
+      additiveMat({ color: 0xa8e8ff, opacity: 0.8 }),
+    );
+    group.add(d);
+    droplets.push({ mesh: d, a: Math.random() * 6.28, r: 0.3 + Math.random() * 0.25, s: 1 + Math.random() * 2 });
+  }
+  return {
+    group,
+    update(t) {
+      core.rotation.y += 0.04;
+      globe.rotation.x += 0.02;
+      globe.rotation.z += 0.015;
+      droplets.forEach((d) => {
+        const a = d.a + t * d.s;
+        d.mesh.position.set(Math.cos(a) * d.r, Math.sin(a * 1.7) * d.r * 0.7, -Math.abs(Math.sin(a)) * 0.5);
+      });
+    },
+    color: 0x53c8ff,
+  };
+}
+
+function buildAirBolt() {
+  const group = new THREE.Group();
+  const core = new THREE.Mesh(
+    new THREE.IcosahedronGeometry(0.15, 1),
+    additiveMat({ color: 0xffffff, opacity: 0.95 }),
+  );
+  group.add(core);
+  const glow = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: glowTex,
+      color: 0xb8f6ff,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      opacity: 0.9,
+    }),
+  );
+  glow.scale.setScalar(1.25);
+  group.add(glow);
+  const rings = [];
+  for (let i = 0; i < 4; i++) {
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(0.3 + i * 0.05, 0.018, 6, 28),
+      additiveMat({ color: i % 2 ? 0xe9fdff : 0x9fe8ff, opacity: 0.6 }),
+    );
+    group.add(ring);
+    rings.push({ mesh: ring, phase: i * 0.7, speed: 5 + i * 2 });
+  }
+  const sparks = [];
+  for (let i = 0; i < 5; i++) {
+    const s = new THREE.Mesh(
+      new THREE.BoxGeometry(0.02, 0.02, 0.3),
+      additiveMat({ color: 0xffffff, opacity: 0.9 }),
+    );
+    group.add(s);
+    sparks.push({ mesh: s, a: Math.random() * 6.28, r: 0.2 + Math.random() * 0.25, s: 3 + Math.random() * 3 });
+  }
+  return {
+    group,
+    update(t) {
+      core.rotation.x += 0.13;
+      core.rotation.z += 0.09;
+      rings.forEach((r) => {
+        r.mesh.rotation.x = t * r.speed + r.phase;
+        r.mesh.rotation.y = t * r.speed * 0.7;
+        r.mesh.position.z = Math.sin(t * r.speed + r.phase) * 0.2;
+        r.mesh.scale.setScalar(1 + Math.sin(t * 6 + r.phase) * 0.12);
+      });
+      sparks.forEach((s) => {
+        const a = s.a + t * s.s;
+        s.mesh.position.set(Math.cos(a) * s.r, Math.sin(a) * s.r, -0.15 - Math.abs(Math.sin(a * 2)) * 0.5);
+        s.mesh.rotation.z = a;
+      });
+    },
+    color: 0xb8f6ff,
+  };
+}
+
+function buildEarthBolt() {
+  const group = new THREE.Group();
+  const core = new THREE.Mesh(
+    new THREE.DodecahedronGeometry(0.3, 0),
+    standardMat({ color: 0x9b6b3f, roughness: 0.95, flatShading: true }),
+  );
+  core.scale.set(1, 1.15, 1);
+  group.add(core);
+  const crystalMat = standardMat({
+    color: 0xe4d798,
+    roughness: 0.2,
+    metalness: 0.4,
+    emissive: 0x6a5a20,
+    emissiveIntensity: 0.6,
+    flatShading: true,
+  });
+  const crystals = [];
+  for (let i = 0; i < 4; i++) {
+    const cr = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.26 + Math.random() * 0.1, 5), crystalMat);
+    cr.position.set(
+      (Math.random() - 0.5) * 0.35,
+      (Math.random() - 0.5) * 0.35,
+      (Math.random() - 0.5) * 0.3,
+    );
+    cr.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+    group.add(cr);
+    crystals.push(cr);
+  }
+  const dust = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: glowTex,
+      color: 0xc49a62,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      opacity: 0.55,
+    }),
+  );
+  dust.scale.setScalar(1.4);
+  group.add(dust);
+  const shards = [];
+  for (let i = 0; i < 5; i++) {
+    const s = new THREE.Mesh(
+      new THREE.TetrahedronGeometry(0.07, 0),
+      standardMat({ color: 0x8c7a5c, roughness: 1, flatShading: true }),
+    );
+    group.add(s);
+    shards.push({ mesh: s, a: Math.random() * 6.28, r: 0.32 + Math.random() * 0.2, s: 2 + Math.random() * 2 });
+  }
+  return {
+    group,
+    update(t) {
+      core.rotation.x += 0.06;
+      core.rotation.y += 0.04;
+      crystals.forEach((c, i) => {
+        c.rotation.x += 0.02 + i * 0.004;
+        c.rotation.y += 0.03;
+      });
+      shards.forEach((s) => {
+        const a = s.a + t * s.s;
+        s.mesh.position.set(Math.cos(a) * s.r, Math.sin(a) * s.r, -Math.abs(Math.sin(a)) * 0.4);
+        s.mesh.rotation.x += 0.1;
+        s.mesh.rotation.y += 0.13;
+      });
+    },
+    color: 0xc49a62,
+  };
+}
+
+const BUILDERS = {
+  fire: buildFireBolt,
+  water: buildWaterBolt,
+  air: buildAirBolt,
+  earth: buildEarthBolt,
+};
+
+// ---------------------------------------------------------------------------
+// Spell system
+// ---------------------------------------------------------------------------
+
+export function createSpellSystem(scene, { getTargets } = {}) {
+  const projectiles = [];
+  const effects = [];
+  const tempVec = new THREE.Vector3();
+  const tempVec2 = new THREE.Vector3();
+  const tempObj = new THREE.Object3D();
+
+  // Flash light used by impacts.
+  const impactLight = new THREE.PointLight(0xffffff, 0, 26, 1.6);
+  scene.add(impactLight);
+  let lightT = 0;
+  const lightColor = new THREE.Color();
+
+  /**
+   * Launch a spell.
+   * @param {object} opts
+   * @param {string} opts.element fire|water|air|earth
+   * @param {number} opts.power
+   * @param {number} opts.damage
+   * @param {THREE.Vector3} opts.origin
+   * @param {THREE.Vector3} opts.direction normalized
+   * @param {number} opts.speed
+   * @param {string} opts.title
+   * @returns {object} the projectile
+   */
+  function cast({ element, power, damage, origin, direction, speed, title, analysis }) {
+    const info = ELEMENT_INFO[element] || ELEMENT_INFO.arcane;
+    const visual = (BUILDERS[element] || buildFireBolt)();
+    visual.group.position.copy(origin);
+    scene.add(visual.group);
+
+    const radius = 0.3 + Math.min(0.55, power * 0.05);
+    const projectile = {
+      element,
+      info,
+      power,
+      damage,
+      title: title || info.name,
+      analysis,
+      mesh: visual.group,
+      visual,
+      velocity: direction.clone().multiplyScalar(speed || 34),
+      radius,
+      life: 0,
+      maxLife: 4.2,
+      alive: true,
+      trail: [],
+      trailAccum: 0,
+      radiusDamage: 2.2 + power * 0.85,
+      wobble: Math.random() * Math.PI * 2,
+    };
+    projectiles.push(projectile);
+
+    // Small muzzle flash.
+    spawnFlash(origin, info.color, 0.9 * Math.min(2, power * 0.4));
+    impactLight.color.copy(new THREE.Color(info.accent));
+    impactLight.position.copy(origin);
+    impactLight.intensity = 9 * Math.min(1.6, 0.5 + power * 0.25);
+    lightColor.copy(new THREE.Color(info.accent));
+    lightT = 0.28;
+
+    return projectile;
+  }
+
+  function spawnFlash(position, color, strength = 1) {
+    const sprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: glowTex,
+        color,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        opacity: 1,
+      }),
+    );
+    sprite.position.copy(position);
+    sprite.scale.setScalar(0.45 * strength);
+    scene.add(sprite);
+    effects.push({
+      kind: 'flash',
+      object: sprite,
+      t: 0,
+      life: 0.3,
+      update(dt) {
+        this.t += dt;
+        const k = this.t / this.life;
+        sprite.material.opacity = (1 - k) * (1 - k) * 0.55;
+        sprite.scale.setScalar((0.45 + k * 1.1) * strength);
+        return k >= 1;
+      },
+      dispose() {
+        scene.remove(sprite);
+        sprite.material.dispose();
+      },
+    });
+  }
+
+  function spawnRing(position, color, maxRadius, life = 0.5, { flat = false, thickness = 0.06 } = {}) {
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(1, thickness, 8, 48),
+      additiveMat({ color, opacity: 0.55 }),
+    );
+    ring.position.copy(position);
+    if (flat) ring.rotation.x = -Math.PI / 2;
+    scene.add(ring);
+    effects.push({
+      kind: 'ring',
+      object: ring,
+      t: 0,
+      life,
+      update(dt) {
+        this.t += dt;
+        const k = Math.min(1, this.t / this.life);
+        const e = 1 - Math.pow(1 - k, 3);
+        ring.scale.setScalar(0.25 + e * maxRadius);
+        ring.material.opacity = (1 - k) * (1 - k) * 0.6;
+        return k >= 1;
+      },
+      dispose() {
+        scene.remove(ring);
+        ring.geometry.dispose();
+        ring.material.dispose();
+      },
+    });
+  }
+
+  function spawnDebris(position, color, count, { speed = 8, gravity = 16, size = 0.09, life = 1.1, elem = 'earth' } = {}) {
+    for (let i = 0; i < count; i++) {
+      const geo =
+        elem === 'earth'
+          ? new THREE.TetrahedronGeometry(size * (0.6 + Math.random() * 0.8), 0)
+          : new THREE.SphereGeometry(size * (0.6 + Math.random() * 0.7), 5, 4);
+      const mesh = new THREE.Mesh(
+        geo,
+        elem === 'earth'
+          ? standardMat({ color: 0xb08a5c, roughness: 1, flatShading: true })
+          : additiveMat({ color, opacity: 0.9 }),
+      );
+      mesh.position.copy(position);
+      scene.add(mesh);
+      const dir = new THREE.Vector3(
+        Math.random() - 0.5,
+        Math.random() * 0.8 + 0.15,
+        Math.random() - 0.5,
+      ).normalize();
+      const vel = dir.multiplyScalar(speed * (0.4 + Math.random() * 0.8));
+      effects.push({
+        kind: 'debris',
+        object: mesh,
+        t: 0,
+        life: life * (0.6 + Math.random() * 0.6),
+        vel,
+        spin: new THREE.Vector3(
+          (Math.random() - 0.5) * 12,
+          (Math.random() - 0.5) * 12,
+          (Math.random() - 0.5) * 12,
+        ),
+        update(dt) {
+          this.t += dt;
+          this.vel.y -= gravity * dt;
+          mesh.position.addScaledVector(this.vel, dt);
+          mesh.rotation.x += this.spin.x * dt;
+          mesh.rotation.y += this.spin.y * dt;
+          mesh.rotation.z += this.spin.z * dt;
+          if (mesh.position.y < 0.08) {
+            mesh.position.y = 0.08;
+            this.vel.y *= -0.32;
+            this.vel.x *= 0.6;
+            this.vel.z *= 0.6;
+          }
+          if (this.t > this.life * 0.7 && mesh.material.transparent) {
+            mesh.material.opacity = Math.max(0, 1 - (this.t - this.life * 0.7) / (this.life * 0.3));
+          }
+          return this.t >= this.life;
+        },
+        dispose() {
+          scene.remove(mesh);
+          geo.dispose();
+          mesh.material.dispose();
+        },
+      });
+    }
+  }
+
+  // --- Element-specific impact behaviours --------------------------------
+
+  function impactFire(p, pos) {
+    const scale = 0.8 + Math.min(2.2, p.power * 0.3);
+    spawnRing(pos, 0xff7a20, 2.2 * scale, 0.45, { flat: true, thickness: 0.07 });
+    spawnRing(pos.clone().setY(pos.y + 0.03), 0xff3d00, 2.6 * scale, 0.6, { flat: true, thickness: 0.045 });
+    spawnDebris(pos, 0xff8a3c, 16, { speed: 7 * scale, gravity: 10, size: 0.08, elem: 'fire' });
+    spawnFlash(pos, 0xff8a3a, 1.5 * scale);
+
+    // Rising flame pillar
+    const pillar = new THREE.Group();
+    const count = 7;
+    for (let i = 0; i < count; i++) {
+      const c = new THREE.Mesh(
+        new THREE.ConeGeometry(0.3 + Math.random() * 0.2, 1.2 + Math.random(), 6),
+        additiveMat({ color: i % 2 ? 0xff9a3a : 0xff4a10, opacity: 0.42 }),
+      );
+      c.position.set((Math.random() - 0.5) * 1.2, 0, (Math.random() - 0.5) * 1.2);
+      pillar.add(c);
+    }
+    pillar.position.copy(pos);
+    scene.add(pillar);
+    effects.push({
+      kind: 'firePillar',
+      object: pillar,
+      t: 0,
+      life: 0.75,
+      update(dt) {
+        this.t += dt;
+        const k = this.t / this.life;
+        pillar.children.forEach((c, i) => {
+          c.position.y = k * (1.4 + i * 0.25) * (0.6 + p.power * 0.12);
+          c.scale.setScalar(1 - k * 0.75);
+          c.material.opacity = (1 - k) * 0.6;
+        });
+        return k >= 1;
+      },
+      dispose() {
+        scene.remove(pillar);
+        pillar.children.forEach((c) => {
+          c.geometry.dispose();
+          c.material.dispose();
+        });
+      },
+    });
+  }
+
+  function impactWater(p, pos) {
+    const scale = 0.8 + Math.min(2.2, p.power * 0.3);
+    spawnRing(pos, 0x3fb8e8, 2.0 * scale, 0.5, { flat: true, thickness: 0.06 });
+    spawnDebris(pos, 0x5fcdf0, 22, { speed: 8 * scale, gravity: 18, size: 0.06, elem: 'fire' });
+    spawnFlash(pos, 0x6fd8ff, 1.3 * scale);
+
+    // Splash crown of water droplets
+    const splash = new THREE.Group();
+    const n = 14;
+    const drops = [];
+    for (let i = 0; i < n; i++) {
+      const d = new THREE.Mesh(
+        new THREE.SphereGeometry(0.08 + Math.random() * 0.05, 5, 4),
+        new THREE.MeshStandardMaterial({
+          color: 0x62c8f0,
+          roughness: 0.1,
+          metalness: 0.15,
+          transparent: true,
+          opacity: 0.85,
+        }),
+      );
+      const a = (i / n) * Math.PI * 2;
+      d.position.set(Math.cos(a) * 0.3, 0.1, Math.sin(a) * 0.3);
+      splash.add(d);
+      drops.push({ mesh: d, a, speed: 2.6 + Math.random() * 2 });
+    }
+    splash.position.copy(pos);
+    scene.add(splash);
+    effects.push({
+      kind: 'splash',
+      object: splash,
+      t: 0,
+      life: 0.85,
+      update(dt) {
+        this.t += dt;
+        const k = this.t / this.life;
+        drops.forEach((d) => {
+          const r = 0.3 + k * 2.2 * scale;
+          const h = Math.sin(k * Math.PI) * (1.6 + d.speed * 0.4);
+          d.mesh.position.set(Math.cos(d.a) * r, h, Math.sin(d.a) * r);
+          d.mesh.scale.setScalar(1 - k * 0.5);
+        });
+        return k >= 1;
+      },
+      dispose() {
+        scene.remove(splash);
+        splash.children.forEach((c) => {
+          c.geometry.dispose();
+          c.material.dispose();
+        });
+      },
+    });
+
+    // Ground frost patch
+    spawnFrostPatch(pos, 2.2 * scale, p.power);
+  }
+
+  function spawnFrostPatch(pos, radius, power) {
+    const patch = new THREE.Mesh(
+      new THREE.CircleGeometry(1, 24),
+      new THREE.MeshStandardMaterial({
+        color: 0xd8f6ff,
+        transparent: true,
+        opacity: 0.55,
+        roughness: 0.4,
+        emissive: 0x3a90b0,
+        emissiveIntensity: 0.15,
+        depthWrite: false,
+      }),
+    );
+    patch.rotation.x = -Math.PI / 2;
+    patch.position.copy(pos);
+    patch.position.y = 0.06;
+    scene.add(patch);
+    const anchors = [];
+    effects.push({
+      kind: 'frost',
+      object: patch,
+      t: 0,
+      life: 3.2,
+      update(dt) {
+        this.t += dt;
+        const k = this.t / this.life;
+        const s = radius * Math.min(1, this.t * 5);
+        patch.scale.setScalar(s);
+        patch.material.opacity = (1 - k * k) * 0.5;
+        return k >= 1;
+      },
+      dispose() {
+        scene.remove(patch);
+        patch.geometry.dispose();
+        patch.material.dispose();
+      },
+    });
+  }
+
+  function impactAir(p, pos) {
+    const scale = 0.8 + Math.min(2.2, p.power * 0.3);
+    spawnRing(pos, 0x7fdcf5, 2.6 * scale, 0.38, { flat: false, thickness: 0.05 });
+    spawnRing(pos, 0x4fc8e8, 1.8 * scale, 0.55, { flat: true, thickness: 0.04 });
+    spawnFlash(pos, 0xbdf4ff, 1.2 * scale);
+    spawnDebris(pos, 0xc0f4ff, 10, { speed: 10 * scale, gravity: 4, size: 0.05, elem: 'fire' });
+
+    // Expanding shockwave disc
+    const disc = new THREE.Mesh(
+      new THREE.CircleGeometry(1, 32),
+      additiveMat({ color: 0x8fe8ff, opacity: 0.28 }),
+    );
+    disc.rotation.x = -Math.PI / 2;
+    disc.position.copy(pos);
+    disc.position.y = Math.max(0.1, pos.y);
+    scene.add(disc);
+    effects.push({
+      kind: 'shockwave',
+      object: disc,
+      t: 0,
+      life: 0.6,
+      update(dt) {
+        this.t += dt;
+        const k = this.t / this.life;
+        disc.scale.setScalar(0.4 + k * 3.2 * scale);
+        disc.material.opacity = (1 - k) * 0.22;
+        return k >= 1;
+      },
+      dispose() {
+        scene.remove(disc);
+        disc.geometry.dispose();
+        disc.material.dispose();
+      },
+    });
+
+    // Small vortex burst
+    const vortex = new THREE.Group();
+    const rings = [];
+    for (let i = 0; i < 4; i++) {
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(0.4 + i * 0.12, 0.03, 6, 32),
+        additiveMat({ color: 0x9fe0f5, opacity: 0.4 }),
+      );
+      ring.rotation.x = Math.PI / 2;
+      vortex.add(ring);
+      rings.push(ring);
+    }
+    vortex.position.copy(pos);
+    scene.add(vortex);
+    effects.push({
+      kind: 'vortex',
+      object: vortex,
+      t: 0,
+      life: 0.8,
+      update(dt) {
+        this.t += dt;
+        const k = this.t / this.life;
+        rings.forEach((r, i) => {
+          r.rotation.z += dt * (4 + i * 2);
+          r.position.y = i * 0.35 + k * 1.2;
+          r.scale.setScalar(1 + Math.sin(k * Math.PI) * 1.6 * scale);
+          r.material.opacity = (1 - k) * 0.35;
+        });
+        return k >= 1;
+      },
+      dispose() {
+        scene.remove(vortex);
+        vortex.children.forEach((c) => {
+          c.geometry.dispose();
+          c.material.dispose();
+        });
+      },
+    });
+  }
+
+  function impactEarth(p, pos) {
+    const scale = 0.8 + Math.min(2.2, p.power * 0.3);
+    spawnRing(pos, 0xc9a06a, 2.4 * scale, 0.5, { flat: true, thickness: 0.09 });
+    spawnDebris(pos, 0xb08a5c, 24, { speed: 8 * scale, gravity: 22, size: 0.11, elem: 'earth' });
+    spawnFlash(pos, 0xd0b070, 1.1 * scale);
+
+    // Rising stone spikes
+    const spikeGroup = new THREE.Group();
+    const spikeCount = 6 + Math.floor(p.power);
+    const spikeMat = standardMat({ color: 0xa8855a, roughness: 1, flatShading: true });
+    const spikes = [];
+    for (let i = 0; i < spikeCount; i++) {
+      const h = 0.8 + Math.random() * 1.8 * Math.min(2, 0.6 + p.power * 0.2);
+      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.26 + Math.random() * 0.16, h, 5), spikeMat);
+      const a = (i / spikeCount) * Math.PI * 2 + Math.random() * 0.5;
+      const r = Math.random() * 1.7 * scale;
+      spike.position.set(Math.cos(a) * r, -h * 0.6, Math.sin(a) * r);
+      spike.rotation.set((Math.random() - 0.5) * 0.3, Math.random() * 3, (Math.random() - 0.5) * 0.3);
+      spike.castShadow = true;
+      spikeGroup.add(spike);
+      spikes.push({ mesh: spike, targetY: h * 0.42 - 0.1, delay: Math.random() * 0.12 });
+    }
+    spikeGroup.position.copy(pos);
+    spikeGroup.position.y = 0.02;
+    scene.add(spikeGroup);
+    effects.push({
+      kind: 'spikes',
+      object: spikeGroup,
+      t: 0,
+      life: 2.4,
+      update(dt) {
+        this.t += dt;
+        spikes.forEach((s) => {
+          const k = Math.max(0, Math.min(1, (this.t - s.delay) / 0.18));
+          const out = this.t > this.life - 0.6 ? Math.max(0, 1 - (this.t - (this.life - 0.6)) / 0.6) : 1;
+          s.mesh.position.y = -0.6 + k * s.targetY + 0.6 * out * 0;
+          s.mesh.scale.y = Math.max(0.001, k * out);
+        });
+        if (this.t > this.life - 0.6) {
+          spikeGroup.position.y = 0.02 - (this.t - (this.life - 0.6)) * 0.4;
+        }
+        return this.t >= this.life;
+      },
+      dispose() {
+        scene.remove(spikeGroup);
+        spikeGroup.children.forEach((c) => c.geometry.dispose());
+        spikeMat.dispose();
+      },
+    });
+  }
+
+  const IMPACTS = {
+    fire: impactFire,
+    water: impactWater,
+    air: impactAir,
+    earth: impactEarth,
+  };
+
+  function detonate(p, point) {
+    p.alive = false;
+    const pos = point.clone();
+    pos.y = Math.max(0.15, pos.y);
+    (IMPACTS[p.element] || impactFire)(p, pos);
+
+    impactLight.color.copy(new THREE.Color(p.info.accent));
+    impactLight.position.copy(pos);
+    impactLight.intensity = 8 * Math.min(1.8, 0.5 + p.power * 0.22);
+    lightColor.copy(new THREE.Color(p.info.accent));
+    lightT = 0.4;
+
+    // Screen shake is handled by callers via the returned event.
+    const radius = p.radiusDamage;
+    let totalDamage = 0;
+    const hits = [];
+    const targets = getTargets ? getTargets() : [];
+    for (const target of targets) {
+      if (!target.alive) continue;
+      tempVec.copy(target.position);
+      tempVec.y += target.hitHeight || 1;
+      const dist = tempVec.distanceTo(pos);
+      if (dist <= radius) {
+        const falloff = 1 - Math.min(1, dist / radius) * 0.55;
+        const dmg = p.damage * falloff;
+        totalDamage += dmg;
+        target.damage(dmg, { element: p.element, direction: p.velocity.clone().normalize() });
+        hits.push({ target, damage: dmg });
+      }
+    }
+
+    // Layered ground scorch for fire/earth.
+    return { point: pos, damage: totalDamage, hits, element: p.element, power: p.power, title: p.title };
+  }
+
+  function spawnTrail(p, dt) {
+    const color = p.info.color;
+    const accent = p.info.accent;
+    const geo = new THREE.SphereGeometry(p.radius * (0.22 + Math.random() * 0.18), 5, 4);
+    const mat = additiveMat({ color: Math.random() > 0.4 ? color : accent, opacity: 0.75 });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.copy(p.mesh.position);
+    scene.add(mesh);
+    const drift = new THREE.Vector3(
+      (Math.random() - 0.5) * 1.4,
+      (Math.random() - 0.5) * 1.4 + (p.element === 'fire' ? 0.6 : 0),
+      (Math.random() - 0.5) * 1.4,
+    );
+    effects.push({
+      kind: 'trail',
+      object: mesh,
+      t: 0,
+      life: p.element === 'air' ? 0.28 : 0.5,
+      update(dt2) {
+        this.t += dt2;
+        const k = this.t / this.life;
+        mesh.position.addScaledVector(drift, dt2);
+        mesh.scale.setScalar(1 + k * 0.9);
+        mat.opacity = (1 - k) * 0.7;
+        return k >= 1;
+      },
+      dispose() {
+        scene.remove(mesh);
+        geo.dispose();
+        mat.dispose();
+      },
+    });
+  }
+
+  function checkCollisions(p) {
+    const pos = p.mesh.position;
+
+    // Ground
+    if (pos.y <= p.radius * 0.5 + 0.05) {
+      return { hit: true, point: pos.clone(), ground: true };
+    }
+
+    // Targets
+    const targets = getTargets ? getTargets() : [];
+    for (const target of targets) {
+      if (!target.alive) continue;
+      tempVec.copy(target.position);
+      tempVec.y += target.hitHeight || 1;
+      if (tempVec.distanceTo(pos) < p.radius + (target.radius || 0.9)) {
+        return { hit: true, point: pos.clone(), target };
+      }
+    }
+
+    // Arena pillars / obstacles (approx: treat the stone ring as solid)
+    return null;
+  }
+
+  function update(dt, elapsed) {
+    // Projectiles
+    for (let i = projectiles.length - 1; i >= 0; i--) {
+      const p = projectiles[i];
+      if (!p.alive) {
+        projectiles.splice(i, 1);
+        continue;
+      }
+      p.life += dt;
+
+      // Element-specific flight character.
+      if (p.element === 'air') {
+        // Weave slightly for a "living wind" feel.
+        p.wobble += dt * 9;
+        tempVec2.set(
+          Math.cos(p.wobble) * 1.4,
+          Math.sin(p.wobble * 0.8) * 0.7,
+          0,
+        );
+        p.velocity.addScaledVector(tempVec2, dt * 0.9);
+        // keep roughly constant speed
+        const s = p.velocity.length();
+        p.velocity.multiplyScalar((34 + p.power * 2) / s);
+      } else if (p.element === 'earth') {
+        p.velocity.y -= 7.5 * dt; // heavy arc
+      }
+
+      p.mesh.position.addScaledVector(p.velocity, dt);
+      p.mesh.updateMatrixWorld();
+
+      // Orient the bolt along its path.
+      if (p.velocity.lengthSq() > 0.001) {
+        tempVec.copy(p.mesh.position).add(p.velocity);
+        p.mesh.lookAt(tempVec);
+      }
+
+      p.visual.update(p.life, p.velocity.clone().normalize());
+
+      // Trail
+      p.trailAccum += dt;
+      const interval = p.element === 'air' ? 0.008 : 0.018;
+      while (p.trailAccum > interval) {
+        p.trailAccum -= interval;
+        spawnTrail(p, dt);
+      }
+
+      const hit = checkCollisions(p);
+      if (hit) {
+        const result = detonate(p, hit.point);
+        result.hitTarget = hit.target || null;
+        result.screenShake = Math.min(1.2, 0.12 + p.power * 0.075);
+        pendingEvents.push(result);
+        p.pendingDispose = true;
+      } else if (p.life > p.maxLife) {
+        const result = detonate(p, p.mesh.position);
+        result.hitTarget = null;
+        result.screenShake = Math.min(1, 0.1 + p.power * 0.05);
+        pendingEvents.push(result);
+        p.pendingDispose = true;
+      }
+
+      if (p.pendingDispose) {
+        scene.remove(p.mesh);
+        p.mesh.traverse((o) => {
+          if (o.isMesh || o.isSprite) {
+            if (o.geometry) o.geometry.dispose();
+            if (o.material && o.material.dispose) o.material.dispose();
+          }
+        });
+        projectiles.splice(i, 1);
+      }
+    }
+
+    // Ambient effects
+    for (let i = effects.length - 1; i >= 0; i--) {
+      const e = effects[i];
+      if (e.update(dt)) {
+        e.dispose();
+        effects.splice(i, 1);
+      }
+    }
+
+    // Impact light decay
+    if (lightT > 0) {
+      lightT -= dt;
+      impactLight.intensity = Math.max(0, impactLight.intensity - dt * 55);
+      impactLight.color.copy(lightColor);
+    } else {
+      impactLight.intensity = 0;
+    }
+  }
+
+  const pendingEvents = [];
+
+  /** Drain events generated during update() (impacts, etc). */
+  function drainEvents() {
+    if (!pendingEvents.length) return [];
+    const out = pendingEvents.slice();
+    pendingEvents.length = 0;
+    return out;
+  }
+
+  return {
+    cast,
+    update,
+    drainEvents,
+    projectiles,
+    effects,
+    spawnFlash,
+    spawnRing,
+  };
+}

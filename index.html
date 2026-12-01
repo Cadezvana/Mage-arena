@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Mage Arena — Chant. Circle. Cast.</title>
+    <meta
+      name="description"
+      content="A first-person spellcasting game. Hold Shift, chant your spell, release to hold it, and left-click to fire."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700;900&family=Inter:wght@400;600;800&family=JetBrains+Mono:wght@400;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game"></canvas>
+
+      <div id="ui">
+        <div class="vignette"></div>
+
+        <!-- ============================== HUD ============================== -->
+        <div id="hud">
+          <div id="crosshair">
+            <span class="ch-dot"></span>
+            <span class="ch-ring"></span>
+          </div>
+
+          <div id="top-left" class="panel-glass">
+            <div class="brand">MAGE ARENA</div>
+            <div class="sub">Chant · Circle · Cast</div>
+          </div>
+
+          <div id="spell-preview" class="panel-glass">
+            <div class="preview-head">
+              <span id="element-orb">✧</span>
+              <div class="preview-titles">
+                <div id="spell-preview-title">No chant</div>
+                <div id="spell-preview-stats"></div>
+              </div>
+              <span id="element-badge">Arcane</span>
+            </div>
+
+            <div id="power-meter">
+              <div class="meter-row">
+                <span class="meter-caption">POWER</span>
+                <span id="meter-label">—</span>
+              </div>
+              <div class="meter-track"><div id="meter-fill"></div></div>
+            </div>
+
+            <div id="breakdown"></div>
+          </div>
+
+          <div id="hint-bar">
+            <span class="key">Shift</span> hold to chant
+            <span class="sep">·</span>
+            <span class="key">Enter</span> new line
+            <span class="sep">·</span>
+            <span class="key">LMB</span> fire
+            <span class="sep">·</span>
+            <span class="key">WASD</span> move
+            <span class="sep">·</span>
+            <span class="key">Esc</span> menu
+          </div>
+
+          <div id="fps">60</div>
+        </div>
+
+        <!-- ========================= CHANT COMPOSER ======================== -->
+        <div id="chant-overlay">
+          <div class="chant-shell">
+            <div class="chant-header">
+              <div class="chant-title">
+                <span class="chant-glyph" id="sigil">✧</span>
+                <div>
+                  <h2>Chant of Power</h2>
+                  <p id="chant-status">Compose your spell</p>
+                </div>
+              </div>
+              <div id="rhyme-flash" class="rhyme-chip">RHYME BONUS</div>
+            </div>
+
+            <div class="chant-compose">
+              <div id="chant-mirror" class="chant-mirror" aria-hidden="true">
+                <span class="w w-stop">…</span>
+              </div>
+              <textarea
+                id="chant-input"
+                spellcheck="false"
+                autocomplete="off"
+                autocapitalize="off"
+                placeholder="I call the ancient flame…"
+              ></textarea>
+              <div id="chant-placeholder" class="chant-placeholder">
+                Speak your chant, mage.
+                <span>Type a spell name like <b>fireball</b> to release it instantly.</span>
+              </div>
+            </div>
+
+            <div class="chant-legend">
+              <span class="lg lg-aligned">aligned</span>
+              <span class="lg lg-foreign">off-key</span>
+              <span class="lg lg-name">spell name</span>
+              <span class="lg lg-rhyme">rhyming line ends</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- ============================ TOASTS ============================= -->
+        <div id="toasts"></div>
+        <div id="damage-layer"></div>
+
+        <!-- =========================== START SCREEN ======================== -->
+        <div id="start-screen" class="overlay-screen">
+          <div class="screen-card">
+            <div class="rune-divider">✦ ✧ ✦</div>
+            <h1>MAGE ARENA</h1>
+            <p class="tagline">Your words are your weapon.</p>
+
+            <div class="how-grid">
+              <div class="how">
+                <span class="how-icon">⇧</span>
+                <h3>Hold Shift</h3>
+                <p>Enter chanting. The circle begins to form before you.</p>
+              </div>
+              <div class="how">
+                <span class="how-icon">⌨</span>
+                <h3>Chant</h3>
+                <p>Type words of power. Enter starts a new rhyming line.</p>
+              </div>
+              <div class="how">
+                <span class="how-icon">◉</span>
+                <h3>Hold Power</h3>
+                <p>Release Shift to hold the spell. It hovers, ready.</p>
+              </div>
+              <div class="how">
+                <span class="how-icon">✷</span>
+                <h3>Fire</h3>
+                <p>Left-click to unleash your chant at your foes.</p>
+              </div>
+            </div>
+
+            <div class="rules">
+              <div><b>Longer chants</b> grow stronger.</div>
+              <div><b>Fire, flame, ember…</b> align with Fire and hit far harder.</div>
+              <div><b>Rhyming line endings</b> are the greatest power of all.</div>
+              <div>Type a spell name like <b>"I cast fireball"</b> to auto-cast.</div>
+            </div>
+
+            <button id="start-button" class="cast-button">ENTER THE ARENA</button>
+            <p class="fineprint">Mouse look uses pointer lock · Press Esc to pause · Click to re-lock</p>
+          </div>
+        </div>
+
+        <!-- ============================ PAUSE MENU ========================= -->
+        <div id="menu-screen" class="overlay-screen hidden">
+          <div class="screen-card small">
+            <h1>PAUSED</h1>
+            <div class="stats-row">
+              <div><span id="casts-count">0</span><small>spells cast</small></div>
+              <div><span id="best-cast">0.00×</span><small>strongest chant</small></div>
+            </div>
+            <button id="resume-button" class="cast-button">RETURN TO THE ARENA</button>
+            <div class="spellbook">
+              <h2>The Four Elements</h2>
+              <div class="elements">
+                <div class="el-fire"><b>Fire</b><span>fire · flame · blaze · ember · inferno</span></div>
+                <div class="el-water"><b>Water</b><span>water · tide · ice · frost · ocean</span></div>
+                <div class="el-air"><b>Air</b><span>wind · storm · thunder · gust · sky</span></div>
+                <div class="el-earth"><b>Earth</b><span>stone · earth · rock · mountain · boulder</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="lock-hint">
+          <span class="lock-icon">⛶</span>
+          <span class="lock-text">Click to look around</span>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

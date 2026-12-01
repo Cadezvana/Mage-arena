@@ -1,1 +1,135 @@
-# Mage-arena
+# Mage Arena
+
+A first-person spellcasting game where **your words are your weapon**. Hold Shift,
+chant a spell out loud on your keyboard, and a magic circle forms in front of you.
+Release Shift to hold the spell, then left-click to fire it.
+
+Bright blue skies, green grass, an ancient stone circle, and four schools of magic:
+**Fire, Water, Air, and Earth.**
+
+---
+
+## Running it
+
+```bash
+npm install
+npm run dev      # http://localhost:5173
+```
+
+Production build:
+
+```bash
+npm run build
+npm run preview
+```
+
+## Playing
+
+| Input | Action |
+| --- | --- |
+| **Hold Shift** | Enter chanting mode — the magic circle begins to form |
+| **Type** | Compose your chant; the circle charges and changes element live |
+| **Enter** | Start a new line (line endings are what can rhyme) |
+| **Release Shift** | Auto-submit — the spell is bound and held, hovering in front of you |
+| **Left click** | Fire the held spell |
+| **WASD / Space** | Move and jump |
+| **Esc** | Pause menu |
+| **Click** | Lock the mouse for looking around |
+
+Straw training dummies ring the arena and take damage, so you can measure your chants.
+
+## How the magic works
+
+Your chant is scored, not just matched. Power is the sum of four contributions:
+
+| Component | What raises it |
+| --- | --- |
+| **Length** | More words. 20+ words approaches the cap. |
+| **Aligned words** | Words belonging to the chant's element — the dominant factor. |
+| **Rhyme** | Two or more line endings that rhyme. The biggest single multiplier. |
+| **Other words** | Unrelated words still count, but only just. |
+| **Named spell** | A recognised spell name at the end of the chant (`fireball`, `riptide`…). |
+
+A few things worth knowing:
+
+- **Element is chosen by weight.** Whichever school owns the most keyword weight
+  wins. Ties are resolved in the order fire → water → air → earth. An explicit
+  invocation at the very end ("… I cast **tidal wave**") overrides the tally.
+- **Words are tiered.** Core words (`flame`, `blaze`, `inferno`) weigh 1.0.
+  Supporting words (`smoke`, `sun`, `ash`) weigh 0.5. Words from a *different*
+  element actively count against you. Intensifiers (`ancient`, `mighty`,
+  `eternal`) add a small bonus.
+- **Rhymes are detected phonetically.** The scorer normalises digraphs and silent
+  e's, then compares the final vowel sound plus trailing consonants. `fire` and
+  `desire` rhyme; `stone` and `own` rhyme; `blaze` and `wave` are only assonance
+  and score much lower. Repeating the exact same word is a deliberately weak rhyme.
+- **Spell names auto-submit.** Type `I cast fireball` and the moment the `l`
+  lands the chant is bound, no Shift release needed.
+
+### The four elements
+
+| Element | Sample keywords | Named spells |
+| --- | --- | --- |
+| **Fire** | fire, flame, blaze, ember, inferno, scorch, magma | fireball, flamestrike, firestorm, meteor, pyroblast |
+| **Water** | water, tide, wave, ocean, ice, frost, flood, deluge | waterbolt, tidal wave, geyser, riptide, frostbolt |
+| **Air** | wind, storm, gale, thunder, lightning, cyclone, sky | gust, tornado, thunderstrike, lightning bolt, tempest |
+| **Earth** | stone, earth, rock, mountain, boulder, quake, iron | earthquake, stone spike, rockfall, geode, boulder |
+
+### Example chants
+
+Weak, barely a cantrip:
+
+```
+fire
+```
+
+A solid opening:
+
+```
+I cast fireball
+```
+
+A proper duel-winner:
+
+```
+the ancient flame burns bright tonight
+my foes will know my burning might
+```
+
+Worldbreaker territory:
+
+```
+stone and earth and mountain deep
+ancient bedrock never sleeps
+rise you titans shake the ground
+bring the trembling mountains down
+```
+
+## Project layout
+
+```
+index.html            UI shell: HUD, composer, start & pause screens
+src/main.js           Game loop, input flow, cast orchestration
+src/magic.js          Chant analysis: lexicon, scoring, rhyme, spell names
+src/world.js          Sky, terrain, arena, ruins, trees, clouds, birds
+src/circle.js         The magic circle that forms in front of the caster
+src/spells.js         Projectiles, impacts, and lingering effects per element
+src/player.js         First-person controller with pointer lock
+src/dummies.js        Practice targets with spring physics
+src/hud.js            HUD + chant composer UI
+src/audio.js          Procedural WebAudio sound effects
+src/style.css         Interface styling
+scripts/test-magic.mjs  Unit tests for the scoring engine
+```
+
+The scoring engine is dependency-free, so it can be tested in plain Node:
+
+```bash
+npm run test:magic
+```
+
+## Notes
+
+- Everything is procedurally generated — no external models, textures, or audio.
+- The game targets WebGL2. Software renderers work but will be slow.
+- Mouse look uses the Pointer Lock API; clicking the canvas re-locks it.

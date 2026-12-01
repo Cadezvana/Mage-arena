@@ -1,0 +1,19 @@
+{
+  "name": "mage-arena",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "A first-person chant-and-cast mage arena game.",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 5173",
+    "build": "vite build",
+    "preview": "vite preview --host 0.0.0.0 --port 4173",
+    "test:magic": "node scripts/test-magic.mjs"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "vite": "^7.0.0"
+  }
+}

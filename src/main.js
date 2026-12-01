@@ -1,0 +1,511 @@
+/**
+ * MAGE ARENA — game bootstrap & main loop.
+ *
+ * Controls:
+ *   Hold Shift        enter chanting mode (the magic circle forms)
+ *   Type              compose your chant (live power feedback)
+ *   Enter             new line (rhymes at line ends are rewarded)
+ *   Release Shift     auto-submit: the chant is held as a ready spell
+ *   Left click        fire the held spell
+ *   WASD / Space      move & jump
+ *   Esc               pause
+ */
+import * as THREE from 'three';
+import './style.css';
+import { createWorld, groundHeight, ARENA_RADIUS } from './world.js';
+import { createMagicCircle } from './circle.js';
+import { createSpellSystem } from './spells.js';
+import { createPlayer } from './player.js';
+import { createDummies } from './dummies.js';
+import { createHud } from './hud.js';
+import { createAudio } from './audio.js';
+import { analyzeChant, detectSpellName, ELEMENT_INFO } from './magic.js';
+
+// ---------------------------------------------------------------------------
+// Renderer / scene
+// ---------------------------------------------------------------------------
+
+const canvas = document.getElementById('game');
+const renderer = new THREE.WebGLRenderer({
+  canvas,
+  antialias: true,
+  powerPreference: 'high-performance',
+});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(74, window.innerWidth / window.innerHeight, 0.05, 500);
+camera.rotation.order = 'YXZ';
+scene.add(camera);
+
+const world = createWorld(scene);
+const hud = createHud();
+const audio = createAudio();
+const player = createPlayer(camera, canvas);
+player.handlers.onStep = (sprinting) => audio.step(sprinting);
+const dummies = createDummies(scene);
+const spells = createSpellSystem(scene, { getTargets: () => dummies.list });
+const magicCircle = createMagicCircle(camera);
+
+// A soft light that follows the magic circle and lights the ground around it.
+const circleLight = new THREE.PointLight(0xd8c8ff, 0, 26, 1.2);
+scene.add(circleLight);
+
+// ---------------------------------------------------------------------------
+// Game state
+// ---------------------------------------------------------------------------
+
+const state = {
+  started: false,
+  paused: false,
+  chanting: false, // Shift held
+  composing: true, // composer overlays unlocked
+  heldSpell: null, // analysis held ready after releasing Shift
+  lastSubmittedText: '',
+  autoSubmitted: false,
+  shiftDown: false,
+  castCooldown: 0,
+  time: 0,
+};
+
+// ---------------------------------------------------------------------------
+// Spell casting
+// ---------------------------------------------------------------------------
+
+const FIRE_COOLDOWN = 0.42;
+
+function showPreview(analysis) {
+  magicCircle.setAnalysis(analysis);
+}
+
+function currentAnalysis() {
+  return analyzeChant(hud.el.chantInput.value);
+}
+
+/** Turn the current chant into a held spell (does not fire). */
+function submitChant(text, { auto = false } = {}) {
+  const analysis = analyzeChant(text);
+  state.autoSubmitted = auto;
+
+  if (!analysis.wordCount) {
+    hud.toast('Your chant is empty — speak words of power', 'warn');
+    audio.deny();
+    return null;
+  }
+  if (!analysis.element || analysis.element === 'arcane') {
+    hud.toast('No element found — name a force: fire, water, air or earth', 'warn', 2400);
+    audio.deny();
+    return null;
+  }
+
+  state.heldSpell = analysis;
+  state.lastSubmittedText = text;
+
+  hud.registerCast(analysis);
+  const info = analysis.elementInfo;
+
+  hud.toast(
+    auto ? `${analysis.title} — auto-cast!` : `${analysis.title} held · ${analysis.power.toFixed(2)}×`,
+    analysis.element,
+    1600,
+  );
+  hud.flashScreen(info.css);
+  if (analysis.rhymePairs > 0) {
+    setTimeout(() => hud.toast(`Rhyme bonus ×${analysis.rhymePairs}`, 'info', 1400), 220);
+  }
+
+  hud.setTyping(false);
+  document.exitPointerLock?.();
+  audio.hold(analysis.element);
+  if (analysis.rhymePairs > 0) setTimeout(() => audio.rhyme(), 120);
+
+  // The circle stays charged, displaying the held spell.
+  showPreview(analysis);
+  hud.setHeldSpell(analysis);
+  return analysis;
+}
+
+function fireHeldSpell() {
+  if (state.castCooldown > 0) return;
+  const analysis = state.heldSpell;
+  if (!analysis) {
+    // Gentle feedback: no spell ready.
+    magicCircle.burst(0.4);
+    audio.deny();
+    hud.toast('No spell held — hold Shift to chant', 'warn', 1300);
+    state.castCooldown = 0.3;
+    return;
+  }
+
+  const element = analysis.element === 'arcane' ? 'fire' : analysis.element;
+  const info = ELEMENT_INFO[element];
+  const power = analysis.power;
+
+  const origin = player.getCastOrigin();
+  const direction = player.getAimDirection();
+
+  // Slight aim assist toward what's near the crosshair.
+  const aimPoint = new THREE.Vector3();
+  const ray = new THREE.Raycaster(camera.position.clone(), direction.clone());
+  let bestScore = Infinity;
+  let bestTarget = null;
+  for (const d of dummies.list) {
+    if (!d.alive) continue;
+    const center = d.position.clone().setY(d.position.y + 1.4);
+    const toTarget = center.clone().sub(camera.position);
+    const dist = toTarget.length();
+    if (dist > 90) continue;
+    const angle = toTarget.normalize().angleTo(direction);
+    // generous cone, tighter at range
+    const maxAngle = Math.atan2(1.15, Math.max(3, dist)) + 0.035;
+    if (angle < maxAngle) {
+      const score = angle * 10 + dist * 0.01;
+      if (score < bestScore) {
+        bestScore = score;
+        bestTarget = d;
+      }
+    }
+  }
+  if (bestTarget) {
+    aimPoint.copy(bestTarget.position).setY(bestTarget.position.y + 1.35);
+    direction.copy(aimPoint).sub(origin).normalize();
+  }
+  ray.ray.direction.copy(direction);
+
+  spells.cast({
+    element,
+    power,
+    damage: analysis.damage,
+    origin,
+    direction,
+    speed: element === 'earth' ? 27 : element === 'air' ? 40 : 33,
+    title: analysis.title,
+    analysis,
+  });
+
+  audio.cast(element, power);
+  player.shakeCamera(Math.min(0.55, 0.12 + power * 0.05));
+  magicCircle.burst(power);
+  hud.flashScreen(info.css);
+
+  // Clear the held spell; the next cast requires a fresh chant.
+  state.heldSpell = null;
+  state.castCooldown = FIRE_COOLDOWN;
+  hud.setHeldSpell(null);
+  hud.resetChant();
+  showPreview(analyzeChant(''));
+}
+
+// ---------------------------------------------------------------------------
+// Chant / input flow
+// ---------------------------------------------------------------------------
+
+function beginTyping() {
+  if (!state.started || state.paused) return;
+  if (document.pointerLockElement) document.exitPointerLock?.();
+  hud.setTyping(true);
+  hud.setLockHint(false);
+  audio.openChant();
+  state.autoSubmitted = false;
+  lastRhymePairs = 0;
+  lastChargeBucket = -1;
+}
+
+function endTypingAndHold() {
+  if (!hud.typing) return;
+  const text = hud.el.chantInput.value;
+  if (!text.trim()) {
+    hud.setTyping(false);
+    showPreview(analyzeChant(''));
+    return;
+  }
+  if (state.autoSubmitted || (state.heldSpell && state.lastSubmittedText === text)) {
+    hud.setTyping(false);
+    state.autoSubmitted = false;
+    return;
+  }
+  const result = submitChant(text);
+  if (!result) {
+    // Invalid chant: keep composing so the mage can fix it.
+    hud.setTyping(true);
+  }
+}
+
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Shift') {
+    if (!state.shiftDown) {
+      state.shiftDown = true;
+      if (!state.paused && state.started && document.activeElement !== hud.el.chantInput) {
+        state.chanting = true;
+        beginTyping();
+      }
+    }
+    // Don't let Shift's default behaviour interfere while typing.
+    if (hud.typing) e.preventDefault();
+    return;
+  }
+
+  if (e.code === 'Escape') {
+    if (hud.typing) {
+      hud.setTyping(false);
+      showPreview(state.heldSpell || analyzeChant(''));
+      hud.setHeldSpell(state.heldSpell);
+      return;
+    }
+    if (state.started && document.pointerLockElement) {
+      document.exitPointerLock?.();
+      return;
+    }
+    if (state.started) {
+      togglePause(true);
+    }
+  }
+});
+
+function releaseShift() {
+  if (!state.shiftDown) return;
+  state.shiftDown = false;
+  if (hud.typing) {
+    // Auto-submit on release.
+    endTypingAndHold();
+  }
+}
+
+// Capture phase so the composer textarea can't swallow the Shift release.
+window.addEventListener('keyup', (e) => {
+  if (e.key !== 'Shift' && e.code !== 'ShiftLeft' && e.code !== 'ShiftRight') return;
+  releaseShift();
+}, true);
+
+// Fallback: if the keyup is lost (focus changes, window blur), poll the physical
+// key state once gameplay input resumes.
+window.addEventListener('blur', () => {
+  if (state.shiftDown && !hud.typing) state.shiftDown = false;
+});
+
+/// Auto-submit the instant a spell name lands at the end of the chant.
+hud.el.chantInput.addEventListener('input', () => {
+  const text = hud.el.chantInput.value;
+  if (!state.shiftDown || state.autoSubmitted) return;
+  if (!detectSpellName(text)) return;
+
+  const analysis = analyzeChant(text);
+  if (!analysis.wordCount) return;
+  if (!analysis.element || analysis.element === 'arcane') return;
+
+  // Defer a tick so the final keystroke is painted into the composer first.
+  setTimeout(() => {
+    if (!state.shiftDown || !hud.typing) return;
+    if (hud.el.chantInput.value !== text) return;
+    state.autoSubmitted = true;
+    submitChant(text, { auto: true });
+  }, 60);
+});
+
+// ---------------------------------------------------------------------------
+// Pointer lock & mouse
+// ---------------------------------------------------------------------------
+
+function requestLock() {
+  if (!state.started || state.paused) return;
+  if (hud.typing) return;
+  const promise = canvas.requestPointerLock?.({ unadjustedMovement: true });
+  if (promise && promise.catch) {
+    promise.catch(() => {
+      canvas.requestPointerLock?.();
+    });
+  }
+}
+
+document.addEventListener('pointerlockchange', () => {
+  const locked = document.pointerLockElement === canvas;
+  document.body.classList.toggle('locked', locked);
+  if (state.started && !state.paused && !hud.typing) {
+    hud.setLockHint(!locked);
+  } else {
+    hud.setLockHint(false);
+  }
+  if (locked) hud.setLockHint(false);
+});
+
+// A single click both restores mouse look and casts, so the player never has to
+// "wake up" the game with a wasted first click.
+canvas.addEventListener('click', () => {
+  if (!state.started || state.paused || hud.typing) return;
+  if (document.pointerLockElement !== canvas) requestLock();
+  fireHeldSpell();
+});
+
+// ---------------------------------------------------------------------------
+// Start / pause
+// ---------------------------------------------------------------------------
+
+function startGame() {
+  audio.resume();
+  audio.ui();
+  state.started = true;
+  hud.showStartScreen(false);
+  hud.showMenu(false);
+  hud.setPlaying(true);
+  player.reset(new THREE.Vector3(0, 0, 10.5), Math.PI);
+  requestLock();
+  hud.setLockHint(true, 'Click to look around');
+  hud.toast('Hold Shift and speak your chant', 'info', 3200);
+}
+
+function togglePause(paused) {
+  if (!state.started) return;
+  state.paused = paused;
+  hud.showMenu(paused);
+  hud.setLockHint(false);
+  if (paused) {
+    if (hud.typing) hud.setTyping(false);
+    document.exitPointerLock?.();
+  } else {
+    requestLock();
+  }
+}
+
+document.getElementById('start-button').addEventListener('click', startGame);
+document.getElementById('resume-button').addEventListener('click', () => {
+  togglePause(false);
+  requestLock();
+});
+
+// ---------------------------------------------------------------------------
+// Resize
+// ---------------------------------------------------------------------------
+
+function onResize() {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  renderer.setSize(w, h);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', onResize);
+
+// ---------------------------------------------------------------------------
+// Main loop
+// ---------------------------------------------------------------------------
+
+const timer = new THREE.Timer();
+let fpsAccum = 0;
+let fpsFrames = 0;
+const projected = new THREE.Vector3();
+const ambient = { cooldown: 0, orbitalAngle: Math.random() * 6.28 };
+
+function updateCircleLight(result) {
+  if (!result) return;
+  circleLight.color.copy(result.color);
+  circleLight.intensity = result.lightIntensity;
+  // Place the light a bit in front of the camera.
+  const dir = new THREE.Vector3();
+  camera.getWorldDirection(dir);
+  circleLight.position.copy(camera.position).addScaledVector(dir, 2.2);
+  circleLight.position.y += 0.4;
+}
+
+let lastRhymePairs = 0;
+let lastChargeBucket = -1;
+let lastTypedLength = 0;
+
+function animate() {
+  requestAnimationFrame(animate);
+  timer.update();
+  const dt = Math.min(0.05, timer.getDelta());
+  state.time += dt;
+
+  // Player
+  player.enabled = !hud.typing && !state.paused && state.started;
+  player.update(dt);
+
+  // World ambience
+  for (const u of world.updaters) u(state.time);
+
+  // Dummies
+  dummies.update(dt, camera.position, state.time);
+
+  // The magic circle always needs its per-frame update; while composing we
+  // additionally refresh it with the live analysis of the chant.
+  if (hud.typing) {
+    const live = currentAnalysis();
+    showPreview(live);
+    hud.updateLivePreview(live);
+
+    // Tactile feedback while composing.
+    const input = hud.el.chantInput;
+    if (input.value.length > lastTypedLength) audio.type();
+    lastTypedLength = input.value.length;
+
+    if (live.rhymePairs > lastRhymePairs) audio.rhyme();
+    lastRhymePairs = live.rhymePairs;
+
+    const bucket = Math.floor(live.charge * 6);
+    if (bucket > lastChargeBucket && live.wordCount) audio.charge(live.charge);
+    lastChargeBucket = bucket;
+  } else {
+    lastTypedLength = 0;
+  }
+  updateCircleLight(magicCircle.update(dt, state.time));
+
+  // Spells + impacts
+  spells.update(dt, state.time);
+  for (const event of spells.drainEvents()) {
+    player.shakeCamera(event.screenShake || 0);
+    audio.impact(event.element, event.power || 1, camera.position.distanceTo(event.point));
+    // Damage numbers at hit targets
+    if (event.hits && event.hits.length) {
+      for (const hit of event.hits) {
+        const world = hit.target.position.clone();
+        world.y += 2.15;
+        projected.copy(world).project(camera);
+        if (projected.z < 1) {
+          const sx = (projected.x * 0.5 + 0.5) * window.innerWidth;
+          const sy = (-projected.y * 0.5 + 0.5) * window.innerHeight;
+          hud.damageNumber(world, { x: sx, y: sy }, hit.damage, event.element);
+        }
+      }
+    }
+  }
+
+  // Cooldowns
+  if (state.castCooldown > 0) state.castCooldown -= dt;
+
+  renderer.render(scene, camera);
+
+  // FPS
+  fpsAccum += dt;
+  fpsFrames += 1;
+  if (fpsAccum > 0.5) {
+    hud.setFps(Math.round(fpsFrames / fpsAccum));
+    fpsAccum = 0;
+    fpsFrames = 0;
+  }
+}
+
+animate();
+
+// Expose for debugging in the console.
+window.__mageArena = {
+  fireHeldSpell,
+  state,
+  scene,
+  camera,
+  player,
+  spells,
+  dummies,
+  magicCircle,
+  hud,
+  analyzeChant,
+  ELEMENT_INFO,
+  ARENA_RADIUS,
+  groundHeight,
+};
