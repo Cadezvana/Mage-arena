@@ -10,6 +10,10 @@ import {
   powerTier,
   editDistance,
   ELEMENT_INFO,
+  ELEMENTS,
+  SPELLBOOK,
+  SPELL_CATALOGUE,
+  lookupSpell,
 } from '../src/magic.js';
 
 let passed = 0;
@@ -324,6 +328,51 @@ test('charge rises monotonically with power', () => {
   const high = analyzeChant('flame and fire and blaze and ember and inferno');
   assert.ok(high.charge > low.charge);
   assert.ok(high.charge <= 1);
+});
+
+// ---------------------------------------------------------------------------
+// Spellbook catalogue
+// ---------------------------------------------------------------------------
+
+test('every element has six catalogue spells, ordered by cost', () => {
+  for (const el of ELEMENTS) {
+    const list = SPELLBOOK[el];
+    assert.equal(list.length, 6, `${el} should list 6 spells`);
+    for (let i = 1; i < list.length; i += 1) {
+      assert.ok(list[i].cost >= list[i - 1].cost, `${el} spells should ascend in cost`);
+    }
+  }
+});
+
+test('catalogue entries are complete', () => {
+  for (const spell of SPELL_CATALOGUE) {
+    for (const key of ['label', 'phrase', 'tier', 'cost', 'blurb', 'element']) {
+      assert.ok(spell[key] !== undefined && spell[key] !== '', `${spell.label} missing ${key}`);
+    }
+    assert.ok(spell.cost > 0, `${spell.label} needs a positive cost`);
+  }
+});
+
+test('every catalogue spell can actually be typed and cast', () => {
+  for (const spell of SPELL_CATALOGUE) {
+    const found = detectSpellName(`I cast ${spell.phrase}`);
+    assert.ok(found, `"I cast ${spell.phrase}" should be recognised`);
+    assert.equal(found.label, spell.label, `${spell.phrase} should resolve to ${spell.label}`);
+  }
+});
+
+test('lookupSpell resolves catalogue labels only', () => {
+  assert.equal(lookupSpell('Fireball').cost, 14);
+  assert.equal(lookupSpell('Tempest').element, 'air');
+  assert.equal(lookupSpell('Arcane Flicker'), null);
+  assert.equal(lookupSpell('nonsense'), null);
+});
+
+test('ambient cantrip nouns do not fire without an invocation', () => {
+  assert.equal(detectSpellName('there is a ripple on the pond'), null);
+  assert.equal(detectSpellName('a pebble in my boot'), null);
+  assert.equal(detectSpellName('the last ember died'), null);
+  assert.equal(detectSpellName('I cast a pebble').label, 'Pebble');
 });
 
 // ---------------------------------------------------------------------------

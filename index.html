@@ -74,6 +74,8 @@
             <span class="sep">·</span>
             <span class="key">LMB</span> fire
             <span class="sep">·</span>
+            <span class="key">Tab</span> spellbook
+            <span class="sep">·</span>
             <span class="key">WASD</span> move
             <span class="sep">·</span>
             <span class="key">Esc</span> menu
@@ -128,6 +130,38 @@
         <div id="toasts"></div>
         <div id="damage-layer"></div>
 
+        <!-- ============================ SPELLBOOK ========================== -->
+        <div id="spellbook-screen" class="overlay-screen hidden">
+          <div class="sb-panel">
+            <header class="sb-head">
+              <div class="sb-title">
+                <span class="sb-rune">✦</span>
+                <div>
+                  <h1>The Spellbook</h1>
+                  <p>Every working of the four schools, weakest to strongest.</p>
+                </div>
+              </div>
+              <button id="spellbook-close" class="sb-close" aria-label="Close spellbook">✕</button>
+            </header>
+
+            <div class="sb-toolbar">
+              <div id="spellbook-filters" class="sb-filters"></div>
+              <div class="sb-search-wrap">
+                <span class="sb-search-icon">⌕</span>
+                <input id="spellbook-search" class="sb-search" type="text"
+                       placeholder="Search spells…" spellcheck="false" autocomplete="off" />
+              </div>
+            </div>
+
+            <div id="spellbook-grid" class="sb-grid"></div>
+
+            <footer class="sb-foot">
+              <span id="spellbook-count" class="sb-count">0 spells</span>
+              <span class="sb-tip">Type the incantation in a chant to cast it · <b>Tab</b> closes</span>
+            </footer>
+          </div>
+        </div>
+
         <!-- =========================== START SCREEN ======================== -->
         <div id="start-screen" class="overlay-screen">
           <div class="screen-card">
@@ -179,6 +213,7 @@
               <div><span id="best-cast">0.00×</span><small>strongest chant</small></div>
             </div>
             <button id="resume-button" class="cast-button">RETURN TO THE ARENA</button>
+            <button id="menu-book-button" class="ghost-button">OPEN SPELLBOOK</button>
             <div class="spellbook">
               <h2>The Four Elements</h2>
               <div class="elements">

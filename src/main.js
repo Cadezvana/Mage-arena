@@ -19,7 +19,9 @@ import { createPlayer } from './player.js';
 import { createDummies } from './dummies.js';
 import { createHud } from './hud.js';
 import { createAudio } from './audio.js';
-import { analyzeChant, detectSpellName, ELEMENT_INFO } from './magic.js';
+import { createWand } from './wand.js';
+import { createSpellbook } from './spellbook.js';
+import { analyzeChant, detectSpellName, ELEMENT_INFO, lookupSpell } from './magic.js';
 
 // ---------------------------------------------------------------------------
 // Renderer / scene
@@ -52,6 +54,8 @@ player.handlers.onStep = (sprinting) => audio.step(sprinting);
 const dummies = createDummies(scene);
 const spells = createSpellSystem(scene, { getTargets: () => dummies.list });
 const magicCircle = createMagicCircle(camera);
+const wand = createWand(camera);
+const spellbook = createSpellbook(hud);
 
 // A soft light that follows the magic circle and lights the ground around it.
 const circleLight = new THREE.PointLight(0xd8c8ff, 0, 26, 1.2);
@@ -82,6 +86,8 @@ const FIRE_COOLDOWN = 0.42;
 
 function showPreview(analysis) {
   magicCircle.setAnalysis(analysis);
+  // The wand's crystal takes the colour of whatever is being channelled.
+  wand.setElement(analysis && analysis.wordCount ? analysis.elementInfo : null);
 }
 
 function currentAnalysis() {
@@ -147,8 +153,10 @@ function fireHeldSpell() {
   const info = ELEMENT_INFO[element];
   const power = analysis.power;
 
-  // Mana gate: the bigger the chant, the more it costs.
-  const manaCost = Math.round(8 + power * 7);
+  // Mana gate: a named spell costs its listed price, otherwise the cost scales
+  // with how much power the chant actually carried.
+  const named = lookupSpell(analysis.title);
+  const manaCost = named ? named.cost : Math.round(8 + power * 7);
   if (!hud.vitals.spendMana(manaCost)) {
     hud.toast('Not enough mana — let it recover', 'warn', 1300);
     audio.deny();
@@ -199,6 +207,7 @@ function fireHeldSpell() {
   });
 
   audio.cast(element, power);
+  wand.kick(Math.min(1, 0.45 + power * 0.16));
   player.shakeCamera(Math.min(0.55, 0.12 + power * 0.05));
   magicCircle.burst(power);
   hud.flashScreen(info.css);
@@ -260,7 +269,20 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
+  // Spellbook: Tab (or B) opens/closes it.
+  if ((e.code === 'Tab' || e.code === 'KeyB') && state.started) {
+    e.preventDefault();
+    if (hud.typing) return; // typing mode owns the keyboard
+    if (spellbook.isOpen) closeSpellbook();
+    else if (!state.paused) openSpellbook();
+    return;
+  }
+
   if (e.code === 'Escape') {
+    if (spellbook.isOpen) {
+      closeSpellbook();
+      return;
+    }
     if (hud.typing) {
       hud.setTyping(false);
       showPreview(state.heldSpell || analyzeChant(''));
@@ -371,6 +393,7 @@ function startGame() {
 function togglePause(paused) {
   if (!state.started) return;
   state.paused = paused;
+  if (paused && spellbook.isOpen) spellbook.close();
   hud.showMenu(paused);
   hud.setLockHint(false);
   if (paused) {
@@ -381,10 +404,37 @@ function togglePause(paused) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Spellbook
+// ---------------------------------------------------------------------------
+
+function openSpellbook() {
+  if (!state.started || state.paused || hud.typing || spellbook.isOpen) return;
+  state.bookWasRunning = true;
+  document.exitPointerLock?.();
+  spellbook.open();
+}
+
+function closeSpellbook() {
+  spellbook.close();
+  if (state.started && !state.paused) requestLock();
+}
+
+// Escape closes the book before anything else.
+hud.onSpellbookClosed = () => {
+  if (state.started && !state.paused) requestLock();
+};
+
 document.getElementById('start-button').addEventListener('click', startGame);
 document.getElementById('resume-button').addEventListener('click', () => {
   togglePause(false);
   requestLock();
+});
+
+// The pause menu can open the book directly.
+document.getElementById('menu-book-button').addEventListener('click', () => {
+  hud.showMenu(false);
+  spellbook.open();
 });
 
 // ---------------------------------------------------------------------------
@@ -433,7 +483,7 @@ function animate() {
   state.time += dt;
 
   // Player
-  player.enabled = !hud.typing && !state.paused && state.started;
+  player.enabled = !hud.typing && !state.paused && !spellbook.isOpen && state.started;
   player.update(dt);
 
   // World ambience
@@ -464,6 +514,16 @@ function animate() {
     lastTypedLength = 0;
   }
   updateCircleLight(magicCircle.update(dt, state.time));
+
+  // The wand breathes, bobs while walking, lifts while chanting, and kicks
+  // when a spell leaves it.
+  const speed = Math.hypot(player.velocity.x, player.velocity.z);
+  wand.update(dt, {
+    moving: speed > 0.6 && player.onGround ? 1 : 0,
+    speed,
+    typing: hud.typing,
+    charging: hud.typing ? currentAnalysis().charge : 0,
+  });
 
   // Spells + impacts
   spells.update(dt, state.time);
@@ -516,6 +576,8 @@ window.__mageArena = {
   spells,
   dummies,
   magicCircle,
+  wand,
+  spellbook,
   hud,
   analyzeChant,
   ELEMENT_INFO,

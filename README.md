@@ -33,7 +33,8 @@ npm run preview
 | **Release Shift** | Auto-submit — the spell is bound and held, hovering in front of you |
 | **Left click** | Fire the held spell (costs mana) |
 | **WASD / Space** | Move and jump |
-| **Esc** | Pause menu |
+| **Tab** / **B** | Open or close the spellbook |
+| **Esc** | Pause menu (or close the spellbook) |
 | **Click** | Lock the mouse for looking around |
 
 Straw training dummies ring the arena and take damage, so you can measure your chants.
@@ -80,6 +81,25 @@ A few things worth knowing:
   matters (`FIREBALL`, `FireBall`), and small slips are forgiven (`firebal`,
   `frieball`, `watterbolt`) — but genuinely different words still are not
   spells, so `I cast fire` stays a plain chant.
+
+### The spellbook
+
+Press **Tab** (or **B**) at any time to open the spellbook. It lists all 24 named
+spells — six per school, ordered weakest to strongest — with their tier, mana
+cost and a line of flavour. Filter by element or search by name; the world
+freezes behind it, and **Tab** or **Esc** returns you to play. The pause menu
+has its own **Open Spellbook** button.
+
+Casting a spell by name charges exactly its listed cost. Free-form chants are
+priced from their power instead, so a long rhymed invocation of a cantrip costs
+more than the cantrip alone.
+
+### The wand
+
+A small wooden wand sits in the lower right of the view. It breathes while idle,
+bobs as you walk, and lifts toward the crosshair while you chant. The crystal
+takes the colour of the element you are channelling and brightens as the chant
+builds; each cast flicks it back with recoil.
 
 ### The four elements
 
@@ -132,6 +152,8 @@ src/spells.js         Projectiles, impacts, and lingering effects per element
 src/player.js         First-person controller with pointer lock
 src/dummies.js        Practice targets with spring physics
 src/hud.js            HUD + chant composer UI
+src/spellbook.js      the Tab overlay: filters, search, spell cards
+src/wand.js           first-person wand model, sway and casting feedback
 src/audio.js          Procedural WebAudio sound effects
 src/style.css         Interface styling
 scripts/test-magic.mjs  Unit tests for the scoring engine

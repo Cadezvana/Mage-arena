@@ -152,6 +152,7 @@ const STOPWORDS = new Set([
 /** Spell names that auto-submit the chant when typed. Order matters for display. */
 export const SPELL_NAMES = [
   // Fire
+  { phrase: 'ember', element: 'fire', label: 'Ember' },
   { phrase: 'fireball', element: 'fire', label: 'Fireball' },
   { phrase: 'fire ball', element: 'fire', label: 'Fireball' },
   { phrase: 'flamestrike', element: 'fire', label: 'Flamestrike' },
@@ -164,6 +165,7 @@ export const SPELL_NAMES = [
   { phrase: 'flamewave', element: 'fire', label: 'Flame Wave' },
   { phrase: 'flame wave', element: 'fire', label: 'Flame Wave' },
   // Water
+  { phrase: 'ripple', element: 'water', label: 'Ripple' },
   { phrase: 'waterball', element: 'water', label: 'Waterball' },
   { phrase: 'water ball', element: 'water', label: 'Waterball' },
   { phrase: 'waterbolt', element: 'water', label: 'Waterbolt' },
@@ -187,6 +189,7 @@ export const SPELL_NAMES = [
   { phrase: 'windblade', element: 'air', label: 'Wind Blade' },
   { phrase: 'squall', element: 'air', label: 'Squall' },
   // Earth
+  { phrase: 'pebble', element: 'earth', label: 'Pebble' },
   { phrase: 'earthquake', element: 'earth', label: 'Earthquake' },
   { phrase: 'quake', element: 'earth', label: 'Quake' },
   { phrase: 'boulder', element: 'earth', label: 'Boulder' },
@@ -197,6 +200,66 @@ export const SPELL_NAMES = [
   { phrase: 'terra', element: 'earth', label: 'Terra' },
   { phrase: 'geode', element: 'earth', label: 'Geode' },
 ];
+
+/**
+ * The spellbook, keyed by element and ordered weakest -> strongest.
+ *
+ * `phrase` is the canonical incantation the player types; `tier` describes the
+ * scale of the working; `cost` is its mana price when cast through a named
+ * invocation (free-form chants are priced from their power instead).
+ */
+export const SPELLBOOK = {
+  fire: [
+    { label: 'Ember', phrase: 'ember', tier: 'Cantrip', cost: 6, blurb: 'A sputtering spark. Cheap, quick, and it still stings.' },
+    { label: 'Fireball', phrase: 'fireball', tier: 'Rite', cost: 14, blurb: 'The workhorse of the school. A roiling sphere that bursts on impact.' },
+    { label: 'Flamestrike', phrase: 'flamestrike', tier: 'Rite', cost: 18, blurb: 'A pillar of fire driven down onto a single target.' },
+    { label: 'Flame Wave', phrase: 'flame wave', tier: 'Greater Rite', cost: 24, blurb: 'Fire that runs along the ground and scours everything in its path.' },
+    { label: 'Firestorm', phrase: 'firestorm', tier: 'Grand Rite', cost: 32, blurb: 'The sky opens. Burning cinders rain across the arena.' },
+    { label: 'Inferno', phrase: 'inferno', tier: 'Grand Rite', cost: 38, blurb: 'A sustained conflagration. The most destructive thing fire can do.' },
+  ],
+  water: [
+    { label: 'Ripple', phrase: 'ripple', tier: 'Cantrip', cost: 6, blurb: 'A thin jet of water. Enough to stagger, not to drown.' },
+    { label: 'Waterbolt', phrase: 'waterbolt', tier: 'Rite', cost: 14, blurb: 'A compressed lance of water that punches through a target.' },
+    { label: 'Frostbolt', phrase: 'frostbolt', tier: 'Rite', cost: 18, blurb: 'Water pulled cold enough to burn. Leaves a rim of ice.' },
+    { label: 'Tidal Wave', phrase: 'tidal wave', tier: 'Greater Rite', cost: 24, blurb: 'A wall of water that sweeps the field and drags foes down.' },
+    { label: 'Geyser', phrase: 'geyser', tier: 'Greater Rite', cost: 26, blurb: 'The ground splits and boiling water erupts beneath a target.' },
+    { label: 'Deluge', phrase: 'deluge', tier: 'Grand Rite', cost: 34, blurb: 'The whole sky becomes rain. Relentless, drowning pressure.' },
+  ],
+  air: [
+    { label: 'Gust', phrase: 'gust', tier: 'Cantrip', cost: 5, blurb: 'A shove of wind. Harmless-looking, surprisingly hard to stand against.' },
+    { label: 'Wind Blade', phrase: 'wind blade', tier: 'Rite', cost: 13, blurb: 'A crescent of compressed air with a razor edge.' },
+    { label: 'Zephyr', phrase: 'zephyr', tier: 'Rite', cost: 16, blurb: 'A fast, gentle current that carries the caster’s next working further.' },
+    { label: 'Cyclone', phrase: 'cyclone', tier: 'Greater Rite', cost: 23, blurb: 'A spinning column that flings anything light into the air.' },
+    { label: 'Thunderstrike', phrase: 'thunderstrike', tier: 'Greater Rite', cost: 28, blurb: 'Lightning called down in a single white instant.' },
+    { label: 'Tempest', phrase: 'tempest', tier: 'Grand Rite', cost: 36, blurb: 'Storm given intent. Wind, thunder and hail at once.' },
+  ],
+  earth: [
+    { label: 'Pebble', phrase: 'pebble', tier: 'Cantrip', cost: 5, blurb: 'One stone, accelerated. The oldest spell there is.' },
+    { label: 'Boulder', phrase: 'boulder', tier: 'Rite', cost: 15, blurb: 'A heavy mass of rock hurled hard enough to crack stone.' },
+    { label: 'Stone Spike', phrase: 'stone spike', tier: 'Rite', cost: 18, blurb: 'A spear of bedrock erupting from the ground beneath a foe.' },
+    { label: 'Rockfall', phrase: 'rockfall', tier: 'Greater Rite', cost: 24, blurb: 'The cliff face lets go. Rubble comes down in a wide curtain.' },
+    { label: 'Earthquake', phrase: 'earthquake', tier: 'Greater Rite', cost: 30, blurb: 'The arena itself shudders, bucking everything standing on it.' },
+    { label: 'Geode', phrase: 'geode', tier: 'Grand Rite', cost: 34, blurb: 'A buried crystal blooms outward in a lattice of cutting facets.' },
+  ],
+};
+
+/** Flat, de-duplicated list of every named spell, in element order. */
+export const SPELL_CATALOGUE = ELEMENTS.flatMap((element) =>
+  SPELLBOOK[element].map((spell) => ({ ...spell, element, info: ELEMENT_INFO[element] })),
+);
+
+/** Look up catalogue metadata for a recognised spell label, if any. */
+const CATALOGUE_BY_LABEL = (() => {
+  const map = new Map();
+  for (const spell of SPELL_CATALOGUE) {
+    if (!map.has(spell.label)) map.set(spell.label, spell);
+  }
+  return map;
+})();
+
+export function lookupSpell(label) {
+  return CATALOGUE_BY_LABEL.get(label) || null;
+}
 
 // ---------------------------------------------------------------------------
 // Word utilities
@@ -443,7 +506,7 @@ export function findSpellNames(text) {
 const WEAK_SPELL_WORDS = new Set([
   'gust', 'squall', 'cyclone', 'inferno', 'boulder', 'geyser', 'quake', 'terra',
   'geode', 'meteor', 'tempest', 'zephyr', 'riptide', 'deluge', 'lightning',
-  'tornado',
+  'tornado', 'ember', 'embers', 'ripple', 'pebble',
 ]);
 
 // Words that mark an invocation of a spell rather than incidental use.
