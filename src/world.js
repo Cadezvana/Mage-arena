@@ -170,20 +170,27 @@ export function createWorld(scene) {
   ground.receiveShadow = true;
   scene.add(ground);
 
-  // ------------------------------------------------------------ arena floor
-  const arenaTex = makeArenaTexture();
-  const arenaMat = new THREE.MeshStandardMaterial({ map: arenaTex, roughness: 0.97, metalness: 0 });
-  const arenaFloor = new THREE.Mesh(new THREE.CircleGeometry(ARENA_RADIUS + 0.5, 96), arenaMat);
-  arenaFloor.rotation.x = -Math.PI / 2;
-  arenaFloor.position.y = 0.02;
-  arenaFloor.receiveShadow = true;
-  scene.add(arenaFloor);
+  // ------------------------------------------- the arena: open grass meadow
+  // The centre of the arena is plain grass. A worn ring of packed earth marks
+  // where the old stones are, and a faint rune circle drifts across the turf.
+  const wornTex = makeWornRingTexture();
+  const wornRing = new THREE.Mesh(
+    new THREE.CircleGeometry(ARENA_RADIUS + 0.4, 96),
+    new THREE.MeshBasicMaterial({
+      map: wornTex,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.55,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
+    }),
+  );
+  wornRing.rotation.x = -Math.PI / 2;
+  wornRing.position.y = 0.008;
+  wornRing.renderOrder = 1;
+  scene.add(wornRing);
 
-  // Runic ring that glows when charged.
-  const runeRing = makeRuneRing(ARENA_RADIUS - 3.2, 0x8fe4ff);
-  runeRing.mesh.position.y = 0.035;
-  scene.add(runeRing.mesh);
-  updaters.push(runeRing.update);
 
   // ------------------------------------------------------- stone circle ruins
   const pillarGeo = new THREE.CylinderGeometry(0.62, 0.78, 5.2, 10);
@@ -229,18 +236,10 @@ export function createWorld(scene) {
     scene.add(rubble);
   }
 
-  // Central dais.
-  const dais = new THREE.Mesh(
-    new THREE.CylinderGeometry(5.4, 5.9, 0.36, 48),
-    new THREE.MeshStandardMaterial({ color: 0xc4bda9, roughness: 0.88 }),
-  );
-  dais.position.y = 0.18;
-  dais.receiveShadow = true;
-  dais.castShadow = true;
-  scene.add(dais);
-
-  const innerRing = makeRuneRing(2.6, 0xffe9a8, 0.55);
-  innerRing.mesh.position.y = 0.38;
+  // A faint rune circle sits on the grass at the centre of the arena.
+  const innerRing = makeRuneRing(2.6, 0xffe9a8, 0.22);
+  innerRing.mesh.position.y = 0.028;
+  innerRing.mesh.renderOrder = 2;
   scene.add(innerRing.mesh);
   updaters.push(innerRing.update);
 
@@ -287,9 +286,9 @@ export function createWorld(scene) {
   }
 
   // --------------------------------------------------------------- grass tufts
-  const tuftCount = 1400;
-  const bladeGeo = new THREE.ConeGeometry(0.09, 0.85, 3, 1, true);
-  bladeGeo.translate(0, 0.42, 0);
+  const tuftCount = 5200;
+  const bladeGeo = new THREE.ConeGeometry(0.055, 0.42, 3, 1, true);
+  bladeGeo.translate(0, 0.21, 0);
   const bladeMat = new THREE.MeshStandardMaterial({
     color: 0x4f9e33,
     roughness: 0.9,
@@ -300,16 +299,15 @@ export function createWorld(scene) {
   const tint = new THREE.Color();
   for (let i = 0; i < tuftCount; i++) {
     const a = hash(i, 91) * Math.PI * 2;
-    const r = 3 + Math.pow(hash(i, 92), 0.75) * 80;
+    const r = 1 + Math.pow(hash(i, 92), 0.75) * 82;
     const x = Math.cos(a) * r;
     const z = Math.sin(a) * r;
-    // Don't put grass on the stone floor.
-    const onFloor = r < ARENA_RADIUS - 2.5;
-    dummy.position.set(x, groundHeight(x, z) + (onFloor ? 0.05 : 0), z);
+    dummy.position.set(x, groundHeight(x, z), z);
     dummy.rotation.set((hash(i, 93) - 0.5) * 0.4, hash(i, 94) * 6.28, (hash(i, 95) - 0.5) * 0.4);
-    const s = 0.6 + hash(i, 96) * 1.5;
-    dummy.scale.set(s, s * (0.7 + hash(i, 97) * 0.9), s);
-    if (onFloor) dummy.scale.setScalar(0.0001);
+    // Grass stays low so it never blocks the view or reads as spikes.
+    const inside = r < ARENA_RADIUS - 2;
+    const s = (0.55 + hash(i, 96) * 0.9) * (inside ? 0.6 : 1);
+    dummy.scale.set(s, s * (0.7 + hash(i, 97) * 0.75), s);
     dummy.updateMatrix();
     blades.setMatrixAt(i, dummy.matrix);
     tint.setHSL(0.245 + hash(i, 98) * 0.055, 0.66, 0.26 + hash(i, 99) * 0.15);
@@ -338,42 +336,62 @@ export function createWorld(scene) {
   }
 
   // ------------------------------------------------------------------ clouds
+  // Clouds are crossed soft billboards: every puff is two quads at right angles
+  // so it reads correctly from any camera angle (a single billboard must pivot
+  // with the view; a crossed pair does not). This is far cheaper and softer
+  // than faceted blobs, and avoids the "floating rocks" look.
   const cloudGroup = new THREE.Group();
   scene.add(cloudGroup);
-  const cloudMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    roughness: 1,
+
+  const cloudTex = makeCloudTexture();
+  const cloudMat = new THREE.MeshBasicMaterial({
+    map: cloudTex,
     transparent: true,
     opacity: 0.92,
-    emissive: 0xdfe9ff,
-    emissiveIntensity: 0.25,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    fog: false,
   });
-  const cloudGeo = new THREE.IcosahedronGeometry(1, 1);
+
+  const puffGeoA = new THREE.PlaneGeometry(1, 1);
+  const puffGeoB = puffGeoA.clone();
   const clouds = [];
-  for (let i = 0; i < 22; i++) {
+
+  for (let i = 0; i < 26; i++) {
     const cloud = new THREE.Group();
-    const puffs = 4 + Math.floor(hash(i, 121) * 4);
+    const puffs = 5 + Math.floor(hash(i, 121) * 4);
+    // Clouds are wider than they are tall, and denser in the middle.
     for (let p = 0; p < puffs; p++) {
-      const puff = new THREE.Mesh(cloudGeo, cloudMat);
-      puff.position.set(
-        (hash(i, 130 + p) - 0.5) * 22,
-        (hash(i, 140 + p) - 0.5) * 4,
-        (hash(i, 150 + p) - 0.5) * 12,
-      );
-      const s = 3.4 + hash(i, 160 + p) * 4.2;
-      puff.scale.set(s, s * 0.62, s * 0.9);
+      const t = puffs === 1 ? 0 : p / (puffs - 1);
+      const spread = 0.5 + Math.sin(t * Math.PI) * 0.5;
+      const px = (hash(i, 130 + p) - 0.5) * 30 * spread;
+      const py = (hash(i, 140 + p) - 0.5) * 5 + Math.sin(t * Math.PI) * 3.2;
+      const pz = (hash(i, 150 + p) - 0.5) * 16 * spread;
+
+      const size = 12 + hash(i, 160 + p) * 12 + Math.sin(t * Math.PI) * 10;
+      const puff = new THREE.Group();
+      puff.position.set(px, py, pz);
+      puff.scale.set(size, size * 0.72, size);
+
+      const a = new THREE.Mesh(puffGeoA, cloudMat);
+      const b = new THREE.Mesh(puffGeoB, cloudMat);
+      b.rotation.y = Math.PI / 2;
+      puff.add(a, b);
       cloud.add(puff);
     }
+
     const a = hash(i, 170) * Math.PI * 2;
-    const r = 90 + hash(i, 171) * 180;
-    cloud.position.set(Math.cos(a) * r, 52 + hash(i, 172) * 34, Math.sin(a) * r);
+    const r = 110 + hash(i, 171) * 190;
+    cloud.position.set(Math.cos(a) * r, 78 + hash(i, 172) * 42, Math.sin(a) * r);
+    cloud.rotation.y = hash(i, 174) * Math.PI;
     cloudGroup.add(cloud);
-    clouds.push({ cloud, speed: 0.4 + hash(i, 173) * 0.8 });
+    clouds.push({ cloud, speed: 1.1 + hash(i, 173) * 1.8 });
   }
+
   updaters.push((dt) => {
     for (const { cloud, speed } of clouds) {
       cloud.position.x += speed * dt;
-      if (cloud.position.x > 260) cloud.position.x = -260;
+      if (cloud.position.x > 300) cloud.position.x = -300;
     }
   });
 
@@ -425,75 +443,114 @@ export function createWorld(scene) {
   return world;
 }
 
-function makeArenaTexture() {
-  const size = 1024;
+/** A soft, fluffy puff of cloud drawn onto a transparent canvas. */
+function makeCloudTexture() {
+  const size = 512;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d');
 
-  // Weathered sandstone base.
-  const grd = ctx.createRadialGradient(size / 2, size / 2, size * 0.1, size / 2, size / 2, size / 2);
-  grd.addColorStop(0, '#b3a992');
-  grd.addColorStop(0.55, '#a29883');
-  grd.addColorStop(1, '#8d8471');
-  ctx.fillStyle = grd;
+  // Several overlapping soft blobs make a convincing cumulus puff.
+  const blobs = [
+    [0.5, 0.55, 0.34],
+    [0.31, 0.62, 0.23],
+    [0.69, 0.62, 0.23],
+    [0.42, 0.4, 0.22],
+    [0.6, 0.42, 0.19],
+  ];
+  for (const [bx, by, br] of blobs) {
+    const g = ctx.createRadialGradient(
+      bx * size, by * size, 0,
+      bx * size, by * size, br * size,
+    );
+    g.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
+    g.addColorStop(0.55, 'rgba(255, 255, 255, 0.62)');
+    g.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, size, size);
+  }
+
+  // Slightly warm the underside of the cloud for a little volume.
+  const shade = ctx.createLinearGradient(0, size * 0.55, 0, size);
+  shade.addColorStop(0, 'rgba(196, 214, 240, 0)');
+  shade.addColorStop(1, 'rgba(186, 206, 236, 0.35)');
+  ctx.globalCompositeOperation = 'source-atop';
+  ctx.fillStyle = shade;
+  ctx.fillRect(0, 0, size, size);
+  ctx.globalCompositeOperation = 'source-over';
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/**
+ * A ring of trodden earth where the old standing stones are. Drawn as a
+ * transparent overlay so the grass shows through the middle of the arena.
+ */
+/**
+ * A ring of trodden earth where the old standing stones are. Drawn as a
+ * transparent overlay so the grass shows through the middle of the arena.
+ *
+ * This maps onto a THREE.RingGeometry, whose UVs run u = angle around the
+ * ring and v = across its width (0 at the inner edge, 1 at the outer edge).
+ */
+/**
+ * Trodden earth where the old standing stones are, drawn as a planar overlay.
+ * Rendered on a THREE.CircleGeometry, so the canvas maps 1:1 onto the ground
+ * and the middle of the arena stays clear grass.
+ */
+function makeWornRingTexture() {
+  const size = 1024;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const c = size / 2;
+  const R = size / 2;
+
+  // A band of dirt around the perimeter, feathered at both edges.
+  const band = ctx.createRadialGradient(c, c, R * 0.58, c, c, R);
+  band.addColorStop(0, 'rgba(124, 101, 68, 0)');
+  band.addColorStop(0.28, 'rgba(128, 104, 71, 0.42)');
+  band.addColorStop(0.58, 'rgba(140, 116, 79, 0.62)');
+  band.addColorStop(0.85, 'rgba(122, 100, 67, 0.34)');
+  band.addColorStop(1, 'rgba(112, 92, 61, 0)');
+  ctx.fillStyle = band;
   ctx.fillRect(0, 0, size, size);
 
-  // Stone tiles.
-  ctx.strokeStyle = 'rgba(74,66,54,0.42)';
-  ctx.lineWidth = 2;
-  const rings = 9;
-  for (let i = 1; i <= rings; i++) {
-    ctx.beginPath();
-    ctx.arc(size / 2, size / 2, (i / rings) * (size / 2), 0, Math.PI * 2);
-    ctx.stroke();
-  }
-  for (let i = 0; i < 24; i++) {
-    const a = (i / 24) * Math.PI * 2;
-    ctx.beginPath();
-    ctx.moveTo(size / 2, size / 2);
-    ctx.lineTo(size / 2 + Math.cos(a) * size * 0.5, size / 2 + Math.sin(a) * size * 0.5);
-    ctx.stroke();
-  }
-
-  // Speckle for grain.
-  ctx.globalAlpha = 0.5;
+  // Gravel and bare patches, concentrated in the band.
   for (let i = 0; i < 5000; i++) {
     const a = Math.random() * Math.PI * 2;
-    const r = Math.random() * size * 0.5;
-    const x = size / 2 + Math.cos(a) * r;
-    const y = size / 2 + Math.sin(a) * r;
-    ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.10)' : 'rgba(80,74,64,0.10)';
-    ctx.fillRect(x, y, 2, 2);
+    const r = R * (0.6 + Math.random() * 0.39);
+    const x = c + Math.cos(a) * r;
+    const y = c + Math.sin(a) * r;
+    const tone = Math.random();
+    ctx.fillStyle =
+      tone > 0.72
+        ? 'rgba(172, 152, 116, 0.24)'
+        : tone > 0.36
+          ? 'rgba(92, 74, 50, 0.2)'
+          : 'rgba(76, 98, 50, 0.18)';
+    ctx.beginPath();
+    ctx.arc(x, y, 0.8 + Math.random() * 3, 0, Math.PI * 2);
+    ctx.fill();
   }
-  ctx.globalAlpha = 1;
 
-  // Arcane sigils.
-  ctx.strokeStyle = 'rgba(120,205,235,0.42)';
-  ctx.lineWidth = 3;
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2;
-    const x = size / 2 + Math.cos(a) * size * 0.33;
-    const y = size / 2 + Math.sin(a) * size * 0.33;
-    ctx.beginPath();
-    ctx.arc(x, y, 46, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.beginPath();
-    for (let k = 0; k < 3; k++) {
-      const t = a + (k / 3) * Math.PI * 2;
-      ctx.lineTo(x + Math.cos(t) * 46, y + Math.sin(t) * 46);
-    }
-    ctx.closePath();
-    ctx.stroke();
-  }
+  // A single worn track running around the ring.
+  ctx.strokeStyle = 'rgba(90, 72, 50, 0.14)';
+  ctx.lineWidth = R * 0.06;
+  ctx.beginPath();
+  ctx.arc(c, c, R * 0.78, 0, Math.PI * 2);
+  ctx.stroke();
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 8;
   return tex;
 }
-
 /** A glowing rune ring drawn onto a transparent canvas. */
 function makeRuneRing(radius, color, opacity = 0.85) {
   const size = 1024;

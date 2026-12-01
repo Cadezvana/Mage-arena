@@ -147,6 +147,15 @@ function fireHeldSpell() {
   const info = ELEMENT_INFO[element];
   const power = analysis.power;
 
+  // Mana gate: the bigger the chant, the more it costs.
+  const manaCost = Math.round(8 + power * 7);
+  if (!hud.vitals.spendMana(manaCost)) {
+    hud.toast('Not enough mana — let it recover', 'warn', 1300);
+    audio.deny();
+    state.castCooldown = 0.3;
+    return;
+  }
+
   const origin = player.getCastOrigin();
   const direction = player.getAimDirection();
 
@@ -478,6 +487,10 @@ function animate() {
 
   // Cooldowns
   if (state.castCooldown > 0) state.castCooldown -= dt;
+
+  // Vitals: mana and health trickle back over time.
+  hud.vitals.restoreMana(14 * dt);
+  if (hud.vitals.health < 100) hud.vitals.heal(2.5 * dt);
 
   renderer.render(scene, camera);
 

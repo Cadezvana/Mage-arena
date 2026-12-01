@@ -8,6 +8,7 @@ import {
   detectSpellName,
   rhymeStrength,
   powerTier,
+  editDistance,
   ELEMENT_INFO,
 } from '../src/magic.js';
 
@@ -197,9 +198,57 @@ test('text after the spell name does not auto-submit', () => {
 });
 
 test('typed prefixes do not auto-submit', () => {
-  for (const partial of ['I cast fire', 'I cast fireb', 'I cast firebal']) {
+  // "firebal" is a one-letter typo, not a prefix — it is allowed to cast.
+  for (const partial of ['I cast fire', 'I cast fireb', 'I cast fireba']) {
     assert.equal(detectSpellName(partial), null, `"${partial}" fired early`);
   }
+});
+
+test('auto-submit ignores capitalisation', () => {
+  for (const text of [
+    'I CAST FIREBALL',
+    'i cast fireball',
+    'I Cast FireBall',
+    'I cast TIDAL WAVE',
+    'I cast Lightning Bolt',
+  ]) {
+    assert.ok(detectSpellName(text), `"${text}" was not detected`);
+  }
+});
+
+test('auto-submit forgives small typos', () => {
+  const cases = [
+    ['I cast firebal', 'Fireball'],
+    ['I cast frieball', 'Fireball'],
+    ['i cast fireballz', 'Fireball'],
+    ['i cast watrebolt', 'Waterbolt'],
+    ['i cast watterbolt', 'Waterbolt'],
+    ['i cast earthquke', 'Earthquake'],
+    ['I cast lighning', 'Lightning'],
+    ['i cast a bouldr', 'Boulder'],
+  ];
+  for (const [text, expected] of cases) {
+    const match = detectSpellName(text);
+    assert.ok(match, `"${text}" did not cast`);
+    assert.equal(match.label, expected, `"${text}" cast ${match.label}`);
+  }
+});
+
+test('typo tolerance does not invent spells from unrelated words', () => {
+  for (const text of ['I cast sandwich', 'I cast the weather', 'bring me a ladder']) {
+    assert.equal(detectSpellName(text), null, `"${text}" miscast`);
+  }
+});
+
+test('a looser spelling never steals a closer spell name', () => {
+  // "waterbolt" is two edits from "waterball", but is an exact spell itself.
+  assert.equal(detectSpellName('I cast waterbolt').label, 'Waterbolt');
+});
+
+test('edit distance handles transpositions', () => {
+  assert.equal(editDistance('teh', 'the'), 1);
+  assert.equal(editDistance('frieball', 'fireball'), 1);
+  assert.equal(editDistance('fireball', 'fireball'), 0);
 });
 
 test('all four elements have at least one auto-submit spell', () => {

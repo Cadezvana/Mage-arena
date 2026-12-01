@@ -23,6 +23,29 @@
       <div id="ui">
         <div class="vignette"></div>
 
+        <div id="vitals">
+          <div class="vit-row vit-health">
+            <span class="vit-icon">❤</span>
+            <div class="vit-body">
+              <div class="vit-head">
+                <span class="vit-name">Health</span>
+                <span class="vit-val" id="health-text">100 / 100</span>
+              </div>
+              <div class="vit-track"><div class="vit-fill" id="health-fill"></div></div>
+            </div>
+          </div>
+          <div class="vit-row vit-mana">
+            <span class="vit-icon">✦</span>
+            <div class="vit-body">
+              <div class="vit-head">
+                <span class="vit-name">Mana</span>
+                <span class="vit-val" id="mana-text">100 / 100</span>
+              </div>
+              <div class="vit-track"><div class="vit-fill" id="mana-fill"></div></div>
+            </div>
+          </div>
+        </div>
+
         <!-- ============================== HUD ============================== -->
         <div id="hud">
           <div id="crosshair">
@@ -35,25 +58,13 @@
             <div class="sub">Chant · Circle · Cast</div>
           </div>
 
-          <div id="spell-preview" class="panel-glass">
-            <div class="preview-head">
-              <span id="element-orb">✧</span>
-              <div class="preview-titles">
-                <div id="spell-preview-title">No chant</div>
-                <div id="spell-preview-stats"></div>
-              </div>
-              <span id="element-badge">Arcane</span>
+          <div id="held-chip">
+            <span class="chip-glyph" id="chip-glyph">✧</span>
+            <div class="chip-body">
+              <div class="chip-title" id="chip-title">No spell held</div>
+              <div class="chip-meta" id="chip-meta">Hold Shift to chant</div>
             </div>
-
-            <div id="power-meter">
-              <div class="meter-row">
-                <span class="meter-caption">POWER</span>
-                <span id="meter-label">—</span>
-              </div>
-              <div class="meter-track"><div id="meter-fill"></div></div>
-            </div>
-
-            <div id="breakdown"></div>
+            <span class="chip-power" id="chip-power">—</span>
           </div>
 
           <div id="hint-bar">
@@ -98,9 +109,11 @@
               ></textarea>
               <div id="chant-placeholder" class="chant-placeholder">
                 Speak your chant, mage.
-                <span>Type a spell name like <b>fireball</b> to release it instantly.</span>
+                <span>Name a spell like <b>fireball</b> to cast it at once.</span>
               </div>
             </div>
+
+            <div id="breakdown"></div>
 
             <div class="chant-legend">
               <span class="lg lg-aligned">aligned</span>

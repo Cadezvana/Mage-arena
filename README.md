@@ -31,12 +31,24 @@ npm run preview
 | **Type** | Compose your chant; the circle charges and changes element live |
 | **Enter** | Start a new line (line endings are what can rhyme) |
 | **Release Shift** | Auto-submit — the spell is bound and held, hovering in front of you |
-| **Left click** | Fire the held spell |
+| **Left click** | Fire the held spell (costs mana) |
 | **WASD / Space** | Move and jump |
 | **Esc** | Pause menu |
 | **Click** | Lock the mouse for looking around |
 
 Straw training dummies ring the arena and take damage, so you can measure your chants.
+
+### The HUD
+
+- **Health and mana** sit across the top of the screen. Health starts full and
+  trickles back slowly when wounded; mana is spent by casting — a small chant
+  costs little, a long aligned one costs a lot — and regenerates over time.
+  A cast with too little mana fizzles with a warning.
+- **The chant composer** is deliberately near-transparent and compact, so the
+  circle and the world stay visible while you write.
+- **The held spell** is a small chip in the bottom-right corner: name, word
+  count, tier, damage and the power multiplier. It disappears while you chant
+  and returns when the next spell is bound.
 
 ## How the magic works
 
@@ -64,7 +76,10 @@ A few things worth knowing:
   `desire` rhyme; `stone` and `own` rhyme; `blaze` and `wave` are only assonance
   and score much lower. Repeating the exact same word is a deliberately weak rhyme.
 - **Spell names auto-submit.** Type `I cast fireball` and the moment the `l`
-  lands the chant is bound, no Shift release needed.
+  lands the chant is bound, no Shift release needed. Capitalisation never
+  matters (`FIREBALL`, `FireBall`), and small slips are forgiven (`firebal`,
+  `frieball`, `watterbolt`) — but genuinely different words still are not
+  spells, so `I cast fire` stays a plain chant.
 
 ### The four elements
 

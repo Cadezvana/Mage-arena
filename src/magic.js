@@ -229,33 +229,210 @@ const SPELL_PHRASE_TOKENS = SPELL_NAMES.map((s) => ({
   tokens: s.phrase.split(' '),
 }));
 
+/**
+ * Resolve a typed word to a lexicon entry, forgiving small typos.
+ * Exact matches always win; typo'd matches are cached because analysis runs on
+ * every keystroke and this scan is over a few hundred words.
+ */
+const FUZZY_CACHE = new Map();
+
+/** Distance between two words for keyword matching (single slip only). */
+function keywordDistance(a, b) {
+  return editDistance(a, b, 1);
+}
+
+function lookupWord(word) {
+  const exact = WORD_LOOKUP.get(word);
+  if (exact) return { ...exact, typo: 0 };
+
+  const cached = FUZZY_CACHE.get(word);
+  if (cached !== undefined) return cached;
+
+  // Never "correct" a short function word onto a keyword — "cast" is one edit
+  // from "gust" but obviously isn't a spell component.
+  // Keyword matching stays conservative: only a single slip is forgiven.
+  // Looser matching here would let ordinary prose ("hello" -> "hollow",
+  // "friend" -> "thorns") accidentally summon an element.
+  let best = null;
+  if (!STOPWORDS.has(word) && word.length >= 4) {
+    let bestDist = 2;
+    for (const [candidate, entry] of WORD_LOOKUP) {
+      if (Math.abs(candidate.length - word.length) > 1) continue;
+      const dist = keywordDistance(word, candidate);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = entry;
+      }
+    }
+    if (best) best = { ...best, typo: bestDist };
+  }
+
+  if (FUZZY_CACHE.size > 4000) FUZZY_CACHE.clear();
+  FUZZY_CACHE.set(word, best);
+  return best;
+}
+
+/**
+ * Damerau-Levenshtein distance (optimal string alignment).
+ * Small, dependency-free, and good enough for catching a mistyped spell name.
+ */
+export function editDistance(a, b, max = 99) {
+  const s1 = String(a);
+  const s2 = String(b);
+  if (s1 === s2) return 0;
+  if (Math.abs(s1.length - s2.length) > max) return max + 1;
+  const n = s1.length;
+  const m = s2.length;
+  if (n === 0) return m;
+  if (m === 0) return n;
+
+  let prevPrev = null;
+  let prev = new Array(m + 1);
+  let curr = new Array(m + 1);
+  for (let j = 0; j <= m; j++) prev[j] = j;
+
+  for (let i = 1; i <= n; i++) {
+    curr[0] = i;
+    let rowMin = curr[0];
+    for (let j = 1; j <= m; j++) {
+      const cost = s1[i - 1] === s2[j - 1] ? 0 : 1;
+      let value = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+      // transposition (teh -> the, frieball -> fireball)
+      if (
+        prevPrev &&
+        i > 1 &&
+        j > 1 &&
+        s1[i - 1] === s2[j - 2] &&
+        s1[i - 2] === s2[j - 1]
+      ) {
+        value = Math.min(value, prevPrev[j - 2] + 1);
+      }
+      curr[j] = value;
+      if (value < rowMin) rowMin = value;
+    }
+    prevPrev = prev;
+    prev = curr;
+    curr = new Array(m + 1);
+    if (rowMin > max) return max + 1;
+  }
+  return prev[m];
+}
+
+/** How many typos a word of this length may contain and still be recognised. */
+export function typoBudget(word) {
+  const len = String(word).length;
+  if (len <= 3) return 0; // too short to guess safely
+  if (len <= 5) return 1;
+  return 2;
+}
+
+/** True when every edit is a single slip (not one 2+ character rewrite). */
+export function isSpreadTypo(got, want, budget) {
+  if (budget < 2) return true;
+  // Removing each single character must leave something within `budget - 1`
+  // of the target; otherwise the words merely look similar (fireball/waterball).
+  for (let i = 0; i < got.length; i++) {
+    const shorter = got.slice(0, i) + got.slice(i + 1);
+    if (editDistance(shorter, want, budget - 1) <= budget - 1) return true;
+  }
+  return false;
+}
+
+/**
+ * Finds every spell-name occurrence in the text.
+ *
+ * Matching is case-insensitive and tolerant of small typos ("frieball",
+ * "watrebolt", "litening bolt"). Results include the matched span in the
+ * *original* string so the UI can highlight it.
+ */
 export function findSpellNames(text) {
-  const lower = String(text).toLowerCase();
+  const source = String(text);
+  const tokenRe = /[A-Za-z]+/g;
+  const tokens = [];
+  let m;
+  while ((m = tokenRe.exec(source))) {
+    tokens.push({
+      raw: m[0],
+      word: normalizeWord(m[0]),
+      start: m.index,
+      end: m.index + m[0].length,
+    });
+  }
+
   const matches = [];
   for (const spell of SPELL_PHRASE_TOKENS) {
-    const phrase = spell.phrase;
-    let from = 0;
-    for (;;) {
-      const idx = lower.indexOf(phrase, from);
-      if (idx === -1) break;
-      const before = idx === 0 ? '' : lower[idx - 1];
-      const after = lower[idx + phrase.length] || '';
-      const boundaryBefore = !before || !/[a-z]/.test(before);
-      const boundaryAfter = !after || !/[a-z]/.test(after);
-      if (boundaryBefore && boundaryAfter) {
-        matches.push({
-          phrase,
-          label: spell.label,
-          element: spell.element,
-          start: idx,
-          end: idx + phrase.length,
-        });
+    const target = spell.tokens; // lower-case words of the phrase
+    const n = target.length;
+    if (!n) continue;
+
+    for (let i = 0; i + n <= tokens.length; i++) {
+      let totalCost = 0;
+      let ok = true;
+      for (let k = 0; k < n; k++) {
+        const got = tokens[i + k].word;
+        const want = target[k];
+        if (got === want) continue;
+        const budget = typoBudget(want);
+        if (budget === 0) {
+          ok = false;
+          break;
+        }
+        const dist = editDistance(got, want, budget);
+        if (dist > budget || !isSpreadTypo(got, want, dist)) {
+          ok = false;
+          break;
+        }
+        totalCost += dist;
       }
-      from = idx + 1;
+      if (!ok) continue;
+
+      const startChar = tokens[i].start;
+      const endChar = tokens[i + n - 1].end;
+      const before = startChar === 0 ? '' : source[startChar - 1];
+      const after = source[endChar] || '';
+      if (/[A-Za-z]/.test(before) || /[A-Za-z]/.test(after)) continue;
+
+      matches.push({
+        phrase: source.slice(startChar, endChar),
+        canonical: spell.phrase,
+        label: spell.label,
+        element: spell.element,
+        start: startChar,
+        end: endChar,
+        typos: totalCost,
+      });
     }
   }
-  matches.sort((a, b) => a.start - b.start || a.end - b.end);
-  return matches;
+
+  // Best match first: exact spelling beats a typo, then the longer phrase wins
+  // ("waterbolt" must not be swallowed by the looser "waterball").
+  matches.sort(
+    (a, b) =>
+      a.start - b.start ||
+      a.typos - b.typos ||
+      b.end - b.start - (a.end - a.start),
+  );
+
+  // Remove near-duplicates that cover the same span.
+  const filtered = [];
+  for (const match of matches) {
+    const duplicate = filtered.some(
+      (kept) => match.start === kept.start && match.end === kept.end,
+    );
+    if (!duplicate) filtered.push(match);
+  }
+
+  // A match that overlaps a strictly better one is discarded.
+  return filtered.filter(
+    (match) =>
+      !filtered.some(
+        (other) =>
+          other !== match &&
+          other.typos < match.typos &&
+          match.start < other.end &&
+          other.start < match.end,
+      ),
+  );
 }
 
 /**
@@ -284,20 +461,19 @@ export function detectSpellName(text) {
 
   for (let i = matches.length - 1; i >= 0; i--) {
     const match = matches[i];
-    // Must sit at the end of the chant (ignoring trailing punctuation).
-    const tail = source
-      .slice(match.end)
-      .replace(/[\s.,!?;:…'"-]+/g, '');
+    // Must sit at the end of the chant (only punctuation may follow).
+    const tail = source.slice(match.end).replace(/[\s.,!?;:…'"-]+/g, '');
     if (tail.length > 0) continue;
 
-    const multiWord = match.phrase.includes(' ');
-    if (multiWord) return match;
+    // Ambiguous common nouns ("squall", "boulder", "gust") need a clear
+    // invocation so ordinary prose doesn't cast by accident. Small typos are
+    // still forgiven, since the invocation word makes the intent obvious.
+    if (WEAK_SPELL_WORDS.has(match.canonical)) {
+      const before = source.slice(0, match.start);
+      if (!INVOCATION_WORDS.test(before)) continue;
+    }
 
-    // Single-word names: require an invocation word, or a strong unique name
-    // (fireball, waterbolt, thunderstrike...). Weak/common nouns are ignored.
-    const before = source.slice(0, match.start);
-    const invoked = INVOCATION_WORDS.test(before);
-    if (!WEAK_SPELL_WORDS.has(match.phrase) || invoked) return match;
+    return match;
   }
   return null;
 }
@@ -567,6 +743,7 @@ export function analyzeChant(text) {
     let type = 'neutral';
     let element = null;
     let weight = 0.1;
+    let typo = 0;
 
     const nameInfo = nameTokenIndex.get(i);
     if (nameInfo) {
@@ -575,11 +752,13 @@ export function analyzeChant(text) {
       weight = 1.6;
       elementScores[element] += 1.6;
     } else {
-      const hit = WORD_LOOKUP.get(t.word);
+      const hit = lookupWord(t.word);
       if (hit) {
         type = hit.tier;
         element = hit.element;
-        weight = hit.weight;
+        typo = hit.typo || 0;
+        // A guessed word is worth a little less than a correctly spelled one.
+        weight = typo ? Math.max(0.15, hit.weight * 0.75) : hit.weight;
         elementScores[element] += weight;
       } else if (INTENSIFIERS.has(t.word)) {
         type = 'intensify';
@@ -602,6 +781,7 @@ export function analyzeChant(text) {
       type,
       element,
       weight,
+      typo,
     });
   });
 

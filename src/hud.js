@@ -25,14 +25,17 @@ export function createHud() {
   const el = {
     root,
     crosshair: $('#crosshair'),
-    powerMeter: $('#power-meter'),
-    meterFill: $('#meter-fill'),
-    meterLabel: $('#meter-label'),
-    elementBadge: $('#element-badge'),
-    spellPreview: $('#spell-preview'),
-    spellPreviewTitle: $('#spell-preview-title'),
-    spellPreviewStats: $('#spell-preview-stats'),
     chantOverlay: $('#chant-overlay'),
+    healthRow: $('.vit-health'),
+    healthFill: $('#health-fill'),
+    healthText: $('#health-text'),
+    manaRow: $('.vit-mana'),
+    manaFill: $('#mana-fill'),
+    manaText: $('#mana-text'),
+    chipGlyph: $('#chip-glyph'),
+    chipTitle: $('#chip-title'),
+    chipMeta: $('#chip-meta'),
+    chipPower: $('#chip-power'),
     chantMirror: $('#chant-mirror'),
     chantInput: $('#chant-input'),
     chantPlaceholder: $('#chant-placeholder'),
@@ -51,7 +54,6 @@ export function createHud() {
     bestCast: $('#best-cast'),
     sigil: $('#sigil'),
     rhymeFlash: $('#rhyme-flash'),
-    elementOrb: $('#element-orb'),
     hintBar: $('#hint-bar'),
     fps: $('#fps'),
   };
@@ -137,63 +139,122 @@ export function createHud() {
   }
 
   /**
-   * Renders the bottom preview panel. Pass null when nothing is held/composed.
-   * Shared by the live composer and the held-spell view so the two can never
-   * disagree about what the mage is about to cast.
+   * Updates the composer sigil and the bottom-right held-spell chip.
+   * `a` is an analysis, or null when nothing is held/composed.
    */
   function panelFromAnalysis(a) {
     const info = (a && a.elementInfo) || ELEMENT_INFO.arcane;
 
-    el.elementBadge.textContent = info.name;
-    el.elementBadge.style.color = info.cssAccent;
-    el.elementBadge.style.borderColor = info.css;
-    el.elementBadge.style.boxShadow = `0 0 18px ${info.glow}`;
-
-    el.elementOrb.textContent = info.glyph;
-    el.elementOrb.style.color = info.cssAccent;
-    el.elementOrb.style.textShadow = `0 0 18px ${info.css}, 0 0 40px ${info.css}`;
-
+    // Composer sigil (only visible while chanting).
     el.sigil.textContent = info.glyph;
     el.sigil.style.color = info.cssAccent;
-    el.sigil.style.textShadow = `0 0 24px ${info.css}`;
+    el.sigil.style.textShadow = `0 0 20px ${info.css}`;
 
     const empty = !a || !a.wordCount;
     if (empty) {
-      el.spellPreviewTitle.textContent = typing
-        ? 'Chant your spell…'
-        : heldSpell
-          ? heldSpell.title
-          : 'No spell held';
-      el.spellPreviewStats.textContent = '';
-      el.meterLabel.textContent = '—';
-      el.meterFill.style.width = '0%';
-      el.meterFill.style.boxShadow = 'none';
-      el.meterFill.style.background = `linear-gradient(90deg, ${info.css}, ${info.cssAccent})`;
+      el.chipTitle.textContent = 'No spell held';
+      el.chipMeta.textContent = 'Hold Shift to chant';
+      el.chipPower.textContent = '—';
+      el.chipGlyph.textContent = '✧';
+      el.chipGlyph.style.color = '#e6dcff';
       el.rhymeFlash.classList.remove('active');
       return;
     }
 
-    el.spellPreviewTitle.textContent = a.title;
+    el.chipGlyph.textContent = info.glyph;
+    el.chipGlyph.style.color = info.cssAccent;
+    el.chipGlyph.style.textShadow = `0 0 14px ${info.css}`;
+    el.chipTitle.textContent = a.title;
+
+    const meta = [`${a.wordCount}w`, a.tier];
+    if (a.rhymePairs) meta.push(`${a.rhymePairs} rhyme${a.rhymePairs > 1 ? 's' : ''}`);
+    meta.push(`${a.damage} dmg`);
+    el.chipMeta.textContent = meta.join(' · ');
+
+    el.chipPower.textContent = `${a.power.toFixed(2)}×`;
+    el.chipPower.style.color = info.cssAccent;
+
     el.rhymeFlash.classList.toggle('active', a.rhymePairs > 0);
+  }
 
-    const parts = [`${a.wordCount} words`, `${a.keywordCount} aligned`];
-    if (a.rhymePairs) parts.push(`${a.rhymePairs} rhyme${a.rhymePairs > 1 ? 's' : ''}`);
-    parts.push(a.tier, `${a.damage} dmg`);
-    el.spellPreviewStats.textContent = parts.join(' · ');
+  // ------------------------------------------------------------------ vitals
+  let vitals = { health: 100, maxHealth: 100, mana: 100, maxMana: 100 };
 
-    el.meterLabel.textContent = `${a.power.toFixed(2)}× power`;
-    const pct = Math.min(100, (a.power / 8.5) * 100);
-    el.meterFill.style.width = `${pct}%`;
-    el.meterFill.style.background = `linear-gradient(90deg, ${info.css}, ${info.cssAccent})`;
-    el.meterFill.style.boxShadow = `0 0 22px ${info.glow}`;
+  function pulseRow(row) {
+    if (!row) return;
+    row.classList.remove('flash');
+    void row.offsetWidth; // restart the animation
+    row.classList.add('flash');
+  }
 
+  function renderVitals(animateHealth = false, animateMana = false) {
+    const hp = Math.max(0, Math.min(1, vitals.health / vitals.maxHealth));
+    const mp = Math.max(0, Math.min(1, vitals.mana / vitals.maxMana));
+
+    el.healthFill.style.width = `${hp * 100}%`;
+    el.manaFill.style.width = `${mp * 100}%`;
+    el.healthText.textContent = `${Math.round(vitals.health)} / ${vitals.maxHealth}`;
+    el.manaText.textContent = `${Math.round(vitals.mana)} / ${vitals.maxMana}`;
+
+    el.healthRow.classList.toggle('low', hp < 0.3);
+
+    if (animateHealth) pulseRow(el.healthRow);
+    if (animateMana) pulseRow(el.manaRow);
+  }
+
+  const vitalsApi = {
+    get health() {
+      return vitals.health;
+    },
+    get mana() {
+      return vitals.mana;
+    },
+
+    setVitals(next) {
+      vitals = { ...vitals, ...next };
+      renderVitals();
+    },
+
+    /** Spend mana; returns false when there isn't enough. */
+    spendMana(amount) {
+      if (vitals.mana < amount) return false;
+      vitals.mana = Math.max(0, vitals.mana - amount);
+      renderVitals(false, true);
+      return true;
+    },
+
+    restoreMana(amount) {
+      const before = vitals.mana;
+      vitals.mana = Math.min(vitals.maxMana, vitals.mana + amount);
+      if (vitals.mana !== before) renderVitals();
+    },
+
+    damage(amount) {
+      vitals.health = Math.max(0, vitals.health - amount);
+      renderVitals(true, false);
+    },
+
+    heal(amount) {
+      vitals.health = Math.min(vitals.maxHealth, vitals.health + amount);
+      renderVitals();
+    },
+
+    render: renderVitals,
+  };
+
+  // ------------------------------------------------------------------ breakdown
+  function renderBreakdown(a) {
+    if (!a || !a.wordCount) {
+      el.breakdown.innerHTML = '';
+      return;
+    }
     const b = a.breakdown;
     const rows = [
       ['Length', b.length, 1.2, 'length'],
-      ['Aligned words', b.element, 2.2, 'element'],
+      ['Aligned', b.element, 2.2, 'element'],
       ['Rhyme', b.rhyme, 1.6, 'rhyme'],
-      ['Other words', b.offkey, 0.45, 'offkey'],
-      ['Named spell', b.name, 0.5, 'name'],
+      ['Other', b.offkey, 0.45, 'offkey'],
+      ['Named', b.name, 0.5, 'name'],
     ];
     el.breakdown.innerHTML = rows
       .map(([label, value, max, key]) => {
@@ -211,7 +272,8 @@ export function createHud() {
   function refresh() {
     analysis = analyzeChant(el.chantInput.value);
     renderMirror(el.chantInput.value);
-    // Don't clobber the held-spell panel when the composer is closed.
+    renderBreakdown(analysis);
+    // Don't clobber the held-spell chip when the composer is closed.
     if (typing || !heldSpell) panelFromAnalysis(analysis);
     return analysis;
   }
@@ -223,8 +285,10 @@ export function createHud() {
 
     if (on) {
       el.chantInput.value = '';
+      heldSpell = null;
+      document.body.classList.remove('holding');
       refresh();
-      el.chantStatus.textContent = 'Type to compose · Enter = new line · release Shift to hold';
+      el.chantStatus.textContent = 'Type · Enter = new line · release Shift to hold';
       // Focus synchronously, then once more on the next frame. Focusing an
       // element inside a `visibility: hidden` subtree is a no-op in some
       // browsers, so we retry after the overlay has begun to appear.
@@ -296,6 +360,8 @@ export function createHud() {
       panelFromAnalysis(spellAnalysis);
     },
 
+    vitals: vitalsApi,
+
     registerCast(analysis) {
       stats.casts += 1;
       stats.best = Math.max(stats.best, analysis.power);
@@ -357,6 +423,7 @@ export function createHud() {
   });
 
   panelFromAnalysis(null);
+  renderVitals();
 
   return api;
 }

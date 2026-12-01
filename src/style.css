@@ -161,165 +161,253 @@ body.typing #hud {
   opacity: 0.06;
 }
 
-/* Spell preview panel */
-#spell-preview {
+
+/* ========================= HEALTH & MANA ============================== */
+
+#vitals {
   position: absolute;
+  top: 20px;
   left: 50%;
-  bottom: 62px;
   transform: translateX(-50%);
-  width: min(440px, calc(100vw - 48px));
-  padding: 12px 16px 10px;
-  transition: opacity 0.35s ease, transform 0.35s ease, bottom 0.35s ease;
-}
-
-body.typing #spell-preview {
-  opacity: 0;
-  transform: translateX(-50%) translateY(16px);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: min(430px, calc(100vw - 260px));
   pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.6s ease;
 }
 
-.preview-head {
+body.playing #vitals {
+  opacity: 1;
+}
+
+.vit-row {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 9px;
 }
 
-#element-orb {
-  font-size: 24px;
-  line-height: 1;
-  width: 38px;
-  height: 38px;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  background: radial-gradient(circle at 50% 40%, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.02) 70%);
+.vit-icon {
+  width: 20px;
+  text-align: center;
+  font-size: 12px;
   flex: 0 0 auto;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.7));
 }
 
-.preview-titles {
+.vit-health .vit-icon {
+  color: #ff6b6b;
+}
+
+.vit-mana .vit-icon {
+  color: #6fd0ff;
+}
+
+.vit-body {
   flex: 1 1 auto;
   min-width: 0;
 }
 
-#spell-preview-title {
-  font-family: var(--font-display);
-  font-size: 16px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.6);
-}
-
-#spell-preview-stats {
-  font-size: 11px;
-  letter-spacing: 0.13em;
-  text-transform: uppercase;
-  color: rgba(220, 245, 255, 0.66);
-  margin-top: 3px;
-  font-family: var(--font-mono);
-  min-height: 14px;
-}
-
-#element-badge {
-  flex: 0 0 auto;
-  font-size: 9px;
-  font-weight: 800;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  padding: 5px 10px;
-  border-radius: 30px;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  background: rgba(255, 255, 255, 0.06);
-}
-
-#power-meter {
-  margin-top: 9px;
-}
-
-.meter-row {
+.vit-head {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
-  font-size: 10px;
+  margin-bottom: 2px;
+}
+
+.vit-name {
+  font-family: var(--font-mono);
+  font-size: 8px;
+  font-weight: 700;
   letter-spacing: 0.22em;
   text-transform: uppercase;
-  color: rgba(210, 240, 255, 0.7);
-  margin-bottom: 6px;
+  color: rgba(235, 248, 255, 0.82);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+}
+
+.vit-val {
   font-family: var(--font-mono);
-}
-
-#meter-label {
-  color: #fff;
+  font-size: 9px;
   font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: none;
-  font-size: 13px;
+  color: rgba(255, 255, 255, 0.92);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
 }
 
-.meter-track {
-  height: 7px;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.1);
+.vit-track {
+  position: relative;
+  height: 9px;
+  border-radius: 6px;
+  background: rgba(6, 16, 26, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.5), 0 1px 6px rgba(0, 0, 0, 0.25);
   overflow: hidden;
-  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.45);
 }
 
-#meter-fill {
+.vit-fill {
   height: 100%;
-  width: 0%;
-  border-radius: 8px;
-  background: linear-gradient(90deg, #8fd4ff, #ffffff);
-  transition: width 0.28s cubic-bezier(0.22, 1, 0.36, 1), background 0.4s ease;
+  width: 100%;
+  border-radius: 5px;
+  transition: width 0.35s cubic-bezier(0.22, 1, 0.36, 1), background 0.4s ease;
 }
 
-#breakdown {
-  margin-top: 0;
+#health-fill {
+  background: linear-gradient(180deg, #ff8a80, #e03b3b 55%, #a82020);
+  box-shadow: 0 0 10px rgba(255, 80, 70, 0.6);
+}
+
+#mana-fill {
+  background: linear-gradient(180deg, #8fe4ff, #2f9fe0 55%, #1a6fb0);
+  box-shadow: 0 0 10px rgba(90, 200, 255, 0.65);
+}
+
+/* Pulses when a resource is spent or lost. */
+.vit-row.flash .vit-track {
+  animation: vitFlash 0.4s ease;
+}
+
+@keyframes vitFlash {
+  0% { border-color: rgba(255, 255, 255, 0.85); }
+  100% { border-color: rgba(255, 255, 255, 0.16); }
+}
+
+.vit-row.low #health-fill {
+  animation: hurtPulse 1s ease-in-out infinite;
+}
+
+@keyframes hurtPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+
+/* ======================== HELD SPELL CHIP ============================= */
+
+#held-chip {
+  position: absolute;
+  right: 22px;
+  bottom: 62px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 11px 7px 8px;
+  border-radius: 11px;
+  background: rgba(8, 18, 28, 0.52);
+  border: 1px solid rgba(170, 230, 255, 0.24);
+  backdrop-filter: blur(9px) saturate(1.2);
+  -webkit-backdrop-filter: blur(9px) saturate(1.2);
+  box-shadow: 0 8px 24px rgba(0, 8, 18, 0.35);
+  max-width: 250px;
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 0.25s ease, transform 0.25s ease, border-color 0.3s ease,
+    box-shadow 0.3s ease;
+  pointer-events: none;
+}
+
+body.holding #held-chip {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+body.typing #held-chip {
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+.chip-glyph {
+  width: 27px;
+  height: 27px;
   display: grid;
-  gap: 5px;
+  place-items: center;
+  border-radius: 8px;
+  font-size: 14px;
+  flex: 0 0 auto;
+  background: radial-gradient(circle at 50% 40%, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.03));
+  border: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+.chip-body {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.chip-title {
+  font-family: var(--font-display);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.7);
+}
+
+.chip-meta {
+  font-family: var(--font-mono);
+  font-size: 7.5px;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: rgba(210, 240, 255, 0.62);
+  margin-top: 1px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chip-power {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  flex: 0 0 auto;
+  color: #fff;
+  text-shadow: 0 0 10px currentColor;
+}
+
+/* Breakdown inside the composer. */
+#breakdown {
+  margin-top: 7px;
+  display: grid;
+  gap: 3px;
   max-height: 0;
   overflow: hidden;
   opacity: 0;
   transition: max-height 0.3s ease, opacity 0.25s ease, margin-top 0.3s ease;
 }
 
-body.typing #breakdown,
-body.holding #breakdown {
-  max-height: 140px;
+body.typing #breakdown {
+  max-height: 120px;
   opacity: 1;
-  margin-top: 12px;
 }
 
 .bd-row {
   display: grid;
-  grid-template-columns: 96px 1fr 54px;
+  grid-template-columns: 82px 1fr 46px;
   align-items: center;
-  gap: 10px;
-  font-size: 10.5px;
+  gap: 8px;
+  font-size: 8.5px;
   font-family: var(--font-mono);
   color: rgba(220, 245, 255, 0.72);
 }
 
 .bd-label {
   text-transform: uppercase;
-  letter-spacing: 0.1em;
-  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  font-size: 7.5px;
   opacity: 0.85;
 }
 
 .bd-track {
-  height: 4px;
-  background: rgba(255, 255, 255, 0.1);
-  border-radius: 4px;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.13);
+  border-radius: 3px;
   overflow: hidden;
 }
 
 .bd-fill {
   display: block;
   height: 100%;
-  border-radius: 4px;
+  border-radius: 3px;
   background: linear-gradient(90deg, rgba(120, 200, 255, 0.7), rgba(255, 255, 255, 0.92));
   transition: width 0.3s ease;
 }
@@ -399,13 +487,13 @@ body.typing #hint-bar {
   inset: 0;
   display: flex;
   align-items: flex-end;
-  justify-content: flex-end;
-  padding: 0 34px 7vh;
+  justify-content: center;
+  padding: 0 24px 5.5vh;
   opacity: 0;
   visibility: hidden;
   transition: opacity 0.22s ease, visibility 0s linear 0.22s;
-  background:
-    linear-gradient(to left, rgba(4, 10, 18, 0.62) 0%, rgba(4, 10, 18, 0.28) 46%, rgba(4, 10, 18, 0.16) 70%, rgba(4, 10, 18, 0.3) 100%);
+  /* Barely-there scrim: the world stays fully readable while chanting. */
+  background: radial-gradient(ellipse at 50% 70%, rgba(4, 12, 20, 0.16), rgba(4, 12, 20, 0.04) 70%);
 }
 
 body.typing #chant-overlay {
@@ -416,19 +504,19 @@ body.typing #chant-overlay {
 }
 
 .chant-shell {
-  width: min(600px, 100%);
-  background: linear-gradient(165deg, rgba(12, 24, 38, 0.88), rgba(6, 14, 24, 0.8));
-  border: 1px solid rgba(170, 230, 255, 0.3);
-  border-radius: 18px;
-  padding: 18px 22px 16px;
+  width: min(520px, 100%);
+  /* Transparent: only a whisper of tint and a soft edge so text stays legible. */
+  background: linear-gradient(180deg, rgba(8, 18, 30, 0.42), rgba(6, 14, 24, 0.3));
+  border: 1px solid rgba(170, 230, 255, 0.2);
+  border-radius: 16px;
+  padding: 12px 16px 10px;
   box-shadow:
-    0 26px 80px rgba(0, 8, 20, 0.6),
-    0 0 0 1px rgba(0, 0, 0, 0.3),
-    0 0 60px rgba(90, 190, 255, 0.12),
-    inset 0 1px 0 rgba(255, 255, 255, 0.15);
-  backdrop-filter: blur(20px) saturate(1.3);
-  transform: translateY(18px) scale(0.99);
-  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    0 14px 40px rgba(0, 8, 20, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(7px) saturate(1.15);
+  -webkit-backdrop-filter: blur(7px) saturate(1.15);
+  transform: translateY(16px) scale(0.985);
+  transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 body.typing .chant-shell {
@@ -439,10 +527,10 @@ body.typing .chant-shell {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid rgba(170, 230, 255, 0.16);
-  margin-bottom: 12px;
+  gap: 12px;
+  padding-bottom: 7px;
+  border-bottom: 1px solid rgba(170, 230, 255, 0.13);
+  margin-bottom: 8px;
 }
 
 .chant-title {
@@ -452,9 +540,9 @@ body.typing .chant-shell {
 }
 
 .chant-glyph {
-  font-size: 26px;
-  width: 42px;
-  height: 42px;
+  font-size: 18px;
+  width: 30px;
+  height: 30px;
   display: grid;
   place-items: center;
   border-radius: 50%;
@@ -465,15 +553,15 @@ body.typing .chant-shell {
 .chant-title h2 {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 18px;
-  letter-spacing: 0.16em;
+  font-size: 13px;
+  letter-spacing: 0.15em;
   text-transform: uppercase;
   font-weight: 700;
 }
 
 #chant-status {
-  margin: 2px 0 0;
-  font-size: 10.5px;
+  margin: 1px 0 0;
+  font-size: 8.5px;
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: rgba(190, 230, 255, 0.62);
@@ -482,10 +570,10 @@ body.typing .chant-shell {
 
 .rhyme-chip {
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: 8px;
   font-weight: 700;
-  letter-spacing: 0.18em;
-  padding: 6px 12px;
+  letter-spacing: 0.14em;
+  padding: 4px 9px;
   border-radius: 30px;
   border: 1px solid rgba(185, 140, 255, 0.35);
   color: rgba(210, 190, 255, 0.5);
@@ -516,10 +604,10 @@ body.typing .chant-shell {
 
 .chant-compose {
   position: relative;
-  height: 148px;
-  border-radius: 12px;
-  background: rgba(2, 8, 14, 0.45);
-  border: 1px solid rgba(170, 230, 255, 0.18);
+  height: 92px;
+  border-radius: 10px;
+  background: rgba(2, 8, 14, 0.22);
+  border: 1px solid rgba(170, 230, 255, 0.14);
   overflow: hidden;
 }
 
@@ -529,10 +617,10 @@ body.typing .chant-shell {
   position: absolute;
   inset: 0;
   margin: 0;
-  padding: 16px 20px;
+  padding: 9px 12px;
   font-family: var(--font-mono);
-  font-size: 18px;
-  line-height: 1.6;
+  font-size: 15px;
+  line-height: 1.45;
   letter-spacing: 0.01em;
   white-space: pre-wrap;
   word-break: break-word;
@@ -549,7 +637,7 @@ body.typing .chant-shell {
 #chant-input {
   resize: none;
   background: transparent;
-  color: rgba(226, 250, 255, 0.42);
+  color: rgba(226, 250, 255, 0.55);
   caret-color: #8fe8ff;
   outline: none;
   overflow-y: auto;
@@ -568,12 +656,12 @@ body.typing .chant-shell {
 
 .chant-placeholder {
   position: absolute;
-  left: 20px;
-  top: 16px;
-  right: 20px;
+  left: 12px;
+  top: 9px;
+  right: 12px;
   font-family: var(--font-ui);
-  font-size: 21px;
-  line-height: 1.5;
+  font-size: 14px;
+  line-height: 1.4;
   color: rgba(200, 235, 255, 0.28);
   pointer-events: none;
   z-index: 1;
@@ -581,10 +669,10 @@ body.typing .chant-shell {
 
 .chant-placeholder span {
   display: block;
-  font-size: 12px;
+  font-size: 8.5px;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  margin-top: 8px;
+  margin-top: 4px;
   color: rgba(190, 230, 255, 0.24);
 }
 
@@ -639,9 +727,9 @@ body.typing .chant-shell {
 
 .chant-legend {
   display: flex;
-  gap: 16px;
-  margin-top: 11px;
-  font-size: 9.5px;
+  gap: 12px;
+  margin-top: 7px;
+  font-size: 8px;
   letter-spacing: 0.14em;
   text-transform: uppercase;
   font-family: var(--font-mono);
@@ -1106,9 +1194,14 @@ body.typing .chant-shell {
   .screen-card {
     padding: 26px 20px 22px;
   }
-  #spell-preview {
-    bottom: 68px;
-    padding: 12px 16px;
+  #vitals {
+    width: calc(100vw - 130px);
+    top: 14px;
+  }
+  #held-chip {
+    right: 12px;
+    bottom: 58px;
+    max-width: 190px;
   }
   .bd-row {
     grid-template-columns: 74px 1fr 44px;
