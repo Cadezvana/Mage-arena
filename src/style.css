@@ -73,9 +73,9 @@ body:not(.locked) #game {
 }
 
 .panel-glass {
-  background: linear-gradient(160deg, rgba(14, 26, 40, 0.72), rgba(8, 18, 30, 0.58));
-  border: 1px solid var(--stroke);
-  border-radius: 16px;
+  background: rgba(14, 13, 11, 0.66);
+  border: 1px solid rgba(196, 172, 122, 0.2);
+  border-radius: 2px;
   backdrop-filter: blur(14px) saturate(1.2);
   -webkit-backdrop-filter: blur(14px) saturate(1.2);
   box-shadow:
@@ -105,19 +105,18 @@ body.playing #hud {
 
 #top-left .brand {
   font-family: var(--font-display);
-  font-weight: 900;
-  letter-spacing: 0.22em;
-  font-size: 15px;
-  color: #fff;
-  text-shadow: 0 0 18px rgba(160, 230, 255, 0.75);
+  font-weight: 700;
+  letter-spacing: 0.26em;
+  font-size: 14px;
+  color: #f4ecda;
+  text-shadow: none;
 }
 
 #top-left .sub {
   font-size: 10px;
   letter-spacing: 0.3em;
   text-transform: uppercase;
-  color: var(--accent);
-  opacity: 0.8;
+  color: rgba(214, 186, 128, 0.66);
   margin-top: 3px;
 }
 
@@ -218,47 +217,45 @@ body.playing #vitals {
 
 .vit-name {
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 7.5px;
   font-weight: 700;
-  letter-spacing: 0.22em;
+  letter-spacing: 0.24em;
   text-transform: uppercase;
-  color: rgba(235, 248, 255, 0.82);
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+  color: rgba(232, 220, 196, 0.75);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
 }
 
 .vit-val {
   font-family: var(--font-mono);
-  font-size: 9px;
-  font-weight: 700;
-  color: rgba(255, 255, 255, 0.92);
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+  font-size: 8.5px;
+  font-weight: 400;
+  color: rgba(238, 228, 206, 0.72);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
 }
 
 .vit-track {
   position: relative;
-  height: 9px;
-  border-radius: 6px;
-  background: rgba(6, 16, 26, 0.55);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.5), 0 1px 6px rgba(0, 0, 0, 0.25);
+  height: 7px;
+  border-radius: 1px;
+  background: rgba(0, 0, 0, 0.42);
+  border: 1px solid rgba(214, 200, 168, 0.16);
+  box-shadow: none;
   overflow: hidden;
 }
 
 .vit-fill {
   height: 100%;
   width: 100%;
-  border-radius: 5px;
+  border-radius: 0;
   transition: width 0.35s cubic-bezier(0.22, 1, 0.36, 1), background 0.4s ease;
 }
 
 #health-fill {
-  background: linear-gradient(180deg, #ff8a80, #e03b3b 55%, #a82020);
-  box-shadow: 0 0 10px rgba(255, 80, 70, 0.6);
+  background: linear-gradient(90deg, #8e2f2a, #d1503f);
 }
 
 #mana-fill {
-  background: linear-gradient(180deg, #8fe4ff, #2f9fe0 55%, #1a6fb0);
-  box-shadow: 0 0 10px rgba(90, 200, 255, 0.65);
+  background: linear-gradient(90deg, #2b6d94, #6cb6d8);
 }
 
 /* Pulses when a resource is spent or lost. */
@@ -290,12 +287,10 @@ body.playing #vitals {
   align-items: center;
   gap: 9px;
   padding: 7px 11px 7px 8px;
-  border-radius: 11px;
-  background: rgba(8, 18, 28, 0.52);
-  border: 1px solid rgba(170, 230, 255, 0.24);
-  backdrop-filter: blur(9px) saturate(1.2);
-  -webkit-backdrop-filter: blur(9px) saturate(1.2);
-  box-shadow: 0 8px 24px rgba(0, 8, 18, 0.35);
+  border-radius: 2px;
+  background: rgba(16, 15, 13, 0.82);
+  border: 1px solid rgba(196, 172, 122, 0.3);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
   max-width: 250px;
   opacity: 0;
   transform: translateY(8px);
@@ -319,11 +314,11 @@ body.typing #held-chip {
   height: 27px;
   display: grid;
   place-items: center;
-  border-radius: 8px;
-  font-size: 14px;
+  border-radius: 1px;
+  font-size: 13px;
   flex: 0 0 auto;
-  background: radial-gradient(circle at 50% 40%, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.03));
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: none;
+  border: 1px solid rgba(214, 186, 128, 0.3);
 }
 
 .chip-body {
@@ -346,9 +341,9 @@ body.typing #held-chip {
 .chip-meta {
   font-family: var(--font-mono);
   font-size: 7.5px;
-  letter-spacing: 0.09em;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
-  color: rgba(210, 240, 255, 0.62);
+  color: rgba(224, 210, 184, 0.55);
   margin-top: 1px;
   white-space: nowrap;
   overflow: hidden;
@@ -364,70 +359,7 @@ body.typing #held-chip {
   text-shadow: 0 0 10px currentColor;
 }
 
-/* Breakdown inside the composer. */
-#breakdown {
-  margin-top: 7px;
-  display: grid;
-  gap: 3px;
-  max-height: 0;
-  overflow: hidden;
-  opacity: 0;
-  transition: max-height 0.3s ease, opacity 0.25s ease, margin-top 0.3s ease;
-}
 
-body.typing #breakdown {
-  max-height: 120px;
-  opacity: 1;
-}
-
-.bd-row {
-  display: grid;
-  grid-template-columns: 82px 1fr 46px;
-  align-items: center;
-  gap: 8px;
-  font-size: 8.5px;
-  font-family: var(--font-mono);
-  color: rgba(220, 245, 255, 0.72);
-}
-
-.bd-label {
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  font-size: 7.5px;
-  opacity: 0.85;
-}
-
-.bd-track {
-  height: 3px;
-  background: rgba(255, 255, 255, 0.13);
-  border-radius: 3px;
-  overflow: hidden;
-}
-
-.bd-fill {
-  display: block;
-  height: 100%;
-  border-radius: 3px;
-  background: linear-gradient(90deg, rgba(120, 200, 255, 0.7), rgba(255, 255, 255, 0.92));
-  transition: width 0.3s ease;
-}
-
-.bd-row[data-key='element'] .bd-fill {
-  background: linear-gradient(90deg, #ff9a52, #ffe0a0);
-}
-
-.bd-row[data-key='rhyme'] .bd-fill {
-  background: linear-gradient(90deg, #b98cff, #e8d7ff);
-}
-
-.bd-row[data-key='name'] .bd-fill {
-  background: linear-gradient(90deg, #5ce0b0, #c8ffe8);
-}
-
-.bd-value {
-  text-align: right;
-  color: rgba(255, 255, 255, 0.88);
-}
 
 /* Hint bar */
 #hint-bar {
@@ -445,10 +377,10 @@ body.typing #breakdown {
   font-size: 11px;
   letter-spacing: 0.05em;
   color: rgba(235, 248, 255, 0.78);
-  background: rgba(8, 18, 30, 0.42);
-  border: 1px solid var(--stroke-soft);
-  border-radius: 30px;
-  padding: 7px 16px;
+  background: rgba(14, 13, 11, 0.6);
+  border: 1px solid rgba(196, 172, 122, 0.15);
+  border-radius: 2px;
+  padding: 7px 14px;
   backdrop-filter: blur(10px);
   white-space: nowrap;
   transition: opacity 0.3s ease;
@@ -462,12 +394,13 @@ body.typing #hint-bar {
   display: inline-block;
   padding: 1px 7px;
   border-radius: 5px;
-  background: rgba(255, 255, 255, 0.14);
-  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: none;
+  border: 1px solid rgba(214, 186, 128, 0.3);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 9px;
   font-weight: 700;
-  color: #fff;
+  letter-spacing: 0.06em;
+  color: rgba(238, 222, 190, 0.9);
 }
 
 #hint-bar .sep {
@@ -484,12 +417,15 @@ body.typing #hint-bar {
   right: 18px;
   bottom: 16px;
   font-family: var(--font-mono);
-  font-size: 10px;
-  color: rgba(255, 255, 255, 0.4);
-  letter-spacing: 0.08em;
+  font-size: 9px;
+  color: rgba(220, 208, 184, 0.28);
+  letter-spacing: 0.1em;
 }
 
 /* ========================= CHANT COMPOSER ============================== */
+
+/* The chant composer is a whisper, not a dialog box: no border, no panel, just
+   a rule, a caret and the words. Everything else in the game keeps playing. */
 
 #chant-overlay {
   position: absolute;
@@ -497,282 +433,256 @@ body.typing #hint-bar {
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  padding: 0 24px 5.5vh;
+  padding: 0 32px 12vh;
   opacity: 0;
   visibility: hidden;
-  transition: opacity 0.22s ease, visibility 0s linear 0.22s;
-  /* Barely-there scrim: the world stays fully readable while chanting. */
-  background: radial-gradient(ellipse at 50% 70%, rgba(4, 12, 20, 0.16), rgba(4, 12, 20, 0.04) 70%);
+  transition: opacity 0.18s ease, visibility 0s linear 0.18s;
+  /* A faint pool of shade behind the text, and nothing else. */
+  background: radial-gradient(
+    ellipse 54% 30% at 50% 87%,
+    rgba(3, 9, 16, 0.74),
+    rgba(3, 9, 16, 0.3) 55%,
+    rgba(3, 9, 16, 0) 76%
+  );
 }
 
 body.typing #chant-overlay {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
-  /* Appear fast: the mage wants to type the instant Shift goes down. */
   transition: opacity 0.1s ease, visibility 0s;
 }
 
 .chant-shell {
-  width: min(520px, 100%);
-  /* Transparent: only a whisper of tint and a soft edge so text stays legible. */
-  background: linear-gradient(180deg, rgba(8, 18, 30, 0.42), rgba(6, 14, 24, 0.3));
-  border: 1px solid rgba(170, 230, 255, 0.2);
-  border-radius: 16px;
-  padding: 12px 16px 10px;
-  box-shadow:
-    0 14px 40px rgba(0, 8, 20, 0.28),
-    inset 0 1px 0 rgba(255, 255, 255, 0.1);
-  backdrop-filter: blur(7px) saturate(1.15);
-  -webkit-backdrop-filter: blur(7px) saturate(1.15);
-  transform: translateY(16px) scale(0.985);
-  transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+  width: min(760px, 100%);
+  /* No panel at all. Legibility comes from the scrim behind and the text's own
+     shadow — the words themselves are the interface. */
+  padding: 0;
+  transform: translateY(10px);
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 body.typing .chant-shell {
-  transform: translateY(0) scale(1);
+  transform: translateY(0);
 }
 
-.chant-header {
+/* ------------------------------------------------------------------- rail */
+.chant-rail {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding-bottom: 7px;
-  border-bottom: 1px solid rgba(170, 230, 255, 0.13);
-  margin-bottom: 8px;
-}
-
-.chant-title {
-  display: flex;
-  align-items: center;
-  gap: 14px;
+  gap: 10px;
+  margin-bottom: 7px;
+  padding-left: 2px;
 }
 
 .chant-glyph {
-  font-size: 18px;
-  width: 30px;
-  height: 30px;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  background: radial-gradient(circle, rgba(255, 255, 255, 0.14), transparent 70%);
+  font-size: 15px;
+  line-height: 1;
+  color: #d9ecff;
+  text-shadow: 0 0 18px currentColor;
+  transition: color 0.25s ease, text-shadow 0.25s ease;
 }
 
-.chant-title h2 {
-  margin: 0;
-  font-family: var(--font-display);
-  font-size: 13px;
-  letter-spacing: 0.15em;
-  text-transform: uppercase;
-  font-weight: 700;
-}
-
-#chant-status {
-  margin: 1px 0 0;
-  font-size: 8.5px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: rgba(190, 230, 255, 0.62);
+.chant-hint {
   font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 400;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: rgba(224, 242, 255, 0.72);
+  text-shadow: 0 1px 3px rgba(0, 6, 14, 0.9);
+  transition: color 0.2s ease;
 }
 
 .rhyme-chip {
+  margin-left: auto;
   font-family: var(--font-mono);
   font-size: 8px;
   font-weight: 700;
-  letter-spacing: 0.14em;
-  padding: 4px 9px;
-  border-radius: 30px;
-  border: 1px solid rgba(185, 140, 255, 0.35);
-  color: rgba(210, 190, 255, 0.5);
-  background: rgba(150, 100, 255, 0.06);
-  transition: all 0.3s ease;
-  white-space: nowrap;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: #e7c9ff;
+  opacity: 0;
+  transform: translateX(4px);
+  transition: opacity 0.25s ease, transform 0.25s ease;
 }
 
 .rhyme-chip.active {
-  color: #f0e6ff;
-  border-color: rgba(200, 160, 255, 0.9);
-  background: rgba(150, 100, 255, 0.24);
-  box-shadow: 0 0 26px rgba(160, 120, 255, 0.6);
-  animation: rhymePulse 0.6s ease;
+  opacity: 0.9;
+  transform: translateX(0);
 }
 
-@keyframes rhymePulse {
-  0% {
-    transform: scale(1);
-  }
-  40% {
-    transform: scale(1.1);
-  }
-  100% {
-    transform: scale(1);
-  }
-}
-
+/* ---------------------------------------------------------------- compose */
 .chant-compose {
   position: relative;
-  height: 92px;
-  border-radius: 10px;
-  background: rgba(2, 8, 14, 0.22);
-  border: 1px solid rgba(170, 230, 255, 0.14);
-  overflow: hidden;
 }
 
-/* The visible mirror and the invisible textarea share identical metrics. */
 .chant-mirror,
 #chant-input {
-  position: absolute;
-  inset: 0;
   margin: 0;
-  padding: 9px 12px;
-  font-family: var(--font-mono);
-  font-size: 15px;
-  line-height: 1.45;
-  letter-spacing: 0.01em;
-  white-space: pre-wrap;
-  word-break: break-word;
+  padding: 0 2px 9px;
+  width: 100%;
+  font-family: var(--font-ui);
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.42;
+  letter-spacing: -0.005em;
   border: 0;
-  box-sizing: border-box;
+  outline: none;
+  background: transparent;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  border-bottom: 1px solid rgba(198, 230, 255, 0.4);
+  transition: border-color 0.25s ease;
 }
 
 .chant-mirror {
+  position: absolute;
+  inset: 0;
   pointer-events: none;
-  color: transparent;
-  overflow: hidden;
+  opacity: 0;
+  height: auto;
+  min-height: 100%;
 }
 
 #chant-input {
+  position: relative;
+  display: block;
   resize: none;
-  background: transparent;
-  color: rgba(226, 250, 255, 0.55);
-  caret-color: #8fe8ff;
-  outline: none;
-  overflow-y: auto;
-  caret-width: 2px;
-  z-index: 2;
-  text-shadow: none;
-}
-
-#chant-input::selection {
-  background: rgba(120, 210, 255, 0.3);
+  overflow: hidden;
+  color: rgba(244, 251, 255, 0.98);
+  caret-color: #7bdcff;
+  text-shadow:
+    0 1px 2px rgba(0, 6, 14, 0.85),
+    0 2px 18px rgba(0, 8, 18, 0.9);
 }
 
 #chant-input::placeholder {
+  color: rgba(200, 226, 245, 0.3);
+  font-weight: 400;
+}
+
+.chant-compose:focus-within #chant-input,
+body.typing #chant-input {
+  border-bottom-color: rgba(180, 232, 255, 0.5);
+}
+
+/* Word states, painted onto the mirror and duplicated over the textarea.
+   Aligned words warm to the element colour; off-key words fade back. */
+.chant-mirror .w {
+  position: relative;
+  display: inline;
+  border-radius: 3px;
+}
+
+/* The mirror sits underneath the real textarea but carries the colour, so we
+   colour the *textarea's* text by overlaying a transparent-glyph layer. */
+#chant-input {
+  -webkit-text-fill-color: transparent;
   color: transparent;
+  position: relative;
+  z-index: 2;
 }
 
-.chant-placeholder {
-  position: absolute;
-  left: 12px;
-  top: 9px;
-  right: 12px;
-  font-family: var(--font-ui);
-  font-size: 14px;
-  line-height: 1.4;
-  color: rgba(200, 235, 255, 0.28);
-  pointer-events: none;
+.chant-mirror {
+  opacity: 1;
   z-index: 1;
+  color: rgba(244, 251, 255, 0.98);
+  text-shadow:
+    0 1px 2px rgba(0, 6, 14, 0.85),
+    0 2px 18px rgba(0, 8, 18, 0.9);
 }
 
-.chant-placeholder span {
-  display: block;
-  font-size: 8.5px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  margin-top: 4px;
-  color: rgba(190, 230, 255, 0.24);
+.chant-mirror .w-aligned {
+  color: #ffe9b0;
 }
 
-.chant-placeholder b {
-  color: rgba(255, 230, 170, 0.5);
+.chant-mirror .w-foreign {
+  color: rgba(196, 216, 232, 0.42);
 }
 
-/* Word highlight classes */
-.w {
-  border-radius: 4px;
-  padding: 1px 0;
+.chant-mirror .w-name {
+  color: #9dffd8;
+  text-shadow: 0 0 16px rgba(120, 255, 200, 0.5);
 }
 
-.w-aligned {
-  background: rgba(255, 160, 80, 0.28);
-  box-shadow: 0 0 18px rgba(255, 150, 70, 0.5);
-  color: #ffe6c8;
-  font-weight: 700;
-}
-
-.w-name {
-  background: rgba(90, 240, 190, 0.3);
-  box-shadow: 0 0 22px rgba(90, 240, 190, 0.65);
-  color: #d8fff2;
-  font-weight: 700;
+.chant-mirror .w-rhyme {
   text-decoration: underline;
-  text-decoration-color: rgba(120, 255, 210, 0.7);
+  text-decoration-color: rgba(216, 170, 255, 0.6);
+  text-underline-offset: 4px;
+  text-decoration-thickness: 1px;
 }
 
-.w-off {
-  background: rgba(255, 90, 90, 0.12);
-  color: rgba(255, 175, 175, 0.55);
+.chant-mirror .w-stop {
+  color: rgba(226, 240, 250, 0.55);
 }
 
-.w-intensify {
-  background: rgba(255, 235, 140, 0.22);
-  color: #fff4c4;
-  font-weight: 700;
+/* ------------------------------------------------------------------ meter */
+.chant-meter {
+  position: relative;
+  height: 1px;
+  margin-top: -1px;
+  background: rgba(198, 230, 255, 0.1);
 }
 
-.w-stop {
-  color: rgba(190, 225, 245, 0.32);
+.chant-meter span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0%;
+  background: linear-gradient(90deg, rgba(140, 220, 255, 0.5), rgba(255, 255, 255, 0.95));
+  box-shadow: 0 0 10px rgba(150, 225, 255, 0.7);
+  transition: width 0.25s ease, background 0.3s ease;
 }
 
-.w-foreign {
-  color: rgba(255, 255, 255, 0.55);
-}
-
-.w-neutral {
-  color: rgba(255, 255, 255, 0.8);
-}
-
-.chant-legend {
+/* -------------------------------------------------------------- breakdown */
+/* Shown only while words are present, as a single quiet line of readouts. */
+.chant-breakdown {
   display: flex;
-  gap: 12px;
-  margin-top: 7px;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 14px;
+  margin-top: 11px;
+  padding-left: 2px;
+  overflow: hidden;
+  white-space: nowrap;
+  font-family: var(--font-mono);
   font-size: 8px;
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  font-family: var(--font-mono);
-  color: rgba(200, 235, 255, 0.45);
+  color: rgba(216, 238, 252, 0.6);
+  text-shadow: 0 1px 3px rgba(0, 6, 14, 0.9);
+  opacity: 0;
+  transform: translateY(-3px);
+  transition: opacity 0.2s ease, transform 0.2s ease;
 }
 
-.lg::before {
-  content: '';
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  border-radius: 2px;
-  margin-right: 6px;
-  vertical-align: middle;
+body.chanting-words .chant-breakdown {
+  opacity: 1;
+  transform: translateY(0);
 }
 
-.lg-aligned::before {
-  background: #ffa050;
-  box-shadow: 0 0 8px #ffa050;
+.bd-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  white-space: nowrap;
 }
 
-.lg-foreign::before {
-  background: rgba(255, 90, 90, 0.5);
+.bd-item b {
+  font-weight: 700;
+  color: rgba(226, 244, 255, 0.72);
 }
 
-.lg-name::before {
-  background: #5af0be;
-  box-shadow: 0 0 8px #5af0be;
+.bd-item[data-key='element'] b {
+  color: #ffd894;
 }
 
-.lg-rhyme::before {
-  background: #c8a0ff;
-  box-shadow: 0 0 8px #c8a0ff;
+.bd-item[data-key='rhyme'] b {
+  color: #dcb8ff;
+}
+
+.bd-item[data-key='name'] b {
+  color: #9dffd8;
 }
 
 /* ============================ TOASTS ================================== */
@@ -903,18 +813,32 @@ body.typing .chant-shell {
 }
 
 .screen-card {
-  width: min(760px, 100%);
+  width: min(740px, 100%);
   max-height: 92vh;
   overflow-y: auto;
   text-align: center;
-  background: linear-gradient(170deg, rgba(14, 28, 44, 0.92), rgba(6, 14, 24, 0.9));
-  border: 1px solid rgba(170, 230, 255, 0.28);
-  border-radius: 22px;
-  padding: 38px 40px 30px;
+  position: relative;
+  /* Dark vellum rather than blue glass: warmer, flatter, and it stops the UI
+     reading like a sci-fi dashboard. */
+  background:
+    radial-gradient(ellipse 90% 60% at 50% -10%, rgba(74, 60, 38, 0.4), transparent 70%),
+    linear-gradient(175deg, rgba(21, 19, 17, 0.96), rgba(11, 12, 14, 0.95));
+  border: 1px solid rgba(196, 172, 122, 0.22);
+  border-radius: 4px;
+  padding: 34px 38px 26px;
   box-shadow:
-    0 40px 120px rgba(0, 8, 18, 0.7),
-    0 0 90px rgba(80, 180, 255, 0.12),
-    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    0 40px 120px rgba(0, 0, 0, 0.72),
+    inset 0 1px 0 rgba(255, 240, 200, 0.07);
+}
+
+/* A fine gold rule inset from the edge, instead of a glow. */
+.screen-card::before {
+  content: '';
+  position: absolute;
+  inset: 7px;
+  border: 1px solid rgba(196, 172, 122, 0.13);
+  border-radius: 2px;
+  pointer-events: none;
 }
 
 .screen-card.small {
@@ -924,34 +848,32 @@ body.typing .chant-shell {
 
 .rune-divider {
   font-family: var(--font-display);
-  letter-spacing: 0.6em;
-  color: rgba(160, 225, 255, 0.65);
-  font-size: 14px;
-  margin-bottom: 10px;
-  text-shadow: 0 0 20px rgba(120, 210, 255, 0.8);
+  letter-spacing: 0.7em;
+  color: rgba(214, 186, 128, 0.75);
+  font-size: 11px;
+  margin-bottom: 12px;
+  text-shadow: none;
 }
 
 .screen-card h1 {
   font-family: var(--font-display);
-  font-size: clamp(34px, 6vw, 58px);
-  letter-spacing: 0.16em;
+  font-size: clamp(32px, 5.4vw, 52px);
+  letter-spacing: 0.2em;
   margin: 0;
-  font-weight: 900;
-  background: linear-gradient(180deg, #ffffff 10%, #a8e4ff 55%, #67c4ff 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  text-shadow: 0 0 60px rgba(100, 200, 255, 0.35);
-  filter: drop-shadow(0 4px 24px rgba(60, 160, 240, 0.35));
+  font-weight: 700;
+  /* Solid warm ivory. A gradient-fill headline with a blue glow is the single
+     most generic-looking thing a dark UI can do. */
+  color: #f4ecda;
+  text-shadow: 0 2px 30px rgba(0, 0, 0, 0.8);
 }
 
 .tagline {
-  font-family: var(--font-display);
-  font-size: 14px;
-  letter-spacing: 0.34em;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.42em;
   text-transform: uppercase;
-  color: rgba(190, 232, 255, 0.72);
-  margin: 8px 0 26px;
+  color: rgba(206, 180, 130, 0.7);
+  margin: 10px 0 26px;
 }
 
 .how-grid {
@@ -962,46 +884,46 @@ body.typing .chant-shell {
 }
 
 .how {
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(170, 230, 255, 0.14);
-  border-radius: 12px;
-  padding: 14px 12px;
-  transition: all 0.25s ease;
+  background: rgba(255, 246, 224, 0.025);
+  border: 1px solid rgba(196, 172, 122, 0.14);
+  border-radius: 3px;
+  padding: 15px 13px 14px;
+  transition: background 0.25s ease, border-color 0.25s ease;
 }
 
 .how:hover {
-  background: rgba(120, 200, 255, 0.1);
-  border-color: rgba(180, 240, 255, 0.4);
-  transform: translateY(-3px);
+  background: rgba(214, 186, 128, 0.07);
+  border-color: rgba(214, 186, 128, 0.34);
 }
 
 .how-icon {
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
-  margin: 0 auto 8px;
-  border-radius: 50%;
-  background: radial-gradient(circle, rgba(140, 220, 255, 0.28), transparent 72%);
-  border: 1px solid rgba(170, 230, 255, 0.32);
+  width: 30px;
+  height: 30px;
+  margin: 0 auto 10px;
+  border-radius: 2px;
+  background: none;
+  border: 1px solid rgba(196, 172, 122, 0.26);
   font-size: 17px;
   color: #cdf2ff;
 }
 
 .how h3 {
-  margin: 0 0 5px;
-  font-size: 11.5px;
-  letter-spacing: 0.14em;
+  margin: 0 0 6px;
+  font-family: var(--font-display);
+  font-size: 10.5px;
+  letter-spacing: 0.2em;
   text-transform: uppercase;
-  font-weight: 800;
-  color: #e8f8ff;
+  font-weight: 700;
+  color: #f0e6cf;
 }
 
 .how p {
   margin: 0;
-  font-size: 11px;
-  line-height: 1.5;
-  color: rgba(200, 232, 250, 0.6);
+  font-size: 10.5px;
+  line-height: 1.55;
+  color: rgba(224, 212, 190, 0.55);
 }
 
 .rules {
@@ -1009,10 +931,10 @@ body.typing .chant-shell {
   grid-template-columns: 1fr 1fr;
   gap: 6px 22px;
   text-align: left;
-  font-size: 11.5px;
-  color: rgba(205, 235, 252, 0.72);
-  background: rgba(2, 10, 18, 0.45);
-  border: 1px solid rgba(170, 230, 255, 0.12);
+  font-size: 11px;
+  color: rgba(228, 218, 198, 0.66);
+  background: rgba(0, 0, 0, 0.22);
+  border: 1px solid rgba(196, 172, 122, 0.12);
   border-radius: 12px;
   padding: 14px 18px;
   margin-bottom: 24px;
@@ -1021,7 +943,7 @@ body.typing .chant-shell {
 
 .rules div::before {
   content: '✦';
-  color: rgba(150, 220, 255, 0.7);
+  color: rgba(214, 186, 128, 0.6);
   margin-right: 8px;
   font-size: 9px;
   vertical-align: middle;
@@ -1034,34 +956,27 @@ body.typing .chant-shell {
 
 .cast-button {
   font-family: var(--font-display);
-  font-size: 15px;
+  font-size: 13px;
   font-weight: 700;
-  letter-spacing: 0.24em;
-  padding: 16px 46px;
-  border-radius: 40px;
-  border: 1px solid rgba(190, 240, 255, 0.55);
-  background: linear-gradient(180deg, rgba(120, 215, 255, 0.32), rgba(40, 130, 200, 0.32));
-  color: #fff;
+  letter-spacing: 0.28em;
+  padding: 15px 42px;
+  border-radius: 2px;
+  border: 1px solid rgba(214, 186, 128, 0.55);
+  background: rgba(214, 186, 128, 0.1);
+  color: #f6eeda;
   cursor: pointer;
   pointer-events: auto;
-  transition: all 0.22s cubic-bezier(0.22, 1, 0.36, 1);
-  box-shadow:
-    0 12px 36px rgba(40, 150, 240, 0.32),
-    inset 0 1px 0 rgba(255, 255, 255, 0.4);
-  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.4);
+  transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease;
 }
 
 .cast-button:hover {
-  transform: translateY(-2px) scale(1.02);
-  background: linear-gradient(180deg, rgba(150, 230, 255, 0.45), rgba(60, 160, 230, 0.42));
-  box-shadow:
-    0 18px 50px rgba(60, 170, 255, 0.5),
-    0 0 60px rgba(120, 210, 255, 0.32),
-    inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  background: rgba(214, 186, 128, 0.22);
+  border-color: rgba(232, 205, 148, 0.85);
+  color: #fffaf0;
 }
 
 .cast-button:active {
-  transform: translateY(0) scale(0.99);
+  background: rgba(214, 186, 128, 0.32);
 }
 
 .fineprint {
@@ -1193,15 +1108,23 @@ body.typing .chant-shell {
   max-height: calc(100vh - 44px);
   display: flex;
   flex-direction: column;
-  background: linear-gradient(170deg, rgba(12, 24, 38, 0.94), rgba(6, 14, 24, 0.9));
-  border: 1px solid rgba(170, 230, 255, 0.24);
-  border-radius: 20px;
-  box-shadow:
-    0 34px 100px rgba(0, 6, 16, 0.66),
-    inset 0 1px 0 rgba(255, 255, 255, 0.12);
-  backdrop-filter: blur(22px) saturate(1.25);
-  -webkit-backdrop-filter: blur(22px) saturate(1.25);
+  position: relative;
+  background:
+    radial-gradient(ellipse 80% 50% at 50% -8%, rgba(74, 60, 38, 0.36), transparent 70%),
+    linear-gradient(175deg, rgba(21, 19, 17, 0.97), rgba(11, 12, 14, 0.96));
+  border: 1px solid rgba(196, 172, 122, 0.22);
+  border-radius: 4px;
+  box-shadow: 0 34px 100px rgba(0, 0, 0, 0.7);
   overflow: hidden;
+}
+
+.sb-panel::before {
+  content: '';
+  position: absolute;
+  inset: 7px;
+  border: 1px solid rgba(196, 172, 122, 0.1);
+  pointer-events: none;
+  z-index: 1;
 }
 
 /* ------------------------------------------------------------------ head */
@@ -1211,7 +1134,9 @@ body.typing .chant-shell {
   justify-content: space-between;
   gap: 18px;
   padding: 20px 26px 16px;
-  border-bottom: 1px solid rgba(170, 230, 255, 0.12);
+  border-bottom: 1px solid rgba(196, 172, 122, 0.14);
+  position: relative;
+  z-index: 2;
 }
 
 .sb-title {
@@ -1225,30 +1150,29 @@ body.typing .chant-shell {
   height: 40px;
   display: grid;
   place-items: center;
-  border-radius: 12px;
-  font-size: 19px;
-  color: var(--gold);
-  background: radial-gradient(circle at 50% 35%, rgba(255, 230, 163, 0.22), rgba(255, 230, 163, 0.03));
-  border: 1px solid rgba(255, 230, 163, 0.3);
-  box-shadow: 0 0 26px rgba(255, 220, 150, 0.22);
+  border-radius: 2px;
+  font-size: 17px;
+  color: rgba(232, 205, 148, 0.95);
+  background: none;
+  border: 1px solid rgba(214, 186, 128, 0.3);
   flex: 0 0 auto;
 }
 
 .sb-title h1 {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 21px;
-  letter-spacing: 0.2em;
+  font-size: 20px;
+  letter-spacing: 0.24em;
   text-transform: uppercase;
-  color: #fff;
-  text-shadow: 0 0 26px rgba(160, 230, 255, 0.5);
+  color: #f4ecda;
+  font-weight: 700;
 }
 
 .sb-title p {
   margin: 4px 0 0;
-  font-size: 10.5px;
-  letter-spacing: 0.09em;
-  color: rgba(200, 234, 252, 0.6);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: rgba(224, 212, 190, 0.5);
 }
 
 .sb-close {
@@ -1278,8 +1202,10 @@ body.typing .chant-shell {
   align-items: center;
   gap: 14px;
   padding: 13px 26px;
-  border-bottom: 1px solid rgba(170, 230, 255, 0.09);
+  border-bottom: 1px solid rgba(196, 172, 122, 0.1);
   flex-wrap: wrap;
+  position: relative;
+  z-index: 2;
 }
 
 .sb-filters {
@@ -1293,16 +1219,16 @@ body.typing .chant-shell {
   align-items: center;
   gap: 6px;
   padding: 6px 12px;
-  border-radius: 20px;
+  border-radius: 2px;
   cursor: pointer;
   font-family: var(--font-mono);
   font-size: 9px;
   font-weight: 700;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: rgba(215, 240, 255, 0.68);
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: rgba(224, 212, 190, 0.62);
+  background: none;
+  border: 1px solid rgba(196, 172, 122, 0.18);
   transition: all 0.2s ease;
 }
 
@@ -1312,19 +1238,19 @@ body.typing .chant-shell {
 }
 
 .sb-tab:hover {
-  color: #fff;
-  background: rgba(255, 255, 255, 0.09);
+  color: #f6eeda;
+  background: rgba(214, 186, 128, 0.08);
+  border-color: rgba(214, 186, 128, 0.36);
 }
 
 .sb-tab.active {
-  color: #06131f;
-  background: var(--tab-css);
-  border-color: var(--tab-css);
-  box-shadow: 0 0 18px color-mix(in srgb, var(--tab-css) 55%, transparent);
+  color: #12100d;
+  background: rgba(232, 205, 148, 0.92);
+  border-color: rgba(232, 205, 148, 0.92);
 }
 
 .sb-tab.active .sb-tab-glyph {
-  color: rgba(4, 16, 26, 0.72);
+  color: rgba(18, 16, 13, 0.7);
 }
 
 .sb-search-wrap {
@@ -1349,9 +1275,9 @@ body.typing .chant-shell {
   border-radius: 9px;
   font-family: var(--font-mono);
   font-size: 11px;
-  color: #eaf9ff;
-  background: rgba(2, 10, 18, 0.5);
-  border: 1px solid rgba(170, 230, 255, 0.16);
+  color: #f2ead8;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(196, 172, 122, 0.16);
   outline: none;
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
@@ -1361,8 +1287,8 @@ body.typing .chant-shell {
 }
 
 .sb-search:focus {
-  border-color: rgba(160, 230, 255, 0.5);
-  box-shadow: 0 0 0 3px rgba(90, 190, 255, 0.12);
+  border-color: rgba(214, 186, 128, 0.55);
+  box-shadow: none;
 }
 
 /* ------------------------------------------------------------------ grid */
@@ -1420,9 +1346,9 @@ body.typing .chant-shell {
 .sb-card {
   position: relative;
   padding: 13px 14px 11px;
-  border-radius: 12px;
-  background: linear-gradient(165deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.02));
-  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 3px;
+  background: rgba(255, 246, 224, 0.022);
+  border: 1px solid rgba(196, 172, 122, 0.11);
   overflow: hidden;
   transition: transform 0.18s ease, border-color 0.2s ease, box-shadow 0.2s ease;
 }
@@ -1439,9 +1365,8 @@ body.typing .chant-shell {
 }
 
 .sb-card:hover {
-  transform: translateY(-2px);
-  border-color: color-mix(in srgb, var(--el-css) 45%, transparent);
-  box-shadow: 0 12px 30px rgba(0, 6, 16, 0.45), 0 0 26px color-mix(in srgb, var(--el-css) 18%, transparent);
+  border-color: color-mix(in srgb, var(--el-css) 42%, transparent);
+  background: rgba(255, 246, 224, 0.045);
 }
 
 .sb-card:hover::before {
@@ -1478,18 +1403,18 @@ body.typing .chant-shell {
   letter-spacing: 0.12em;
   text-transform: uppercase;
   padding: 3px 6px;
-  border-radius: 5px;
+  border-radius: 2px;
   color: var(--el-accent);
-  background: color-mix(in srgb, var(--el-css) 14%, transparent);
-  border: 1px solid color-mix(in srgb, var(--el-css) 30%, transparent);
+  background: color-mix(in srgb, var(--el-css) 11%, transparent);
+  border: 1px solid color-mix(in srgb, var(--el-css) 26%, transparent);
   white-space: nowrap;
 }
 
 .sb-blurb {
   margin: 0 0 10px;
   font-size: 10px;
-  line-height: 1.5;
-  color: rgba(198, 228, 244, 0.62);
+  line-height: 1.55;
+  color: rgba(224, 212, 190, 0.5);
   min-height: 30px;
 }
 
@@ -1499,7 +1424,7 @@ body.typing .chant-shell {
   justify-content: space-between;
   gap: 8px;
   padding-top: 9px;
-  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  border-top: 1px solid rgba(196, 172, 122, 0.1);
 }
 
 .sb-card-foot code {
@@ -1507,16 +1432,16 @@ body.typing .chant-shell {
   font-size: 9.5px;
   padding: 3px 7px;
   border-radius: 5px;
-  color: #e9fbff;
-  background: rgba(2, 10, 18, 0.5);
-  border: 1px solid rgba(170, 230, 255, 0.14);
+  color: #f0e6d0;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid rgba(196, 172, 122, 0.14);
 }
 
 .sb-cost {
   font-family: var(--font-mono);
   font-size: 10px;
   font-weight: 700;
-  color: #7fd3ff;
+  color: rgba(232, 205, 148, 0.9);
   white-space: nowrap;
 }
 
@@ -1542,21 +1467,23 @@ body.typing .chant-shell {
   justify-content: space-between;
   gap: 14px;
   padding: 11px 26px 13px;
-  border-top: 1px solid rgba(170, 230, 255, 0.1);
+  border-top: 1px solid rgba(196, 172, 122, 0.12);
   font-family: var(--font-mono);
   font-size: 8.5px;
   letter-spacing: 0.1em;
-  color: rgba(190, 225, 245, 0.45);
+  color: rgba(202, 190, 168, 0.42);
+  position: relative;
+  z-index: 2;
 }
 
 .sb-count {
-  color: rgba(200, 235, 255, 0.7);
+  color: rgba(222, 196, 148, 0.72);
   text-transform: uppercase;
   font-weight: 700;
 }
 
 .sb-tip b {
-  color: rgba(200, 235, 255, 0.75);
+  color: rgba(222, 196, 148, 0.8);
 }
 
 /* Hide the HUD while reading the book. */
@@ -1620,9 +1547,6 @@ body.reading #vitals {
     right: 12px;
     bottom: 58px;
     max-width: 190px;
-  }
-  .bd-row {
-    grid-template-columns: 74px 1fr 44px;
   }
   .sb-panel {
     max-height: calc(100vh - 24px);

@@ -42,6 +42,17 @@ Straw training dummies ring the arena and take damage, so you can measure your c
 
 ### The HUD
 
+The interface is styled as dark vellum rather than glass: warm ivory Cinzel
+display type, hairline gold rules, square corners and no neon. Fonts are
+bundled from npm (`@fontsource/*`) instead of loaded from a CDN — a blocked font
+request silently degrades the whole UI to generic serifs, which is exactly what
+made it look unfinished.
+
+The chant composer is deliberately not a dialog. Pressing Shift opens a single
+line of text with a hairline meter beneath it; there is no panel, no border and
+no wall of bars. Power feedback is a single quiet row of readouts (words,
+element, off-key, power) that only appears once you have typed something.
+
 - **Health and mana** sit across the top of the screen. Health starts full and
   trickles back slowly when wounded; mana is spent by casting — a small chant
   costs little, a long aligned one costs a lot — and regenerates over time.
@@ -110,10 +121,15 @@ more than the cantrip alone.
 
 ### The wand
 
-A mage's hand grips a small wooden wand in the lower right of the view — palm,
-curled fingers, thumb across the grip and a dark sleeve cuff at the wrist. The
-hand and wand breathe while idle, bob as you walk, and lift toward the crosshair
-while you chant. The crystal
+A mage's hand reaches in from outside the bottom-right of the frame, gripping a
+small wooden wand — palm, curled fingers, thumb across the grip, a sleeved
+forearm trailing off-screen. The hand and wand breathe while idle, bob as you
+walk, and lift toward the crosshair while you chant.
+
+The player also has a body: a robed mage built from a tapered skirt, belt, yoke,
+hooded head and sleeved arms. In first person the head is hidden (the camera
+lives inside it), so you see your own robe and gold hem when you look down, and
+the body casts a shadow. Arms swing out of phase with the stride while walking. The crystal
 takes the colour of the element you are channelling and brightens as the chant
 builds; each cast flicks it back with recoil.
 

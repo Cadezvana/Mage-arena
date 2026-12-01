@@ -11,6 +11,9 @@
     "test:magic": "node scripts/test-magic.mjs"
   },
   "dependencies": {
+    "@fontsource/cinzel": "^5.3.0",
+    "@fontsource/inter": "^5.3.0",
+    "@fontsource/jetbrains-mono": "^5.3.0",
     "three": "^0.187.0"
   },
   "devDependencies": {

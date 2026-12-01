@@ -20,6 +20,7 @@ import { createDummies } from './dummies.js';
 import { createHud } from './hud.js';
 import { createAudio } from './audio.js';
 import { createWand } from './wand.js';
+import { buildCharacter } from './character.js';
 import { createSpellbook } from './spellbook.js';
 import { analyzeChant, detectSpellName, ELEMENT_INFO, lookupSpell } from './magic.js';
 
@@ -56,6 +57,18 @@ const spells = createSpellSystem(scene, { getTargets: () => dummies.list });
 const magicCircle = createMagicCircle(camera);
 const wand = createWand(camera);
 const spellbook = createSpellbook(hud);
+
+// The player's own body. In first person it is hidden from the camera, but it
+// still casts a shadow and it is what the wand-hand belongs to.
+const character = buildCharacter();
+// The camera sits inside the character's head, so the body is shown but the head
+// is not — the standard first-person trick. Looking down shows your own robe,
+// shoulders and boots; the body casts a shadow that grounds you in the world.
+character.setHeadVisible(false);
+character.group.traverse((obj) => {
+  if (obj.isMesh) obj.castShadow = true;
+});
+scene.add(character.group);
 
 // A soft light that follows the magic circle and lights the ground around it.
 const circleLight = new THREE.PointLight(0xd8c8ff, 0, 26, 1.2);
@@ -523,6 +536,30 @@ function animate() {
   // Player
   player.enabled = !hud.typing && !state.paused && !spellbook.isOpen && state.started;
   player.update(dt);
+
+  // Body follows the player. In first person the camera sits *inside* the head,
+  // so rendering the model would fill the screen with the inside of a hood.
+  // The body exists to cast a shadow (and to own the wand arm in third person),
+  // so it is drawn to the shadow map only and skipped in the colour pass.
+  const speedNow = Math.hypot(player.velocity.x, player.velocity.z);
+  // Sit the body under and slightly behind the camera. In first person you
+  // should see your own chest and robe when you look down, never your face.
+  const back = new THREE.Vector3(Math.sin(player.yaw), 0, Math.cos(player.yaw));
+  character.group.position.set(
+    camera.position.x + back.x * 0.12,
+    camera.position.y - 1.42,
+    camera.position.z + back.z * 0.12,
+  );
+  character.group.rotation.y = player.yaw + Math.PI;
+
+  // Simple walk cycle: arms swing out of phase with the stride.
+  const walkPhase = state.time * (6 + speedNow * 0.6);
+  const swing = Math.min(1, speedNow / 6) * (player.onGround ? 1 : 0.25);
+  character.arms.left.group.rotation.x = Math.sin(walkPhase) * 0.55 * swing;
+  character.arms.right.group.rotation.x = -Math.sin(walkPhase) * 0.55 * swing;
+  character.arms.left.group.rotation.z = 0.08 + swing * 0.06;
+  character.arms.right.group.rotation.z = -0.08 - swing * 0.06;
+  character.group.position.y += Math.abs(Math.sin(walkPhase)) * 0.03 * swing;
 
   // World ambience
   for (const u of world.updaters) u(state.time);

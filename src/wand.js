@@ -14,12 +14,14 @@ import { buildHand } from './hand.js';
 
 // Camera-space placement. The model is built at ~0.33m tall and then scaled
 // down, so it reads as a wand held at arm's length rather than a staff.
-const WAND_SCALE = 0.66;
-const REST_POS = new THREE.Vector3(0.245, -0.235, -0.4);
-const AIM_POS = new THREE.Vector3(0.115, -0.17, -0.43);
-// Lean the shaft up and inwards, tilting the tip toward the crosshair.
-const REST_ROT = new THREE.Euler(0.22, 0.16, 0.5);
-const AIM_ROT = new THREE.Euler(0.05, 0.05, 0.2);
+const WAND_SCALE = 0.72;
+// The hand enters from below and right of the frame: at rest the wrist sits
+// mostly off-screen and only the wand and the top of the grip are visible.
+const REST_POS = new THREE.Vector3(0.34, -0.36, -0.4);
+const AIM_POS = new THREE.Vector3(0.2, -0.24, -0.43);
+// Lean the shaft steeply up and inwards, tilting the tip toward the crosshair.
+const REST_ROT = new THREE.Euler(-0.18, 0.2, 0.72);
+const AIM_ROT = new THREE.Euler(-0.05, 0.06, 0.34);
 
 const SHAFT_LEN = 0.3;
 
@@ -43,7 +45,10 @@ export function createWand(camera) {
   const shaft = new THREE.Mesh(new THREE.LatheGeometry(profile, 12), wood);
   root.add(shaft);
 
-  // The hand that holds it. Parented to the shaft so it inherits every sway.
+  // The hand that holds it, parented to the shaft so it inherits every sway.
+  // `forearm` runs down past the grip and off the bottom of the screen, which
+  // is what sells the hand as coming from outside the frame rather than
+  // floating in it.
   const hand = buildHand();
   hand.position.set(0.004, 0.016, 0.014);
   hand.rotation.set(0.05, 0.1, -0.08);

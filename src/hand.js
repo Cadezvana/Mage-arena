@@ -77,20 +77,49 @@ export function buildHand() {
   thumbTip.rotation.set(-0.5, 0.2, 1.1);
   hand.add(thumbTip);
 
-  // -------------------------------------------------------------- sleeve
-  // A dark cuff at the wrist, so the hand doesn't just stop in mid-air.
-  const sleeve = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.032, 0.04, 0.055, 10, 1, true),
+  // -------------------------------------------------------------- forearm
+  // A long sleeve that continues down past the bottom of the frame. This is
+  // what makes the hand read as reaching in from outside the view, instead of
+  // appearing from nowhere.
+  const sleeveMat = new THREE.MeshStandardMaterial({
+    color: 0x44618a,
+    roughness: 0.85,
+    metalness: 0.03,
+  });
+
+  const cuff = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.033, 0.037, 0.05, 12, 1, true),
     new THREE.MeshStandardMaterial({
-      color: 0x2a3d54,
-      roughness: 0.86,
-      metalness: 0.04,
+      color: 0x22374a,
+      roughness: 0.9,
       side: THREE.DoubleSide,
     }),
   );
-  sleeve.position.set(0, -0.028, 0.012);
-  sleeve.rotation.set(0.18, 0, -0.1);
-  hand.add(sleeve);
+  cuff.position.set(0, -0.022, 0.01);
+  cuff.rotation.set(0.16, 0, -0.09);
+  hand.add(cuff);
+
+  // The arm itself, tapering as it leaves the frame.
+  const forearm = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.029, 0.043, 0.3, 12, 1, true),
+    sleeveMat,
+  );
+  forearm.position.set(-0.008, -0.19, 0.035);
+  forearm.rotation.set(0.24, 0, -0.12);
+  hand.add(forearm);
+
+  // Cuff trim rings for a little costume detail.
+  const trim = new THREE.MeshStandardMaterial({
+    color: 0xb08a52,
+    roughness: 0.4,
+    metalness: 0.7,
+  });
+  for (const y of [-0.045, -0.006]) {
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.0355, 0.0035, 6, 14), trim);
+    ring.rotation.x = Math.PI / 2;
+    ring.position.set(0, y, 0.008);
+    hand.add(ring);
+  }
 
   return hand;
 }

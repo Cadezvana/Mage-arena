@@ -336,62 +336,59 @@ export function createWorld(scene) {
   }
 
   // ------------------------------------------------------------------ clouds
-  // Clouds are crossed soft billboards: every puff is two quads at right angles
-  // so it reads correctly from any camera angle (a single billboard must pivot
-  // with the view; a crossed pair does not). This is far cheaper and softer
-  // than faceted blobs, and avoids the "floating rocks" look.
+  // Clouds are groups of camera-facing sprites. A sprite always turns to meet
+  // the viewer, so a cloud never shows a flat edge-on sheet the way a fixed
+  // quad does — that "cardboard cut-out" look was what read as glitching.
   const cloudGroup = new THREE.Group();
   scene.add(cloudGroup);
 
   const cloudTex = makeCloudTexture();
-  const cloudMat = new THREE.MeshBasicMaterial({
-    map: cloudTex,
-    transparent: true,
-    opacity: 0.92,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-    fog: false,
-  });
-
-  const puffGeoA = new THREE.PlaneGeometry(1, 1);
-  const puffGeoB = puffGeoA.clone();
   const clouds = [];
 
-  for (let i = 0; i < 26; i++) {
+  for (let i = 0; i < 22; i++) {
     const cloud = new THREE.Group();
-    const puffs = 5 + Math.floor(hash(i, 121) * 4);
-    // Clouds are wider than they are tall, and denser in the middle.
+    const puffs = 7 + Math.floor(hash(i, 121) * 4);
+
+    // Puffs overlap heavily and sit on a shallow arc, so the silhouette fuses
+    // into one billowing mass instead of a string of separate blobs.
     for (let p = 0; p < puffs; p++) {
       const t = puffs === 1 ? 0 : p / (puffs - 1);
-      const spread = 0.5 + Math.sin(t * Math.PI) * 0.5;
-      const px = (hash(i, 130 + p) - 0.5) * 30 * spread;
-      const py = (hash(i, 140 + p) - 0.5) * 5 + Math.sin(t * Math.PI) * 3.2;
-      const pz = (hash(i, 150 + p) - 0.5) * 16 * spread;
+      const along = (t - 0.5) * 2;
+      const px = along * 17 + (hash(i, 130 + p) - 0.5) * 5;
+      // The arc is tallest at the middle and settles at the ends.
+      const py = Math.cos(along * 1.35) * 4.4 + (hash(i, 140 + p) - 0.5) * 2.2;
+      const pz = (hash(i, 150 + p) - 0.5) * 7;
 
-      const size = 12 + hash(i, 160 + p) * 12 + Math.sin(t * Math.PI) * 10;
-      const puff = new THREE.Group();
-      puff.position.set(px, py, pz);
-      puff.scale.set(size, size * 0.72, size);
+      // Big central puffs, smaller shoulders.
+      const bulk = 0.72 + Math.cos(along * 1.15) * 0.32;
+      const size = (19 + hash(i, 160 + p) * 7) * bulk;
 
-      const a = new THREE.Mesh(puffGeoA, cloudMat);
-      const b = new THREE.Mesh(puffGeoB, cloudMat);
-      b.rotation.y = Math.PI / 2;
-      puff.add(a, b);
-      cloud.add(puff);
+      const mat = new THREE.SpriteMaterial({
+        map: cloudTex,
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.86,
+        depthWrite: false,
+        fog: false,
+      });
+      const sprite = new THREE.Sprite(mat);
+      sprite.position.set(px, py, pz);
+      sprite.scale.set(size * 1.35, size * 0.95, 1);
+      cloud.add(sprite);
     }
 
     const a = hash(i, 170) * Math.PI * 2;
-    const r = 110 + hash(i, 171) * 190;
-    cloud.position.set(Math.cos(a) * r, 78 + hash(i, 172) * 42, Math.sin(a) * r);
-    cloud.rotation.y = hash(i, 174) * Math.PI;
+    const r = 120 + hash(i, 171) * 170;
+    cloud.position.set(Math.cos(a) * r, 82 + hash(i, 172) * 40, Math.sin(a) * r);
     cloudGroup.add(cloud);
-    clouds.push({ cloud, speed: 1.1 + hash(i, 173) * 1.8 });
+    clouds.push({ cloud, speed: 1.0 + hash(i, 173) * 1.6 });
   }
 
   updaters.push((dt) => {
     for (const { cloud, speed } of clouds) {
       cloud.position.x += speed * dt;
-      if (cloud.position.x > 300) cloud.position.x = -300;
+      // Wrap well past the farthest visible radius so clouds never pop in view.
+      if (cloud.position.x > 340) cloud.position.x = -340;
     }
   });
 
@@ -445,44 +442,63 @@ export function createWorld(scene) {
 
 /** A soft, fluffy puff of cloud drawn onto a transparent canvas. */
 function makeCloudTexture() {
-  const size = 512;
+  const size = 256;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d');
 
-  // Several overlapping soft blobs make a convincing cumulus puff.
+  // Build one soft puff from concentric radial blobs. Every gradient fades to
+  // fully transparent well before the canvas edge, so the sprite has no hard
+  // border and no visible square — that edge was the "glitch".
   const blobs = [
-    [0.5, 0.55, 0.34],
-    [0.31, 0.62, 0.23],
-    [0.69, 0.62, 0.23],
-    [0.42, 0.4, 0.22],
-    [0.6, 0.42, 0.19],
+    [0.50, 0.52, 0.40, 1.0],
+    [0.34, 0.60, 0.27, 0.9],
+    [0.66, 0.60, 0.27, 0.9],
+    [0.44, 0.38, 0.25, 0.85],
+    [0.62, 0.40, 0.22, 0.8],
+    [0.50, 0.68, 0.24, 0.75],
   ];
-  for (const [bx, by, br] of blobs) {
+
+  ctx.globalCompositeOperation = 'lighter';
+  for (const [bx, by, br, alpha] of blobs) {
     const g = ctx.createRadialGradient(
       bx * size, by * size, 0,
       bx * size, by * size, br * size,
     );
-    g.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
-    g.addColorStop(0.55, 'rgba(255, 255, 255, 0.62)');
-    g.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    g.addColorStop(0.0, `rgba(255,255,255,${alpha})`);
+    g.addColorStop(0.45, `rgba(255,255,255,${alpha * 0.55})`);
+    g.addColorStop(0.75, `rgba(255,255,255,${alpha * 0.16})`);
+    g.addColorStop(1.0, 'rgba(255,255,255,0)');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, size, size);
   }
 
-  // Slightly warm the underside of the cloud for a little volume.
-  const shade = ctx.createLinearGradient(0, size * 0.55, 0, size);
-  shade.addColorStop(0, 'rgba(196, 214, 240, 0)');
-  shade.addColorStop(1, 'rgba(186, 206, 236, 0.35)');
+  // Soften the whole thing a touch more.
+  ctx.globalCompositeOperation = 'source-over';
+
+  // Cool shade along the underside, clipped to the puff that exists already.
   ctx.globalCompositeOperation = 'source-atop';
+  const shade = ctx.createLinearGradient(0, size * 0.5, 0, size * 0.95);
+  shade.addColorStop(0, 'rgba(210, 224, 245, 0)');
+  shade.addColorStop(1, 'rgba(188, 205, 232, 0.5)');
   ctx.fillStyle = shade;
+  ctx.fillRect(0, 0, size, size);
+
+  // A hair of warm light along the top, so clouds aren't uniformly white.
+  const light = ctx.createLinearGradient(0, 0, 0, size * 0.45);
+  light.addColorStop(0, 'rgba(255, 252, 242, 0.4)');
+  light.addColorStop(1, 'rgba(255, 252, 242, 0)');
+  ctx.fillStyle = light;
   ctx.fillRect(0, 0, size, size);
   ctx.globalCompositeOperation = 'source-over';
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
   return tex;
 }
 

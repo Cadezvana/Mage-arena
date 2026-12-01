@@ -38,10 +38,10 @@ export function createHud() {
     chipPower: $('#chip-power'),
     chantMirror: $('#chant-mirror'),
     chantInput: $('#chant-input'),
-    chantPlaceholder: $('#chant-placeholder'),
     chantStatus: $('#chant-status'),
     chantHints: $('#chant-hints'),
     breakdown: $('#breakdown'),
+    meterFill: $('#meter-fill'),
     toasts: $('#toasts'),
     damageLayer: $('#damage-layer'),
     lockHint: $('#lock-hint'),
@@ -246,27 +246,42 @@ export function createHud() {
   function renderBreakdown(a) {
     if (!a || !a.wordCount) {
       el.breakdown.innerHTML = '';
+      document.body.classList.remove('chanting-words');
+      el.meterFill.style.width = '0%';
       return;
     }
+
+    document.body.classList.add('chanting-words');
+
     const b = a.breakdown;
-    const rows = [
-      ['Length', b.length, 1.2, 'length'],
-      ['Aligned', b.element, 2.2, 'element'],
-      ['Rhyme', b.rhyme, 1.6, 'rhyme'],
-      ['Other', b.offkey, 0.45, 'offkey'],
-      ['Named', b.name, 0.5, 'name'],
-    ];
-    el.breakdown.innerHTML = rows
-      .map(([label, value, max, key]) => {
-        const width = Math.max(0, Math.min(100, (value / max) * 100));
-        return `
-          <div class="bd-row" data-key="${key}">
-            <span class="bd-label">${label}</span>
-            <span class="bd-track"><span class="bd-fill" style="width:${width}%"></span></span>
-            <span class="bd-value">+${value.toFixed(2)}</span>
-          </div>`;
-      })
+    const parts = [];
+    parts.push({ key: 'length', label: 'words', value: a.wordCount });
+    if (b.element > 0.02) {
+      parts.push({ key: 'element', label: a.element, value: `+${b.element.toFixed(2)}` });
+    }
+    if (b.rhyme > 0.02) {
+      parts.push({ key: 'rhyme', label: 'rhyme', value: `+${b.rhyme.toFixed(2)}` });
+    }
+    if (b.offkey > 0.02) {
+      parts.push({ key: 'offkey', label: 'off-key', value: `+${b.offkey.toFixed(2)}` });
+    }
+    if (b.name > 0.02) {
+      parts.push({ key: 'name', label: a.title, value: 'named' });
+    }
+    parts.push({ key: 'power', label: 'power', value: `${a.power.toFixed(2)}×` });
+
+    el.breakdown.innerHTML = parts
+      .map(
+        (p) =>
+          `<span class="bd-item" data-key="${p.key}">${p.label} <b>${p.value}</b></span>`,
+      )
       .join('');
+
+    // The hairline meter tracks charge, tinted by the element.
+    const info = a.elementInfo || ELEMENT_INFO.arcane;
+    el.meterFill.style.width = `${Math.round((a.charge || 0) * 100)}%`;
+    el.meterFill.style.background = `linear-gradient(90deg, ${info.css}44, ${info.css})`;
+    el.meterFill.style.boxShadow = `0 0 10px ${info.css}`;
   }
 
   function refresh() {
@@ -288,7 +303,7 @@ export function createHud() {
       heldSpell = null;
       document.body.classList.remove('holding');
       refresh();
-      el.chantStatus.textContent = 'Type · Enter = new line · release Shift to cancel';
+      el.chantStatus.textContent = 'Speak your chant';
       // Focus synchronously, then once more on the next frame. Focusing an
       // element inside a `visibility: hidden` subtree is a no-op in some
       // browsers, so we retry after the overlay has begun to appear.
@@ -311,9 +326,21 @@ export function createHud() {
     updatePlaceholder();
   }
 
+  /**
+   * Grows the textarea to fit its content. A fixed-height box scrolled away from
+   * the caret, which made long chants feel like they were vanishing.
+   */
+  function autoGrow() {
+    const input = el.chantInput;
+    input.style.height = 'auto';
+    input.style.height = `${Math.min(input.scrollHeight, 168)}px`;
+    // Keep the coloured mirror perfectly aligned with the real text.
+    el.chantMirror.style.minHeight = input.style.height;
+    el.chantMirror.style.transform = `translateY(${-input.scrollTop}px)`;
+  }
+
   function updatePlaceholder() {
-    const value = el.chantInput.value;
-    el.chantPlaceholder.style.display = value.length ? 'none' : 'block';
+    autoGrow();
   }
 
   const api = {
