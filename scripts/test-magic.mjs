@@ -311,6 +311,22 @@ test('a chant files into slot 1 first, then 2, then 3', () => {
   assert.equal(belt.get(2).element, 'earth');
 });
 
+test('releasing a chant fills the earliest free slot, not the next one', () => {
+  // Releasing Shift submits, and the card must land in the first gap rather
+  // than after the last card, so a spent slot is reused before a new one.
+  const belt = createSlots();
+  belt.store(fireChant('fire flame'), 'a');
+  belt.store(fireChant('water tide'), 'b');
+  belt.store(fireChant('earth stone'), 'c');
+  assert.equal(belt.full(), true);
+  belt.take(1); // slot 2 spent
+  const res = belt.store(fireChant('dark shadow'), 'd');
+  assert.equal(res.index, 1, 'the gap in slot 2 must be filled first');
+  assert.equal(belt.get(0).element, 'fire');
+  assert.equal(belt.get(1).element, 'dark');
+  assert.equal(belt.get(2).element, 'earth');
+});
+
 test('a belt holds exactly three cards', () => {
   assert.equal(SLOT_COUNT, 3);
   const belt = createSlots();

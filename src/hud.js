@@ -54,7 +54,6 @@ export function createHud() {
     bestCast: $('#best-cast'),
     sigil: $('#sigil'),
     rhymeFlash: $('#rhyme-flash'),
-    hintBar: $('#hint-bar'),
     fps: $('#fps'),
     belt: $('#spell-belt'),
     basicBar: $('#basic-bar'),
@@ -454,6 +453,24 @@ export function createHud() {
     toast,
     damageNumber,
     updatePlaceholder,
+
+    /**
+     * Put the caret back in the composer without clearing it.
+     *
+     * Used when a chant is refused (no element named): the player's words must
+     * survive so they can add a force to them, and the composer must keep
+     * swallowing keystrokes so the next letter is not eaten by the world.
+     */
+    refocus() {
+      if (!typing) return;
+      el.chantInput.focus({ preventScroll: true });
+      const end = el.chantInput.value.length;
+      try {
+        el.chantInput.setSelectionRange(end, end);
+      } catch {
+        /* ignore */
+      }
+    },
 
     /** Select-all so the first keystroke replaces any leftover chant. */
     primeInput() {

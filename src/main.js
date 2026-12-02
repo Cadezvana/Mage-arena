@@ -699,10 +699,13 @@ function beginTyping() {
 }
 
 /**
- * Shift released -> discard the chant.
+ * Close the composer and throw the chant away.
  *
- * Holding Shift no longer "submits" anything. A chant is bound only by typing a
- * complete spell name (which auto-casts), so letting go is always a cancel.
+ * Releasing Shift now *submits* rather than cancels, so this is only reached
+ * when the box was empty — letting go without saying anything. Kept separate
+ * from submitChant because "you said nothing" and "you said something that did
+ * not resolve" deserve different treatment: the first closes quietly, the second
+ * keeps the words on screen.
  */
 function cancelChant({ quiet = false } = {}) {
   if (!hud.typing && !state.shiftDown) return;
@@ -819,18 +822,38 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
+/**
+ * Shift released -> commit the chant.
+ *
+ * Releasing the key is the statement that you have finished speaking, so it is
+ * what submits. The spell resolves, is filed into the first free slot, and the
+ * composer closes. Letting go with an empty box is a quiet no-op rather than an
+ * error, and a chant with no elemental weight is refused by submitChant, which
+ * leaves the composer open so the words are not thrown away.
+ */
 function releaseShift() {
   if (!state.shiftDown) return;
+  state.shiftDown = false;
+  state.chanting = false;
 
-  if (hud.typing) {
-    // Letting go of Shift cancels the chant.
-    cancelChant();
+  if (!hud.typing) return;
+
+  const text = hud.el.chantInput.value;
+  if (!text.trim()) {
+    // Nothing was spoken: close the composer without a fuss.
+    cancelChant({ quiet: true });
     return;
   }
 
-  // Tapped Shift without typing yet: just lower it, nothing to cancel.
-  state.shiftDown = false;
-  state.chanting = false;
+  const submitted = submitChant(text);
+  if (!submitted) {
+    // The chant did not resolve (no element named). Keep the text so the player
+    // can fix it instead of having to retype the whole thing.
+    hud.refocus?.();
+    return;
+  }
+
+  // submitChant closes the composer for a resolved spell; nothing more to do.
 }
 
 // Capture phase so the composer textarea can't swallow the Shift release.
