@@ -961,6 +961,47 @@ export function boltBodyFor(spell) {
 export function createSpellSystem(scene, { getTargets } = {}) {
   const projectiles = [];
   const effects = [];
+
+  /**
+   * Deal damage to a target, through whatever seam it exposes.
+   *
+   * Four separate paths used to write `target.hp` directly, which meant a hit
+   * by a moving bolt and a hit by a slash were the same arithmetic but not the
+   * same *event* — so anything layered on top of a hit (status effects,
+   * vulnerability, a dummy that records its own wounds) had to be reimplemented
+   * four times and was, inevitably, remembered in two of them.
+   *
+   * Now there is one place that subtracts health, and it prefers the target's
+   * own `damage` method when it has one so the target can apply its own rules
+   * (a dummy's wobble, the player's shield) before the health comes off.
+   *
+   * @param {object} target  anything with `hp` and `damage`/`hits`
+   * @param {number} amount  raw damage before the target's own mitigation
+   * @param {object} meta    { element, title, spellId, delivery, direction, point }
+   * @returns {number} the amount actually taken
+   */
+  const applyHit = (target, amount, meta = {}) => {
+    if (!target || target.alive === false) return 0;
+    if (typeof target.damage === 'function') {
+      /*
+       * The target owns its mitigation, so it decides the final number. Ask it
+       * what it lost rather than assuming: a shielded player takes less than
+       * the raw value and the damage number has to agree.
+       */
+      const before = target.hp;
+      target.damage(amount, meta);
+      return Math.max(0, before - target.hp);
+    }
+    const dealt = Math.round(amount);
+    if (dealt <= 0) return 0;
+    target.hp = Math.max(0, target.hp - dealt);
+    if (target.hp <= 0) {
+      target.alive = false;
+      if (target.onDeath) target.onDeath();
+    }
+    return dealt;
+  };
+
   const tempVec = new THREE.Vector3();
   const tempVec2 = new THREE.Vector3();
   const tempObj = new THREE.Object3D();
@@ -1888,6 +1929,7 @@ export function createSpellSystem(scene, { getTargets } = {}) {
     radius = 0,
     range = 24,
     title,
+    spellId,
     analysis,
     cone = Math.PI / 5,
     speed = 34,
@@ -1913,16 +1955,17 @@ export function createSpellSystem(scene, { getTargets } = {}) {
     /** Damage one target, with a floating number at its chest. */
     const smite = (target, amount, point) => {
       if (!target || !target.alive) return;
-      const dealt = Math.round(amount);
+      const dealt = Math.round(applyHit(target, amount, {
+        element,
+        title,
+        spellId,
+        delivery,
+        point: point.clone(),
+      }));
       if (dealt <= 0) return;
-      target.hp = Math.max(0, target.hp - dealt);
       // The dummy records its own hits so the training readout and the HUD's
       // damage numbers both read the same event.
       (target.hits || (target.hits = [])).push({ amount: dealt, element, point: point.clone() });
-      if (target.hp <= 0) {
-        target.alive = false;
-        if (target.onDeath) target.onDeath();
-      }
       hits++;
     };
 
@@ -2024,6 +2067,9 @@ export function createSpellSystem(scene, { getTargets } = {}) {
 
         abilities.push({
           kind: 'slash', group: visual.group, visual, element, damage,
+          // Carried so a hit can say what spell made it — the status system
+          // reads the title to decide whether a cut bleeds.
+          title, spellId,
           direction: aim.clone(), travelled: 0, life: 0, range, speed: speed * 1.6,
           halfWidth,
           hit: new Set(),
@@ -2156,6 +2202,10 @@ export function createSpellSystem(scene, { getTargets } = {}) {
            * made the target's hp unreadable, which is why the bar vanished too.
            */
           damage,
+          // Same reasoning as the slash: a zone has to know what made it so its
+          // pulses can set things alight rather than merely subtract health.
+          title,
+          spellId,
         });
 
         for (const target of targets) {
@@ -2296,15 +2346,17 @@ export function createSpellSystem(scene, { getTargets } = {}) {
           const vertical = Math.abs(side.y);
           if (Math.abs(along) < 1.7 && lateral < a.halfWidth + (target.radius || 0.9) && vertical < 2.0) {
             a.hit.add(target);
-            target.hp = Math.max(0, target.hp - Math.round(a.damage));
-            (target.hits || (target.hits = [])).push({
-              amount: Math.round(a.damage), element: a.element,
+            const dealt = applyHit(target, a.damage, {
+              element: a.element,
+              title: a.title,
+              spellId: a.spellId,
+              delivery: 'slash',
               point: target.position.clone().setY(target.position.y + 1.2),
             });
-            if (target.hp <= 0) {
-              target.alive = false;
-              if (target.onDeath) target.onDeath();
-            }
+            (target.hits || (target.hits = [])).push({
+              amount: Math.round(dealt), element: a.element,
+              point: target.position.clone().setY(target.position.y + 1.2),
+            });
             spawnFlash(target.position.clone().setY(target.position.y + 1.2), a.element === 'air' ? 0xb8f6ff : 0xffffff, 1.1);
           }
         }
@@ -2319,16 +2371,17 @@ export function createSpellSystem(scene, { getTargets } = {}) {
             if (!target.alive) continue;
             const p = target.position.clone().setY(0);
             if (p.distanceTo(a.centre.clone().setY(0)) <= a.reach + 0.9) {
-              const dealt = Math.round(a.damage * 0.22);
-              target.hp = Math.max(0, target.hp - dealt);
+              const dealt = Math.round(applyHit(target, a.damage * 0.22, {
+                element: a.element,
+                title: a.title,
+                spellId: a.spellId,
+                delivery: 'zone',
+                point: target.position.clone().setY(target.position.y + 1.2),
+              }));
               (target.hits || (target.hits = [])).push({
                 amount: dealt, element: a.element,
                 point: target.position.clone().setY(target.position.y + 1.2),
               });
-              if (target.hp <= 0) {
-                target.alive = false;
-                if (target.onDeath) target.onDeath();
-              }
             }
           }
           spawnRing(a.centre.clone().setY(a.centre.y + 0.1), a.info.color, a.reach * 0.9, 0.5, { flat: true });

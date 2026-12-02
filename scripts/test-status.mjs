@@ -1,0 +1,428 @@
+/**
+ * Status effects, self-buffs, and height-aware wall collision.
+ *
+ * These are the three things this round added, and all three are the kind of
+ * thing that is easy to get subtly wrong in a way nobody notices for weeks: a
+ * damage-over-time that never pays out because it is rounded to zero, a buff
+ * whose stacking multiplies instead of adds, a wall you can walk through while
+ * airborne. Every test here is written against the bug it would catch.
+ */
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import {
+  EFFECTS,
+  BUFFS,
+  EFFECT_IDS,
+  BUFF_IDS,
+  createStatus,
+  createBuffs,
+  effectsFor,
+  buffsFor,
+} from '../src/status.js';
+
+import {
+  COVER,
+  PILLARS,
+  circleCast,
+  circleCastAt,
+  depenetrate,
+  depenetrateAt,
+  blockedAt,
+} from '../src/cover.js';
+
+// ---------------------------------------------------------------------------
+// Status effects
+// ---------------------------------------------------------------------------
+
+test('an effect expires and reports that it did', () => {
+  const st = createStatus();
+  st.apply('burn');
+  const first = st.tick(0.1);
+  assert.equal(first.expired.length, 0, 'nothing expires after 0.1s');
+  const later = st.tick(EFFECTS.burn.duration + 0.1);
+  assert.deepEqual(later.expired, ['burn'], 'reported once, on the frame it ends');
+  assert.equal(st.has('burn'), false, 'and it is gone');
+});
+
+test('a damage-over-time always pays out, even when it is tiny', () => {
+  /*
+   * Burn at one stack is about 4 damage over 4 seconds, which is 0.06 per frame.
+   * An earlier version banked fractional damage and only subtracted whole
+   * points, so a single burn never landed a single point of damage — the bar sat
+   * still while the fire ate you, which is indistinguishable from a broken spell.
+   */
+  const st = createStatus();
+  st.apply('burn');
+  let total = 0;
+  for (let i = 0; i < 600; i++) total += st.tick(1 / 60).damage;
+  assert.ok(total > 3, `expected a few points of damage, got ${total}`);
+});
+
+test('re-applying an effect stacks up to its cap, then stops', () => {
+  const st = createStatus();
+  for (let i = 0; i < 20; i++) st.apply('burn');
+  assert.equal(st.stacks('burn'), EFFECTS.burn.maxStacks, 'capped');
+  assert.ok(st.stacks('burn') > 1, 'and it did stack at all');
+});
+
+test('re-applying an effect refreshes its timer rather than adding a second', () => {
+  const st = createStatus();
+  st.apply('bleed');
+  st.tick(3);
+  const before = st.list()[0].remaining;
+  st.apply('bleed');
+  const after = st.list()[0].remaining;
+  assert.ok(after > before, 'the clock went back up');
+  assert.equal(st.list().length, 1, 'and there is still only one entry');
+});
+
+test('a status never deals more than half a basic spell on its own', () => {
+  /*
+   * The brief was explicitly "don't make it too powerful". The reference points
+   * are the starting spells: Fireball 34, Water Ball 28, Wind Cutter 22. Even at
+   * full stacks, a damage-over-time must stay a bonus to casting rather than a
+   * replacement for it.
+   */
+  const reference = { burn: 34, bleed: 22, wither: 28 };
+  for (const [id, basic] of Object.entries(reference)) {
+    const st = createStatus();
+    for (let i = 0; i < 20; i++) st.apply(id);
+    let total = 0;
+    // Well past the duration, to catch any effect that fails to expire.
+    for (let i = 0; i < 1200; i++) total += st.tick(1 / 60).damage;
+    assert.ok(
+      total < basic * 0.5,
+      `${id} at full stacks did ${total.toFixed(1)}, over half of ${basic}`,
+    );
+  }
+});
+
+test('a whole effect set cannot out-damage one cast between them', () => {
+  // Three small effects that each pass the test above must not add up to a
+  // fireball-sized hit just by being applied together.
+  const st = createStatus();
+  st.apply('burn');
+  st.apply('bleed');
+  st.apply('wither');
+  let total = 0;
+  for (let i = 0; i < 1200; i++) total += st.tick(1 / 60).damage;
+  assert.ok(total < 34, `the whole set did ${total.toFixed(1)}, more than a Fireball`);
+});
+
+test('chill slows you, and more stacks slow you more but never to a standstill', () => {
+  const st = createStatus();
+  assert.equal(st.speedScale(), 1, 'nothing on, full speed');
+  st.apply('chill');
+  const one = st.speedScale();
+  assert.ok(one < 1, 'chilled is slower');
+  assert.ok(one > 0.4, 'and still able to move');
+  st.apply('chill');
+  const two = st.speedScale();
+  assert.ok(two < one, 'a second stack is worse');
+  assert.ok(two >= 0.35, 'but the floor holds');
+});
+
+test('mire slows and pulls, and they are separate modifiers', () => {
+  const st = createStatus();
+  st.apply('drag');
+  assert.ok(st.speedScale() < 1, 'slower');
+  assert.ok(st.gravityScale() > 1, 'and heavier');
+  assert.equal(st.vulnerability(), 0, 'but not more fragile');
+});
+
+test('sear makes everything hit harder, whatever the source', () => {
+  const st = createStatus();
+  assert.equal(st.vulnerability(), 0);
+  st.apply('sear');
+  assert.ok(st.vulnerability() > 0.1, 'a real increase');
+  assert.ok(st.vulnerability() < 0.5, 'not a one-shot button');
+});
+
+test('shock taxes your next cast instead of hurting you', () => {
+  const st = createStatus();
+  st.apply('shock');
+  assert.equal(st.manaTax(), EFFECTS.shock.manaTax, 'the cost is paid in mana');
+  let total = 0;
+  for (let i = 0; i < 300; i++) total += st.tick(1 / 60).damage;
+  assert.equal(total, 0, 'and it does no damage at all');
+});
+
+test('wither cuts healing, and never below a tenth', () => {
+  const st = createStatus();
+  assert.equal(st.healingScale(), 1);
+  st.apply('wither');
+  const scale = st.healingScale();
+  assert.ok(scale < 1 && scale >= 0.1, `got ${scale}`);
+});
+
+test('clear removes one effect or all of them', () => {
+  const st = createStatus();
+  st.apply('burn');
+  st.apply('bleed');
+  st.clear('burn');
+  assert.equal(st.has('burn'), false);
+  assert.equal(st.has('bleed'), true);
+  st.clear();
+  assert.equal(st.busy, false);
+});
+
+test('every declared effect is reachable and well formed', () => {
+  for (const id of EFFECT_IDS) {
+    const def = EFFECTS[id];
+    assert.equal(def.id, id, `${id} knows its own id`);
+    assert.ok(def.name && def.glyph && def.color, `${id} can be drawn`);
+    assert.ok(def.duration > 0, `${id} expires`);
+    assert.ok(def.maxStacks >= 1, `${id} can be applied at all`);
+    assert.ok(
+      def.tick || def.slow || def.gravity || def.vulnerability || def.manaTax || def.healingCut,
+      `${id} does something`,
+    );
+    // No effect may be applied and then do nothing at all.
+    const st = createStatus();
+    st.apply(id);
+    assert.equal(st.has(id), true, `${id} can be applied`);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Which spells inflict what
+// ---------------------------------------------------------------------------
+
+test('Wind Cutter bleeds', () => {
+  // The brief named this one specifically.
+  const ids = effectsFor({ spellId: 'windcutter', title: 'Wind Cutter', element: 'air', delivery: 'bolt' });
+  assert.ok(ids.includes('bleed'), `expected bleed, got ${ids.join(',')}`);
+});
+
+test('Fireball burns', () => {
+  const ids = effectsFor({ spellId: 'fireball', title: 'Fireball', element: 'fire', delivery: 'bolt' });
+  assert.ok(ids.includes('burn'));
+});
+
+test('a spell whose name says what it does, does it', () => {
+  assert.ok(effectsFor({ title: 'Frost Lance', element: 'water' }).includes('chill'));
+  assert.ok(effectsFor({ title: 'Ember Strike', element: 'fire' }).includes('burn'));
+  assert.ok(effectsFor({ title: 'Shadow Bite', element: 'dark' }).includes('wither'));
+});
+
+test('an ordinary bolt of an element does not automatically carry its effect', () => {
+  /*
+   * This is the design line: effects follow the *spell*, not the element.
+   * Otherwise every fire spell is the same spell and there is no reason to have
+   * more than one of them.
+   *
+   * The names here are chosen to name no effect at all — an earlier version of
+   * this test used "Spark", which is a perfectly good word for a lightning spell
+   * and is correctly matched to `shock`. The test was wrong, not the code.
+   */
+  assert.deepEqual(effectsFor({ title: 'Blast', element: 'fire', delivery: 'bolt' }), []);
+  assert.deepEqual(effectsFor({ title: 'Splash', element: 'water', delivery: 'bolt' }), []);
+  assert.deepEqual(effectsFor({ title: 'Boulder', element: 'earth', delivery: 'bolt' }), []);
+});
+
+test('a word that names an effect still matches, whatever the test author hoped', () => {
+  // The flip side, stated explicitly so the rule is pinned in both directions.
+  assert.deepEqual(effectsFor({ title: 'Spark', element: 'fire' }), ['shock']);
+});
+
+test('a cutting delivery wounds even when the name is silent', () => {
+  assert.ok(effectsFor({ title: 'Rend', element: 'air', delivery: 'slash' }).includes('bleed'));
+});
+
+test('Heal leaves no effect behind', () => {
+  assert.deepEqual(effectsFor({ spellId: 'heal', title: 'Heal', element: 'light' }), []);
+});
+
+// ---------------------------------------------------------------------------
+// Self-buffs
+// ---------------------------------------------------------------------------
+
+test('tailwind, hover, focus and ward are all castable by name', () => {
+  for (const [word, id] of [['tailwind', 'tailwind'], ['hover', 'hover'], ['focus', 'focus'], ['ward', 'ward']]) {
+    const got = buffsFor({ title: word });
+    assert.deepEqual(got, [id], `"${word}" should grant ${id}`);
+  }
+});
+
+test('the four buffs are case insensitive and survive padding', () => {
+  assert.deepEqual(buffsFor({ title: '  TailWind ' }), ['tailwind']);
+  assert.deepEqual(buffsFor({ title: 'FOCUS' }), ['focus']);
+});
+
+test('an unrelated chant grants nothing', () => {
+  assert.deepEqual(buffsFor({ title: 'fire storm' }), []);
+  assert.deepEqual(buffsFor({ title: '' }), []);
+});
+
+test('tailwind is a speed buff, and a modest one', () => {
+  const b = createBuffs();
+  assert.equal(b.speedScale(), 1);
+  b.apply('tailwind');
+  const scale = b.speedScale();
+  assert.ok(scale > 1.15, `expected a noticeable speed-up, got ${scale}`);
+  assert.ok(scale <= 1.5, `but not a sprint, got ${scale}`);
+});
+
+test('focus raises casting power without doubling it', () => {
+  const b = createBuffs();
+  b.apply('focus');
+  const scale = b.powerScale();
+  assert.ok(scale > 1.1, `expected a real bonus, got ${scale}`);
+  assert.ok(scale <= 1.4, `but not a free win, got ${scale}`);
+});
+
+test('ward reduces damage taken and does not stack with itself', () => {
+  const b = createBuffs();
+  b.apply('ward');
+  const once = b.damageTakenScale();
+  b.apply('ward');
+  assert.equal(b.damageTakenScale(), once, 're-casting refreshes, it does not stack');
+  assert.ok(once < 1 && once > 0.5, `got ${once}`);
+});
+
+test('hover softens a fall rather than granting flight', () => {
+  const b = createBuffs();
+  b.apply('hover');
+  const fall = b.fallScale();
+  assert.ok(fall < 1, 'the fall is slower');
+  assert.ok(fall > 0.1, 'but you still come down');
+  assert.ok(b.lift() > 0 && b.lift() < 2, 'a small lift, not a jetpack');
+});
+
+test('buffs expire', () => {
+  const b = createBuffs();
+  b.apply('tailwind');
+  const out = b.tick(BUFFS.tailwind.duration + 0.1);
+  assert.deepEqual(out.expired, ['tailwind']);
+  assert.equal(b.speedScale(), 1, 'and speed goes back to normal');
+});
+
+test('every declared buff is reachable and well formed', () => {
+  for (const id of BUFF_IDS) {
+    const def = BUFFS[id];
+    assert.equal(def.id, id);
+    assert.ok(def.name && def.glyph && def.color, `${id} can be drawn`);
+    assert.ok(def.duration > 0, `${id} expires`);
+    assert.ok(
+      def.speed || def.power || def.damageTaken || def.fallScale,
+      `${id} does something`,
+    );
+  }
+});
+
+test('a debuff and a buff of the same shape compose rather than cancel', () => {
+  // Being chilled while under tailwind should still leave you faster than
+  // chilled with no tailwind — the two live in separate bags and multiply.
+  const status = createStatus();
+  const buffs = createBuffs();
+  status.apply('chill');
+  const chilled = status.speedScale() * buffs.speedScale();
+  buffs.apply('tailwind');
+  const both = status.speedScale() * buffs.speedScale();
+  assert.ok(both > chilled, 'tailwind helps even while chilled');
+  assert.ok(both < 1, 'and chill still costs you against a clean run');
+});
+
+// ---------------------------------------------------------------------------
+// Height-aware wall collision
+// ---------------------------------------------------------------------------
+
+/** Where a wall's outward face normal points, in world space. */
+const normalOf = (wall) => [-Math.sin(wall.rot), Math.cos(wall.rot)];
+
+test('a wall stops you at ground level', () => {
+  const wall = COVER[0];
+  const [nx, nz] = normalOf(wall);
+  const start = { x: wall.x + nx * (wall.d / 2 + 3), z: wall.z + nz * (wall.d / 2 + 3) };
+  const hit = circleCastAt(start.x, start.z, -nx * 6, -nz * 6, 0.42, 0, 1.7);
+  assert.ok(hit, 'a 6 m walk into a wall must hit it');
+  assert.ok(hit.t > 0 && hit.t < 1, 'and hit it partway along');
+});
+
+test('the same wall can be jumped over, because it is only 1.4 m tall', () => {
+  /*
+   * The player's jump apex is 1.42 m at JUMP_SPEED 7.2. Their feet are above the
+   * top of a 1.4 m wall near the apex, so a height-blind cast blocked a move the
+   * player could physically make — the arena's cover looked solid from above.
+   */
+  const wall = COVER.find((w) => w.h <= 1.4);
+  const [nx, nz] = normalOf(wall);
+  const start = { x: wall.x + nx * (wall.d / 2 + 0.6), z: wall.z + nz * (wall.d / 2 + 0.6) };
+  const end = { x: wall.x - nx * 0.6, z: wall.z - nz * 0.6 };
+  const ground = circleCastAt(start.x, start.z, end.x - start.x, end.z - start.z, 0.42, 0, 1.7);
+  assert.ok(ground, 'walking into it is blocked');
+  const airborne = circleCastAt(start.x, start.z, end.x - start.x, end.z - start.z, 0.42, 1.5, 1.7);
+  assert.equal(airborne, null, 'clearing its top means passing over it');
+});
+
+test('the tall pillars stay solid even at the top of a jump', () => {
+  const pillar = PILLARS.find((p) => !p.broken);
+  const start = { x: pillar.x + 4, z: pillar.z };
+  const hit = circleCastAt(start.x, start.z, -8, 0, 0.42, 1.4, 1.7);
+  assert.ok(hit, 'a 5 m pillar is not something you jump over');
+});
+
+test('a jump does not let you through a 2.6 m stub', () => {
+  const tall = COVER.filter((w) => w.h >= 2.0);
+  assert.ok(tall.length > 0, 'the layout has something taller than a jump');
+  for (const wall of tall) {
+    const [nx, nz] = normalOf(wall);
+    const start = { x: wall.x + nx * (wall.d / 2 + 3), z: wall.z + nz * (wall.d / 2 + 3) };
+    const hit = circleCastAt(start.x, start.z, -nx * 6, -nz * 6, 0.42, 1.4, 1.7);
+    assert.ok(hit, `a ${wall.h} m wall must block an airborne body`);
+  }
+});
+
+test('nothing in the cover layout can be tunnelled at sprint speed', () => {
+  /*
+   * A frame at 60 fps and 6.4 m/s of sprint is ~0.11 m, but a frame hitch can
+   * make it far larger. Swept collision is the whole defence, so this drives a
+   * deliberately absurd 1.2 m step straight at every wall and expects a hit.
+   */
+  for (const wall of COVER) {
+    const [nx, nz] = normalOf(wall);
+    const start = { x: wall.x + nx * (wall.d / 2 + 1.2), z: wall.z + nz * (wall.d / 2 + 1.2) };
+    const hit = circleCastAt(start.x, start.z, -nx * 1.2, -nz * 1.2, 0.42, 0, 1.7);
+    assert.ok(hit, `a ${wall.w}×${wall.d} wall was tunnelled`);
+  }
+});
+
+test('the height-aware cast agrees with the ground-plane cast at floor level', () => {
+  // Guards against the two drifting apart: standing still, they must give the
+  // same answer for every wall, or the visual and the physics disagree.
+  for (const wall of COVER) {
+    const [nx, nz] = normalOf(wall);
+    const start = { x: wall.x + nx * (wall.d / 2 + 2.5), z: wall.z + nz * (wall.d / 2 + 2.5) };
+    const dx = -nx * 5;
+    const dz = -nz * 5;
+    const plain = circleCast(start.x, start.z, dx, dz, 0.42);
+    const at = circleCastAt(start.x, start.z, dx, dz, 0.42, 0, 1.7);
+    assert.equal(Boolean(at), Boolean(plain), `disagreement on ${wall.w}×${wall.d}`);
+  }
+});
+
+test('you cannot be pushed out of a wall you are standing above', () => {
+  /*
+   * `depenetrate` used to shove a player sideways for overlapping a 1.2 m wall,
+   * even when their feet were at jumping height and they were legitimately over
+   * it. The height-aware version must leave them alone.
+   */
+  const wall = COVER.find((w) => w.h <= 1.4);
+  const inside = { x: wall.x, z: wall.z };
+  const onGround = depenetrateAt(inside.x, inside.z, 0.42, 0, 1.7);
+  assert.ok(
+    Math.hypot(onGround.x - inside.x, onGround.z - inside.z) > 0.1,
+    'standing in the wall gets you pushed out',
+  );
+  const above = depenetrateAt(inside.x, inside.z, 0.42, 1.6, 1.7);
+  assert.deepEqual(above, inside, 'but flying over it does not');
+});
+
+test('the old ground-plane helpers still exist and still work', () => {
+  // Other callers (spawns, shots) use these, so the new pair is additive.
+  const wall = COVER[0];
+  assert.ok(blockedAt(wall.x, wall.z), 'a wall is still solid at its centre');
+  const fixed = depenetrate(wall.x, wall.z, 0.42);
+  assert.ok(Math.hypot(fixed.x - wall.x, fixed.z - wall.z) > 0.1, 'and pushes out');
+});

@@ -75,6 +75,9 @@ export function createHud() {
     breakdown: $('#breakdown'),
     advice: $('#chant-advice'),
     adviceList: $('#advice-list'),
+    effectStrip: $('#effect-strip'),
+    effectDebuffs: $('#effect-debuffs'),
+    effectBuffs: $('#effect-buffs'),
     meterFill: $('#meter-fill'),
     toasts: $('#toasts'),
     damageLayer: $('#damage-layer'),
@@ -499,6 +502,65 @@ export function createHud() {
       .join('');
   }
 
+  /**
+   * Cached chip nodes, keyed by effect id, so a running effect is updated rather
+   * than destroyed and rebuilt every frame.
+   */
+  const effectNodes = new Map();
+
+  /**
+   * Draw one row of effect chips.
+   *
+   * @param {HTMLElement} row
+   * @param {Array} list   `{ id, def, remaining, duration, ratio, stacks }`
+   * @param {string} kind  'debuff' | 'buff', for styling only
+   * @param {Map} cache    shared between rows; ids never collide (EFFECTS and
+   *                       BUFFS are separate id spaces, but a chip is keyed by
+   *                       kind + id below to be safe)
+   */
+  function renderEffectRow(row, list, kind, cache) {
+    if (!row) return;
+    const items = list || [];
+    const seen = new Set();
+
+    for (const item of items) {
+      const key = `${kind}:${item.id}`;
+      seen.add(key);
+      let node = cache.get(key);
+      if (!node) {
+        node = document.createElement('div');
+        node.className = `fx-chip fx-${kind}`;
+        node.innerHTML = ''
+          + '<span class="fx-glyph"></span>'
+          + '<span class="fx-body">'
+          + '  <span class="fx-name"></span>'
+          + '  <span class="fx-track"><span class="fx-fill"></span></span>'
+          + '</span>'
+          + '<span class="fx-time"></span>';
+        cache.set(key, node);
+      }
+      // Re-parent if it ended up in the other row (an effect that changed kind).
+      if (node.parentElement !== row) row.appendChild(node);
+
+      const def = item.def;
+      node.style.setProperty('--fx', def.color || '#fff');
+      node.querySelector('.fx-glyph').textContent = def.glyph || '';
+      node.querySelector('.fx-name').textContent = item.stacks > 1
+        ? `${def.name} ×${item.stacks}`
+        : def.name;
+      node.querySelector('.fx-fill').style.width = `${Math.round((item.ratio || 0) * 100)}%`;
+      node.querySelector('.fx-time').textContent = `${(item.remaining || 0).toFixed(1)}s`;
+    }
+
+    // Drop anything that is no longer running.
+    for (const [key, node] of cache) {
+      if (!key.startsWith(`${kind}:`)) continue;
+      if (seen.has(key)) continue;
+      node.remove();
+      cache.delete(key);
+    }
+  }
+
   function refresh() {
     analysis = analyzeChant(el.chantInput.value);
     renderMirror(el.chantInput.value);
@@ -640,6 +702,22 @@ export function createHud() {
     /** Re-run the advisor for the current text (e.g. after binding a node). */
     refreshAdvice() {
       renderAdvice(el.chantInput ? el.chantInput.value : '');
+    },
+
+    /**
+     * Draw the running status effects and self-buffs.
+     *
+     * Called every frame with the same lists the simulation ticks, so what is on
+     * screen cannot drift from what is in effect. The DOM is only touched when
+     * the *set* of effects changes; the bars are cheap enough to update in
+     * place, which matters because this runs at 60 Hz and rebuilding three
+     * chips per frame is how a HUD starts stuttering.
+     */
+    setEffects(debuffs, buffs) {
+      renderEffectRow(el.effectDebuffs, debuffs, 'debuff', effectNodes);
+      renderEffectRow(el.effectBuffs, buffs, 'buff', effectNodes);
+      const any = (debuffs && debuffs.length) || (buffs && buffs.length);
+      el.effectStrip?.classList.toggle('show', Boolean(any));
     },
     updatePlaceholder,
 

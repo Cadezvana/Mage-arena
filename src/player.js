@@ -13,7 +13,22 @@ const WALK_SPEED = 6.4;
 const SPRINT_SPEED = 10.2;
 const ACCEL = 46;
 const DAMPING = 11;
-const JUMP_SPEED = 6.4;
+/*
+ * Tuned against the cover table, not chosen by feel.
+ *
+ * Apex height is v²/2g, so 6.4 m/s peaked at 1.17 m — under the 1.2 m
+ * waist-high walls, which meant a jump could never actually clear one even
+ * though the collision comment promised it could.
+ *
+ * Clearing a wall is not just "apex above the top": the body has to stay clear
+ * for the whole crossing, which is the wall's depth plus a radius at each end —
+ * 1.64 m for the thinnest low wall. At 6.9 m/s the feet only spent 1.30 m above
+ * 1.2 m, so a jump still failed at speed. At 7.2 the apex is 1.42 m and the
+ * clearance window is 1.90 m, which is enough to vault a low wall at a run
+ * while the 1.4 m pieces and the pillars stay solid, so there is still a real
+ * distinction between cover you go over and cover you walk around.
+ */
+const JUMP_SPEED = 7.2;
 const GRAVITY = 17.5;
 const MAX_PITCH = Math.PI / 2 - 0.04;
 
@@ -40,10 +55,21 @@ export function createPlayer(camera, domElement) {
      * player can be constructed (and tested) before there is a map.
      */
     collider: null,
+    /*
+     * Movement modifiers: `{ speed(), gravity() }`, installed by the game.
+     * Optional so the controller still runs headless in tests.
+     */
+    modifiers: null,
   };
 
   /** How wide the player is, for pushing off walls. */
   const PLAYER_RADIUS = 0.42;
+  /*
+   * Capsule height for collision, measured from the feet. A shade under the eye
+   * height: the camera sits at the top of the head, and the body ends at the
+   * crown rather than at the eyeball.
+   */
+  const PLAYER_HEIGHT = 1.7;
 
   // The last position that was not inside a wall. Restoring this is how a
   // collision resolves.
@@ -152,7 +178,13 @@ export function createPlayer(camera, domElement) {
 
     const moving = desired.lengthSq() > 0.0001;
     const sprinting = held.has('ShiftLeft') || held.has('ShiftRight');
-    const maxSpeed = sprinting ? SPRINT_SPEED : WALK_SPEED;
+    /*
+     * Speed comes through a hook so buffs and debuffs can bend it without the
+     * controller knowing what a Tailwind is. It composes: `modifiers.speed` is
+     * a product of the mover's own effects and returns 1 when nothing is on.
+     */
+    const speedScale = player.modifiers?.speed ? player.modifiers.speed() : 1;
+    const maxSpeed = (sprinting ? SPRINT_SPEED : WALK_SPEED) * speedScale;
     if (moving) desired.normalize().multiplyScalar(maxSpeed);
 
     // Horizontal acceleration toward the desired velocity.
@@ -171,7 +203,11 @@ export function createPlayer(camera, domElement) {
       player.onGround = false;
     }
     wantJump = false;
-    player.velocity.y -= GRAVITY * dt;
+    // Hover softens the fall; Mire pulls harder. Both arrive through the same
+    // hook, because "how fast do I fall" is a question the controller should not
+    // have an opinion about.
+    const gravityScale = (player.modifiers?.gravity?.() ?? 1);
+    player.velocity.y -= GRAVITY * gravityScale * dt;
 
     player.position.addScaledVector(player.velocity, dt);
 
@@ -206,8 +242,15 @@ export function createPlayer(camera, domElement) {
      */
     if (player.collider) {
       // Start from open air: a spawn or a shove can leave us already embedded.
-      const fixed = player.collider.depenetrate(
-        player.position.x, player.position.z, PLAYER_RADIUS,
+      /*
+       * Height matters here, not just for the cast below but for the push-out:
+       * a player mid-jump is legitimately above a waist-high wall and must not
+       * be shoved sideways by it. `feet` is the eye position minus eye height,
+       * so it is the ground contact point of the capsule.
+       */
+      const feet = player.position.y - EYE_HEIGHT;
+      const fixed = player.collider.depenetrateAt(
+        player.position.x, player.position.z, PLAYER_RADIUS, feet, PLAYER_HEIGHT,
       );
       player.position.x = fixed.x;
       player.position.z = fixed.z;
@@ -220,8 +263,8 @@ export function createPlayer(camera, domElement) {
       const mx = player.position.x - lastSafe.x;
       const mz = player.position.z - lastSafe.z;
       if (mx * mx + mz * mz > 1e-8) {
-        const hit = player.collider.circleCast(
-          lastSafe.x, lastSafe.z, mx, mz, PLAYER_RADIUS,
+        const hit = player.collider.circleCastAt(
+          lastSafe.x, lastSafe.z, mx, mz, PLAYER_RADIUS, feet, PLAYER_HEIGHT,
         );
         if (hit && hit.t < 1) {
           // Stop just shy of the surface so we are never exactly on it.
@@ -253,7 +296,9 @@ export function createPlayer(camera, domElement) {
               const slideX = remX - hit.nx * into;
               const slideZ = remZ - hit.nz * into;
               // A second cast catches a wall met while sliding around a corner.
-              const again = player.collider.circleCast(nx2, nz2, slideX, slideZ, PLAYER_RADIUS);
+              const again = player.collider.circleCastAt(
+                nx2, nz2, slideX, slideZ, PLAYER_RADIUS, feet, PLAYER_HEIGHT,
+              );
               /*
                * A hit at t = 0 from a standing start means we are still touching;
                * treat it as "no progress along that axis" rather than as a wall

@@ -43,6 +43,14 @@ import { boundSpells, namedSpellIn, recommendSpells, DELIVERY_LABEL } from './sp
 import { substanceOf } from './substance.js';
 import { createShield, damageMultiplier } from './shield.js';
 import {
+  createStatus,
+  createBuffs,
+  effectsFor,
+  buffsFor,
+  EFFECTS,
+  BUFFS,
+} from './status.js';
+import {
   BASIC_SPELLS,
   basicAnalysis,
   basicForChant,
@@ -141,7 +149,22 @@ function nameCatalogue() {
     element: sp.element,
     aliases: sp.words.filter((w) => w !== sp.name.toLowerCase()),
   }));
-  return [...basics, ...spellbook];
+  /*
+   * Self-buffs are nameable too.
+   *
+   * The composer only submits when the words name a real spell, and "tailwind"
+   * is not a node in the tree — it is granted directly by its own name. Without
+   * this the word never reached `exact` and the buff could not be cast at all,
+   * which is a quiet way for a whole feature to be unreachable.
+   */
+  const buffs = Object.values(BUFFS).map((def) => ({
+    id: `buff-${def.id}`,
+    name: def.name,
+    tier: 'buff',
+    element: def.school,
+    selfBuff: def.id,
+  }));
+  return [...basics, ...buffs, ...spellbook];
 }
 refreshSpellbook();
 // The coach column asks the game what to suggest; install the callback once both
@@ -326,9 +349,82 @@ const player = createPlayer(camera, canvas);
 // spell system uses to block shots.
 const cover = createCover(scene);
 player.collider = cover;
+
+/*
+ * The player's own status effects and self-buffs.
+ *
+ * Two bags rather than one because they answer different questions: a status is
+ * something the world did to you and the tick owes you damage, a buff is
+ * something you did to yourself and nothing ticks. Mixing them meant a Fireball
+ * that hit you and a Focus you cast shared a key space.
+ */
+const playerStatus = createStatus();
+const playerBuffs = createBuffs();
+
+/*
+ * Movement asks the bags, never the other way around.
+ *
+ * The controller only knows "give me a speed multiplier", so a new buff or
+ * debuff never means touching `player.js` — that is the difference between an
+ * effect system and a pile of special cases.
+ */
+player.modifiers = {
+  speed: () => playerStatus.speedScale() * playerBuffs.speedScale(),
+  /*
+   * Hover belongs here, not in a separate flag: "how fast do I fall" is one
+   * question with two contributors. `fallScale` was being computed and exposed
+   * on the buff bag and then read by nobody, so Hover did nothing at all —
+   * a buff that shows a chip and changes no number is worse than no buff.
+   */
+  gravity: () => playerStatus.gravityScale() * playerBuffs.fallScale(),
+};
 player.handlers.onStep = (sprinting) => audio.step(sprinting);
 const dummies = createDummies(scene);
-const spells = createSpellSystem(scene, { getTargets: () => dummies.list });
+
+/**
+ * Attach a status bag to a training dummy and make every hit feed it.
+ *
+ * There are four places in `spells.js` that deal damage — a moving bolt, a
+ * shaped strike, an area pulse and the slash sweep — and each writes `hp`
+ * directly. Rather than teach all four about fire, the dummy's own `damage`
+ * entry point is the one seam they share.
+ */
+function makeStatusBearer(target, label) {
+  const status = createStatus();
+  target.status = status;
+  target.statusLabel = label;
+  const baseDamage = target.damage;
+  target.damage = (amount, meta = {}) => {
+    /*
+     * Vulnerability is applied on the way in, so a target already glowing from
+     * a light spell takes more from *any* source — including the burn that
+     * light spell set going.
+     */
+    const scale = 1 + status.vulnerability();
+    if (baseDamage) baseDamage(amount * scale, meta);
+    // The spell that landed decides what it leaves behind.
+    for (const id of effectsFor({
+      spellId: meta.spellId,
+      title: meta.title,
+      element: meta.element,
+      delivery: meta.delivery,
+    })) {
+      status.apply(id, { source: meta.element || null });
+    }
+  };
+  return target;
+}
+
+/*
+ * The strike/area/slash paths write `hp` themselves rather than calling
+ * `damage`, so they are funnelled through here too. Wrapping the list the spell
+ * system asks for means every path sees the same bearer objects.
+ */
+for (const d of dummies.list) makeStatusBearer(d, 'practice dummy');
+
+const spells = createSpellSystem(scene, {
+  getTargets: () => dummies.list,
+});
 /*
  * Multiplayer.
  *
@@ -690,6 +786,29 @@ function submitChant(text) {
    * which is every node the player has actually unlocked.
    */
   const ability = named ? null : namedSpellIn(raw, spellbook);
+  /*
+   * A self-buff is resolved before anything else, and returns immediately.
+   *
+   * These have no bolt and no card: "tailwind" is an instruction to the caster.
+   * Letting them fall through to the normal paths meant they were rejected for
+   * naming no element (the word *is* the element's spell) or, worse, silently
+   * matched a tree node that happened to share the word — typing "ward" filed
+   * Light Flicker instead. There is nothing to store, so this is the whole cast.
+   */
+  const selfBuff = buffsFor({ title: raw.trim(), element: null });
+  if (selfBuff.length && !named && !ability) {
+    const first = BUFFS[selfBuff[0]];
+    playerBuffs.apply(selfBuff[0]);
+    hud.toast(`${first.name} · ${first.blurb}`, first.school, 2200);
+    audio.cast(first.school, 0.6);
+    hud.flashScreen(ELEMENT_INFO[first.school]?.css || '#fff');
+    magicCircle.burst(0.6);
+    hud.setTyping(false);
+    document.exitPointerLock?.();
+    hud.resetChant();
+    return { selfBuff: selfBuff[0], title: first.name };
+  }
+
   const analysis = named
     ? basicAnalysis(named, {
         damageMultiplier: progression.passives().damage,
@@ -714,6 +833,16 @@ function submitChant(text) {
   state.heldSpell = analysis;
   state.lastSubmittedText = raw;
 
+  /*
+   * Self-buffs are granted by the words, not by a spell entry.
+   *
+   * "tailwind", "hover", "focus" and "ward" have no bolt to fire and no target
+   * to hit — they are instructions to the caster, and a player who speaks one
+   * expects it to take effect on them immediately rather than to appear on the
+   * belt and have to be triggered again. Everything damage-shaped still goes
+   * through the belt, so this does not weaken the "stored first, then fired"
+   * rule; it just recognises that these spells have no "fired" state.
+   */
   hud.registerCast(analysis);
   const info = analysis.elementInfo;
 
@@ -1087,10 +1216,21 @@ function fireHeldSpell() {
   // better range. Resolved fresh each time so a newly bound node applies at
   // once without a reload.
   const bonuses = progression.passives();
-  const damage = Math.round(analysis.damage * bonuses.damage);
+  /*
+   * Focus multiplies the cast. It is applied here rather than baked into the
+   * card's numbers at chant time, because a buff that is captured when you speak
+   * would keep working after it expired — the spell would remember being cast
+   * under it. Resolving at the moment of firing means the buff covers exactly
+   * the seconds it says it does.
+   */
+  const damage = Math.round(analysis.damage * bonuses.damage * playerBuffs.powerScale());
 
-  // Mana cost scales with how much power the chant actually carried.
-  const manaCost = Math.max(1, Math.round((8 + power * 7) * bonuses.manaCost));
+  // Mana cost scales with how much power the chant actually carried, plus any
+  // Shock still ringing in your nerves.
+  const manaCost = Math.max(
+    1,
+    Math.round((8 + power * 7) * bonuses.manaCost * (1 + playerStatus.manaTax())),
+  );
   if (!hud.vitals.spendMana(manaCost)) {
     hud.toast('Not enough mana — let it recover', 'warn', 1300);
     audio.deny();
@@ -1207,8 +1347,11 @@ function fireAbility(analysis) {
     return false;
   }
 
-  const damage = Math.round(analysis.damage * bonuses.damage);
-  const manaCost = Math.max(1, Math.round(spell.mana * bonuses.manaCost));
+  const damage = Math.round(analysis.damage * bonuses.damage * playerBuffs.powerScale());
+  const manaCost = Math.max(
+    1,
+    Math.round(spell.mana * bonuses.manaCost * (1 + playerStatus.manaTax())),
+  );
   if (!hud.vitals.spendMana(manaCost)) {
     hud.toast('Not enough mana — let it recover', 'warn', 1300);
     audio.deny();
@@ -1965,6 +2108,60 @@ function animate() {
   player.enabled = !hud.typing && !state.paused && state.started;
   player.update(dt);
 
+  /*
+   * Status effects tick after movement, so a Chill applied this frame already
+   * affects this frame's step, and the damage a burn deals lands on the same
+   * clock as everything else. A dead player stops ticking — otherwise a burn
+   * could keep dealing damage during the respawn and the health bar would
+   * flicker back down as it refilled.
+   */
+  /*
+   * `state.started` is the flag that actually means "in the arena"; there is no
+   * `state.playing`, and the first version of this block tested one, so the
+   * whole status tick was dead code and nothing ever expired.
+   */
+  if (state.started && !state.duelDead) {
+    const ticked = playerStatus.tick(dt);
+    if (ticked.damage > 0) {
+      /*
+       * Applied as a fraction, not banked into whole points.
+       *
+       * Health is a float and the bar rounds for display, so there is no reason
+       * to accumulate: a first attempt banked `bleedOff` and only paid out once
+       * it reached 1, which meant a single stack of Burn — 4.4 damage spread
+       * over 4 seconds — never landed a point at all and the bar sat still while
+       * the fire ate you. Small sips are also exactly what a DoT should look
+       * like: a slow drain rather than a metronome.
+       */
+      hud.vitals.damage(ticked.damage * playerBuffs.damageTakenScale());
+    }
+    for (const id of ticked.expired) {
+      hud.toast(`${EFFECTS[id].name} faded`, 'info', 900);
+    }
+    playerBuffs.tick(dt);
+  }
+
+  // Enemies carry their own status bags; tick them here so a burn you applied
+  // finishes the job while you reload.
+  // Mirror the simulation into the HUD once per frame. Cheap when nothing is
+  // running, because `setEffects` only touches the DOM when the set changes.
+  hud.setEffects(playerStatus.list(), playerBuffs.list());
+
+  for (const d of dummies.list) {
+    if (!d.status) continue;
+    const ticked = d.status.tick(dt);
+    if (ticked.damage > 0 && d.alive) {
+      const dealt = Math.floor(ticked.damage);
+      if (dealt > 0) {
+        d.hp = Math.max(0, d.hp - dealt);
+        if (d.hp <= 0) {
+          d.alive = false;
+          if (d.onDeath) d.onDeath();
+        }
+      }
+    }
+  }
+
   // Body follows the player. In first person the camera sits *inside* the head,
   // so rendering the model would fill the screen with the inside of a hood.
   // The body exists to cast a shadow (and to own the wand arm in third person),
@@ -2176,6 +2373,15 @@ window.__mageArena = {
   character,
   cover,
   training,
+  // Status effect handles, so a probe (and the console) can see exactly what is
+  // running on the player and on any dummy without reading private state.
+  playerStatus,
+  playerBuffs,
+  // Exposed so a probe (or the console) can drive a chant end to end without
+  // synthesising a keyboard release event.
+  submitChant,
+  effectsFor,
+  buffsFor,
   spellbook: () => spellbook,
   refreshSpellbook,
   abilityAnalysis,

@@ -44,6 +44,19 @@
           </div>
         </div>
 
+        <!--
+          Status effects and self-buffs.
+
+          Two rows rather than one because they read differently: a debuff is a
+          warning that fades, a buff is a countdown you are spending. Both show
+          the remaining fraction as a bar, because "how long have I got" is the
+          only question a timer can answer.
+        -->
+        <div id="effect-strip" aria-hidden="true" aria-label="Active effects">
+          <div id="effect-debuffs" class="fx-row"></div>
+          <div id="effect-buffs" class="fx-row"></div>
+        </div>
+
         <!-- ============================== HUD ============================== -->
         <!--
           The duel strip: the other mage's health, the round clock and the

@@ -234,6 +234,149 @@ export function circleCast(x, z, dx, dz, radius) {
 }
 
 /**
+ * Height-aware swept collision.
+ *
+ * `circleCast` answers "did this move cross stone", which is the right question
+ * for something standing on the ground and the wrong one for something with a
+ * vertical position. A player at the apex of a jump is 1.17 m up, which clears
+ * every waist-high wall in the arena — but the ground-plane cast blocked them
+ * anyway, so low cover could not be jumped and the arena had no verticality on
+ * foot. Worse, the player controller's own comment claimed jumping over a low
+ * wall worked, which meant nobody had checked.
+ *
+ * The body is treated as a capsule from `feet` to `feet + height`, and a wall
+ * only blocks if those spans overlap. `feet` is the caller's foot height, so a
+ * jump that lifts the feet above the wall's top passes over it.
+ *
+ * @returns {{ t, nx, nz, wall } | null}
+ */
+export function circleCastAt(x, z, dx, dz, radius, feet, height) {
+  const head = feet + height;
+  let best = null;
+  const consider = (t, nx, nz, wall) => {
+    if (t < 0 || t > 1) return;
+    if (!best || t < best.t) best = { t, nx, nz, wall };
+  };
+
+  for (const wall of COVER) {
+    const ground = groundHeight(wall.x, wall.z);
+    if (feet >= ground + wall.h) continue; // entirely above the stone
+    if (head <= ground) continue; // entirely under a raised lintel
+    const c = Math.cos(-wall.rot);
+    const s = Math.sin(-wall.rot);
+    const px = (x - wall.x) * c - (z - wall.z) * s;
+    const pz = (x - wall.x) * s + (z - wall.z) * c;
+    const mx = dx * c - dz * s;
+    const mz = dx * s + dz * c;
+    const hw = wall.w / 2 + radius;
+    const hd = wall.d / 2 + radius;
+    const axis = (dist, delta, half) => {
+      if (Math.abs(delta) < 1e-9) return Math.abs(dist) <= half ? [-Infinity, Infinity] : null;
+      const t1 = (-half - dist) / delta;
+      const t2 = (half - dist) / delta;
+      return [Math.min(t1, t2), Math.max(t1, t2)];
+    };
+    const tx = axis(px, mx, hw);
+    const tz = axis(pz, mz, hd);
+    if (!tx || !tz) continue;
+    const tIn = Math.max(tx[0], tz[0]);
+    const tOut = Math.min(tx[1], tz[1]);
+    if (tIn > tOut || tIn > 1 || tOut < 0) continue;
+    if (tIn < 0) {
+      consider(0, 0, 0, wall);
+      continue;
+    }
+    let nx = 0;
+    let nz = 0;
+    if (tx[0] > tz[0]) nx = mx > 0 ? -1 : 1;
+    else nz = mz > 0 ? -1 : 1;
+    const cw = Math.cos(wall.rot);
+    const sw = Math.sin(wall.rot);
+    consider(tIn, nx * cw - nz * sw, nx * sw + nz * cw, wall);
+  }
+
+  for (const pillar of PILLARS) {
+    // Pillars run from the ground up, so only their top matters.
+    const ground = groundHeight(pillar.x, pillar.z);
+    if (feet >= ground + pillar.height) continue;
+    const reach = Math.max(pillar.radius, pillar.capRadius) + radius;
+    const ox = x - pillar.x;
+    const oz = z - pillar.z;
+    const a = dx * dx + dz * dz;
+    const b = 2 * (ox * dx + oz * dz);
+    const cc = ox * ox + oz * oz - reach * reach;
+    if (a < 1e-12) {
+      if (cc <= 0) consider(0, 0, 0, pillar);
+      continue;
+    }
+    const disc = b * b - 4 * a * cc;
+    if (disc < 0) continue;
+    const sq = Math.sqrt(disc);
+    const t0 = (-b - sq) / (2 * a);
+    const t1 = (-b + sq) / (2 * a);
+    if (t0 > 1 || t1 < 0) continue;
+    if (t0 < 0) {
+      consider(0, 0, 0, pillar);
+      continue;
+    }
+    const hx = ox + dx * t0;
+    const hz = oz + dz * t0;
+    const len = Math.hypot(hx, hz) || 1;
+    consider(t0, hx / len, hz / len, pillar);
+  }
+
+  return best;
+}
+
+/**
+ * Height-aware push-out, the companion to `circleCastAt`.
+ */
+export function depenetrateAt(x, z, radius, feet, height) {
+  const head = feet + height;
+  const solidBox = (wall) => {
+    const ground = groundHeight(wall.x, wall.z);
+    return feet < ground + wall.h && head > ground;
+  };
+  for (const wall of COVER) {
+    if (!solidBox(wall)) continue;
+    const c = Math.cos(-wall.rot);
+    const s = Math.sin(-wall.rot);
+    const lx = (x - wall.x) * c - (z - wall.z) * s;
+    const lz = (x - wall.x) * s + (z - wall.z) * c;
+    const hw = wall.w / 2 + radius;
+    const hd = wall.d / 2 + radius;
+    const ox = hw - Math.abs(lx);
+    const oz = hd - Math.abs(lz);
+    if (ox <= 0 || oz <= 0) continue;
+    if (ox < oz) {
+      const push = ox * Math.sign(lx || 1);
+      x += push * Math.cos(wall.rot);
+      z += push * Math.sin(wall.rot);
+    } else {
+      const push = oz * Math.sign(lz || 1);
+      x += -push * Math.sin(wall.rot);
+      z += push * Math.cos(wall.rot);
+    }
+  }
+  for (const pillar of PILLARS) {
+    const ground = groundHeight(pillar.x, pillar.z);
+    if (feet >= ground + pillar.height) continue;
+    const reach = Math.max(pillar.radius, pillar.capRadius) + radius;
+    const dx = x - pillar.x;
+    const dz = z - pillar.z;
+    const d = Math.hypot(dx, dz);
+    if (d >= reach) continue;
+    if (d < 1e-6) {
+      x = pillar.x + reach;
+      continue;
+    }
+    x = pillar.x + (dx / d) * reach;
+    z = pillar.z + (dz / d) * reach;
+  }
+  return { x, z };
+}
+
+/**
  * Push a circle out of anything it is already inside.
  *
  * `circleCast` only handles movement; a player can still begin a frame
@@ -349,14 +492,24 @@ export function createCover(scene) {
     const mat = makeMat(shade);
 
     const geo = new THREE.BoxGeometry(wall.w, wall.h, wall.d, 1, 1, 1);
-    // Rough the box up a little: straight machined edges look like a debug
-    // collider rather than a wall that has been standing there for a while.
+    /*
+     * Rough the box up a little: straight machined edges look like a debug
+     * collider rather than a wall that has been standing there for a while.
+     *
+     * The jitter only ever eats *into* the box. A symmetric ±2 cm wobble left
+     * the drawn face up to 2 cm proud of the collider, so you could see stone
+     * where you could still stand — the wall looked like it was letting you
+     * through. Carving inward means the mesh is always inside its own hitbox,
+     * so the stone you can see is stone you can touch, and the worst case is a
+     * 2 cm gap you cannot perceive.
+     */
     const pos = geo.attributes.position;
     const jitter = 0.045;
     for (let v = 0; v < pos.count; v++) {
-      // Leave the shared corners of a face alone so the box stays closed.
-      pos.setX(v, pos.getX(v) + (Math.random() - 0.5) * jitter);
-      pos.setZ(v, pos.getZ(v) + (Math.random() - 0.5) * jitter);
+      const x = pos.getX(v);
+      const z = pos.getZ(v);
+      pos.setX(v, x - Math.sign(x) * Math.random() * jitter);
+      pos.setZ(v, z - Math.sign(z) * Math.random() * jitter);
     }
     geo.computeVertexNormals();
 
@@ -392,7 +545,9 @@ export function createCover(scene) {
     segmentHit,
     blockedAtHeight,
     circleCast,
+    circleCastAt,
     depenetrate,
+    depenetrateAt,
     /** The pillar colliders, for anything that needs to draw or debug them. */
     pillars: PILLARS,
   };

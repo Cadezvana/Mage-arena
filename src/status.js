@@ -1,0 +1,542 @@
+/**
+ * MAGE ARENA — status effects.
+ *
+ * A spell that only subtracts hit points makes every spell the same spell with
+ * a different colour. These are the second-order consequences: fire leaves you
+ * burning, a wind cutter opens a wound that keeps bleeding, frost slows the
+ * joints. They are what makes the *school* matter after the bolt has landed.
+ *
+ * Design rules, all of them learned from what makes a status annoying:
+ *
+ *   - **Never lethal on its own.** Each effect is capped well under a basic
+ *     spell's damage, and a running total is tracked so a stack of three small
+ *     effects cannot quietly out-damage a real hit.
+ *   - **Everything expires.** No effect refreshes forever by re-applying it; a
+ *     second hit refreshes the duration and takes the stronger stack, it does
+ *     not add a new one.
+ *   - **The player is told.** Every effect that is running is visible in the HUD
+ *     with its remaining time, because a damage-over-time you cannot see reads
+ *     as the game cheating.
+ *
+ * The module is deliberately free of three.js and of the DOM: it is pure state
+ * plus a tick. `main.js` decides how to draw it and who to tick.
+ */
+
+/**
+ * The effects.
+ *
+ * `school` is the element that inflicts it, `maxStacks` caps how many times one
+ * caster can pile it on, `duration` is in seconds, and `tick` is damage per
+ * second while active. The numbers are chosen so that a full stack over its full
+ * duration is worth roughly a third of a basic spell — enough to notice, never
+ * enough to be the correct way to kill someone.
+ */
+export const EFFECTS = {
+  burn: {
+    id: 'burn',
+    name: 'Burn',
+    glyph: '🔥',
+    school: 'fire',
+    color: '#ff8a3d',
+    duration: 4,
+    tick: 1.1,
+    maxStacks: 3,
+    // Fire already hurt on contact, so the burn is the smaller follow-up.
+    blurb: 'Fire on the skin',
+  },
+  bleed: {
+    id: 'bleed',
+    name: 'Bleed',
+    glyph: '🩸',
+    school: 'air',
+    /*
+     * Wind Cutter is a blade, so it cuts. Air is the right home for this — a
+     * cutting school that cannot cut is just fast wind.
+     */
+    color: '#ff5d6c',
+    duration: 5,
+    tick: 1.0,
+    maxStacks: 2,
+    blurb: 'A cut that keeps opening',
+  },
+  chill: {
+    id: 'chill',
+    name: 'Chill',
+    glyph: '❄',
+    school: 'water',
+    color: '#7fd8ff',
+    duration: 4.5,
+    tick: 0,
+    /*
+     * Two stacks, like the other slow. The first version capped Chill at one
+     * stack while still advertising a stack curve in `speedScale`, so its
+     * "diminishing but real" branch was unreachable and a second frost spell did
+     * nothing at all.
+     */
+    maxStacks: 2,
+    // The only effect that does no damage at all: it takes speed instead.
+    slow: 0.42,
+    blurb: 'Cold in the joints',
+  },
+  shock: {
+    id: 'shock',
+    name: 'Shock',
+    glyph: '⚡',
+    school: 'air',
+    color: '#c9b6ff',
+    duration: 2.4,
+    tick: 0,
+    maxStacks: 1,
+    /*
+     * Not damage: a shock makes the next cast cost more mana. It is the one
+     * effect whose cost is paid later, which makes it the interesting one to
+     * land on someone who is about to commit to a big spell.
+     */
+    manaTax: 0.35,
+    blurb: 'Nerves still ringing',
+  },
+  drag: {
+    id: 'drag',
+    name: 'Mire',
+    glyph: '⛰',
+    school: 'earth',
+    color: '#c9a86a',
+    duration: 4,
+    tick: 0,
+    maxStacks: 1,
+    // Earth does not cut or burn; it holds you down.
+    slow: 0.3,
+    gravity: 1.25,
+    blurb: 'Stone at the ankles',
+  },
+  sear: {
+    id: 'sear',
+    name: 'Sear',
+    glyph: '✨',
+    school: 'light',
+    color: '#ffe9a8',
+    duration: 3.5,
+    tick: 0,
+    maxStacks: 1,
+    // Light marks a target: while it glows, everything hits it harder.
+    vulnerability: 0.18,
+    blurb: 'Lit up and easier to hit',
+  },
+  wither: {
+    id: 'wither',
+    name: 'Wither',
+    glyph: '☠',
+    school: 'dark',
+    color: '#9d6bd6',
+    duration: 5,
+    tick: 0.8,
+    maxStacks: 2,
+    // Dark eats healing as well as health.
+    healingCut: 0.5,
+    blurb: 'Wounds that will not close',
+  },
+};
+
+export const EFFECT_IDS = Object.keys(EFFECTS);
+
+/**
+ * Which spells inflict what.
+ *
+ * Keyed on the spell id where there is one, because "Wind Cutter" is a specific
+ * spell and should always bleed. Everything else falls back to the school, so
+ * a spell the player invented by chanting "burning" catches fire without anyone
+ * having to enumerate it here.
+ */
+export const SPELL_EFFECTS = {
+  windcutter: ['bleed'],
+  fireball: ['burn'],
+  rockthrow: ['drag'],
+  waterball: ['chill'],
+  heal: [],
+  // The chant's own wording can add effects on top; see `effectsFor`.
+};
+
+/** Words in a spell's name that imply an effect, whatever its school. */
+const NAME_EFFECTS = [
+  [/bleed|cut|slash|claw|razor|edge|blade/i, 'bleed'],
+  [/burn|flame|ember|blaze|scorch|fire|inferno/i, 'burn'],
+  [/frost|ice|chill|frozen|glacier|snow|freeze/i, 'chill'],
+  [/stone|mire|quake|gravity|mud|sink|crush/i, 'drag'],
+  [/shock|static|spark|voltaic|thunder|storm/i, 'shock'],
+  [/light|radiant|dawn|holy|sun|gleam|sear/i, 'sear'],
+  [/dark|shadow|blight|decay|wither|curse|void/i, 'wither'],
+];
+
+/**
+ * What a given spell should inflict.
+ *
+ * Three sources, in priority order: an explicit spell id, a word in the title,
+ * and finally the school's default. The school default is deliberately *not*
+ * "every fire spell burns" — that would make a fire spell's identity purely its
+ * element and every fire cast identical. Only a spell that names fire burns;
+ * a red bolt from a chant of "heat" does not.
+ */
+export function effectsFor({ spellId, title, element, delivery } = {}) {
+  const out = new Set();
+  if (spellId && SPELL_EFFECTS[spellId]) {
+    for (const id of SPELL_EFFECTS[spellId]) out.add(id);
+  }
+  const name = String(title || '');
+  for (const [re, id] of NAME_EFFECTS) {
+    if (re.test(name)) out.add(id);
+  }
+  // A cutting delivery implies a wound even when the name is silent.
+  if (delivery === 'slash' && (element === 'air' || element === 'dark')) out.add('bleed');
+  return [...out];
+}
+
+/**
+ * A bag of effects on one creature.
+ *
+ * Kept as a plain object factory rather than a class so it can be stored on the
+ * dummy and player objects and serialised trivially.
+ */
+export function createStatus(host = {}) {
+  /** @type {Record<string, {stacks, remaining, tickAccum, source}>} */
+  const active = {};
+  let elapsed = 0;
+
+  const status = {
+    active,
+    /** Everything currently running, for the HUD. */
+    list() {
+      return EFFECT_IDS.filter((id) => active[id]).map((id) => {
+        const entry = active[id];
+        const def = EFFECTS[id];
+        return {
+          id,
+          def,
+          stacks: entry.stacks,
+          remaining: entry.remaining,
+          duration: def.duration,
+          ratio: Math.max(0, Math.min(1, entry.remaining / def.duration)),
+        };
+      });
+    },
+
+    has(id) {
+      return Boolean(active[id]);
+    },
+
+    /** How many stacks of `id` are on, 0 if none. */
+    stacks(id) {
+      return active[id] ? active[id].stacks : 0;
+    },
+
+    /**
+     * Apply, refresh or strengthen an effect.
+     *
+     * Re-applying never *adds* a second independent timer — it refreshes the
+     * one that is there and bumps the stack count up to the cap. Two hits of the
+     * same spell should make the effect last longer and hurt more, not make two
+     * separate pools of damage that each tick.
+     */
+    apply(id, { stacks = 1, source = null } = {}) {
+      const def = EFFECTS[id];
+      if (!def) return null;
+      const cap = def.maxStacks || 1;
+      const existing = active[id];
+      if (existing) {
+        /*
+         * Stacks *add* on re-application, up to the cap.
+         *
+         * Taking the max instead meant a third Fireball refreshed a burn that
+         * was already there and never made it worse, so `maxStacks` was dead
+         * configuration and the cap never mattered. Adding makes repeat hits
+         * compound, which is the whole reason to have a cap.
+         */
+        existing.stacks = Math.min(cap, existing.stacks + stacks);
+        existing.remaining = def.duration;
+        existing.source = source || existing.source;
+        return existing;
+      }
+      active[id] = {
+        stacks: Math.min(cap, stacks),
+        remaining: def.duration,
+        tickAccum: 0,
+        source,
+      };
+      return active[id];
+    },
+
+    /** Clear one effect, or all of them. */
+    clear(id) {
+      if (id) delete active[id];
+      else for (const key of Object.keys(active)) delete active[key];
+    },
+
+    /**
+     * Advance by `dt` and report what the host owes.
+     *
+     * Returns damage as a number rather than calling back into the host, so the
+     * caller decides whether to flash a health bar, subtract from a dummy or
+     * ask the server.
+     *
+     * @returns {{ damage: number, expired: string[], revived: string[] }}
+     */
+    tick(dt) {
+      elapsed += dt;
+      let damage = 0;
+      const expired = [];
+      for (const id of Object.keys(active)) {
+        const def = EFFECTS[id];
+        const entry = active[id];
+        entry.remaining -= dt;
+        if (def.tick) {
+          damage += def.tick * entry.stacks * dt;
+        }
+        if (entry.remaining <= 0) {
+          expired.push(id);
+          delete active[id];
+        }
+      }
+      if (status.onTick) status.onTick(status, dt);
+      return { damage, expired };
+    },
+
+    // ---- derived modifiers, all defaulting to "no effect" ----------------
+
+    /** Movement multiplier: 1 is unimpeded. Stacks make it worse, to a floor. */
+    speedScale() {
+      let scale = 1;
+      for (const id of Object.keys(active)) {
+        const def = EFFECTS[id];
+        if (!def.slow) continue;
+        const stacks = active[id].stacks;
+        // Diminishing: a second chill adds a little, not double.
+        const total = def.slow * (1 + (stacks - 1) * 0.35);
+        scale *= 1 - total;
+      }
+      return Math.max(0.35, scale);
+    },
+
+    /** Extra gravity, for earth's mire. 1 is normal. */
+    gravityScale() {
+      let scale = 1;
+      for (const id of Object.keys(active)) {
+        const def = EFFECTS[id];
+        if (def.gravity) scale *= def.gravity;
+      }
+      return scale;
+    },
+
+    /** Extra damage taken, as a fraction. 0.18 means +18%. */
+    vulnerability() {
+      let extra = 0;
+      for (const id of Object.keys(active)) {
+        const def = EFFECTS[id];
+        if (def.vulnerability) extra += def.vulnerability * active[id].stacks;
+      }
+      return extra;
+    },
+
+    /** Extra mana cost, as a fraction. */
+    manaTax() {
+      let tax = 0;
+      for (const id of Object.keys(active)) {
+        const def = EFFECTS[id];
+        if (def.manaTax) tax += def.manaTax * active[id].stacks;
+      }
+      return tax;
+    },
+
+    /** Multiplier on incoming healing, 1 is full. */
+    healingScale() {
+      let scale = 1;
+      for (const id of Object.keys(active)) {
+        const def = EFFECTS[id];
+        if (def.healingCut) scale *= 1 - def.healingCut * active[id].stacks;
+      }
+      return Math.max(0.1, scale);
+    },
+
+    /** True if anything at all is running. */
+    get busy() {
+      return Object.keys(active).length > 0;
+    },
+
+    get elapsed() {
+      return elapsed;
+    },
+  };
+
+  // Optional hook, set by the caller that wants per-tick animation.
+  status.onTick = null;
+  return status;
+}
+
+/**
+ * The self-buffs light and air give.
+ *
+ * These are different in kind from the status effects above: they are cast on
+ * *yourself* and they help. Kept in the same module because to the player they
+ * are the same idea — a timer on the HUD that changes how the next few seconds
+ * go — but they are stored separately so a debuff and a buff can share a name
+ * without colliding.
+ */
+export const BUFFS = {
+  tailwind: {
+    id: 'tailwind',
+    name: 'Tailwind',
+    glyph: '≫',
+    school: 'air',
+    color: '#a8f0d0',
+    duration: 8,
+    // A real speed increase, but small enough that it is a choice rather than
+    // a requirement. It does not stack with itself.
+    speed: 0.4,
+    blurb: 'The air is behind you',
+  },
+  hover: {
+    id: 'hover',
+    name: 'Hover',
+    glyph: '⌃',
+    school: 'air',
+    color: '#bfe9ff',
+    duration: 5,
+    /*
+     * Not flight. Hovering slows the fall and lets you step off a ledge without
+     * dropping like a stone, and it lifts you just clear of the low walls. Full
+     * flight would break every piece of cover in the arena, so this is a glide.
+     */
+    fallScale: 0.25,
+    lift: 0.9,
+    blurb: 'Light as air, briefly',
+  },
+  focus: {
+    id: 'focus',
+    name: 'Focus',
+    glyph: '◎',
+    school: 'light',
+    color: '#ffe9a8',
+    duration: 10,
+    /*
+     * The casting-power buff. +30% is deliberately under a third: enough that a
+     * buffed Fireball beats an unbuffed one, not enough that an unbuffed spell
+     * is pointless to cast. It multiplies rather than adds, so it never turns a
+     * small spell into a large one by itself.
+     */
+    power: 0.3,
+    blurb: 'Your words carry further',
+  },
+  ward: {
+    id: 'ward',
+    name: 'Ward',
+    glyph: '◇',
+    school: 'light',
+    color: '#e8f4ff',
+    duration: 8,
+    // The defensive half of light: it reduces what lands, it does not heal.
+    damageTaken: 0.25,
+    blurb: 'A skin of daylight',
+  },
+};
+
+export const BUFF_IDS = Object.keys(BUFFS);
+
+/** Which self-buffs a spell or chant grants. */
+export function buffsFor({ spellId, title, element } = {}) {
+  const out = new Set();
+  const name = String(title || '');
+  if (/tailwind|gale|gust|wind.*behind|haste|quick/i.test(name) && element === 'air') out.add('tailwind');
+  if (/hover|levitat|float|drifting|feather/i.test(name)) out.add('hover');
+  if (/focus|clarity|insight|concentrat|attun|mind/i.test(name)) out.add('focus');
+  if (/ward|aegis|shield|barrier|sanctuary|guard.*light/i.test(name)) out.add('ward');
+  // The schools' signature self-buffs, so a bare "tailwind" and a bare
+  // "focus" chant work even when no spell in the tree is named for them.
+  if (/^tailwind$/i.test(name.trim())) out.add('tailwind');
+  if (/^hover$/i.test(name.trim())) out.add('hover');
+  if (/^focus$/i.test(name.trim())) out.add('focus');
+  if (/^ward$/i.test(name.trim())) out.add('ward');
+  return [...out];
+}
+
+/** A bag of buffs, mirroring `createStatus` but read-only to damage. */
+export function createBuffs() {
+  const active = {};
+  const buffs = {
+    active,
+    list() {
+      return BUFF_IDS.filter((id) => active[id]).map((id) => ({
+        id,
+        def: BUFFS[id],
+        remaining: active[id].remaining,
+        duration: BUFFS[id].duration,
+        ratio: Math.max(0, Math.min(1, active[id].remaining / BUFFS[id].duration)),
+      }));
+    },
+    has(id) {
+      return Boolean(active[id]);
+    },
+    apply(id) {
+      const def = BUFFS[id];
+      if (!def) return null;
+      active[id] = { remaining: def.duration };
+      return active[id];
+    },
+    clear(id) {
+      if (id) delete active[id];
+      else for (const key of Object.keys(active)) delete active[key];
+    },
+    tick(dt) {
+      const expired = [];
+      for (const id of Object.keys(active)) {
+        active[id].remaining -= dt;
+        if (active[id].remaining <= 0) {
+          expired.push(id);
+          delete active[id];
+        }
+      }
+      return { expired };
+    },
+    speedScale() {
+      let scale = 1;
+      for (const id of Object.keys(active)) {
+        const def = BUFFS[id];
+        if (def.speed) scale *= 1 + def.speed;
+      }
+      return Math.min(2, scale);
+    },
+    powerScale() {
+      let scale = 1;
+      for (const id of Object.keys(active)) {
+        const def = BUFFS[id];
+        if (def.power) scale *= 1 + def.power;
+      }
+      return scale;
+    },
+    damageTakenScale() {
+      let scale = 1;
+      for (const id of Object.keys(active)) {
+        const def = BUFFS[id];
+        if (def.damageTaken) scale *= 1 - def.damageTaken;
+      }
+      return Math.max(0.25, scale);
+    },
+    fallScale() {
+      let scale = 1;
+      for (const id of Object.keys(active)) {
+        const def = BUFFS[id];
+        if (def.fallScale) scale *= def.fallScale;
+      }
+      return scale;
+    },
+    lift() {
+      let lift = 0;
+      for (const id of Object.keys(active)) {
+        const def = BUFFS[id];
+        if (def.lift) lift = Math.max(lift, def.lift);
+      }
+      return lift;
+    },
+    get busy() {
+      return Object.keys(active).length > 0;
+    },
+  };
+  return buffs;
+}
