@@ -1,0 +1,194 @@
+/**
+ * MAGE ARENA — the five basic spells.
+ *
+ * These are the spells every mage knows from the first moment of the game, with
+ * no skill point spent and no node bound. They are deliberately simple and
+ * readable: one damage number, one mana cost, one cooldown. Everything the skill
+ * tree unlocks sits on top of them rather than replacing them, so a brand-new
+ * player always has a full kit that works.
+ *
+ * They are cast either by naming them in a chant ("I cast fireball") or by
+ * pressing Q, E or R for the first three. Healing is the exception: it is a
+ * self-buff, so it has no projectile and grants regeneration instead.
+ */
+import { ELEMENT_INFO } from './magic.js';
+
+/**
+ * `kind: 'bolt'` spells fly from the wand and detonate.
+ * `kind: 'regen'` spells apply health over time and never leave the hand.
+ */
+export const BASIC_SPELLS = [
+  {
+    id: 'fireball',
+    name: 'Fireball',
+    element: 'fire',
+    kind: 'bolt',
+    // The words that summon it by name in a chant.
+    words: ['fireball', 'fire ball'],
+    damage: 34,
+    mana: 8,
+    cooldown: 1.1,
+    speed: 34,
+    power: 1.9,
+    blurb: 'A sphere of flame that bursts where it lands.',
+    detail: 'Reliable mid-range damage with a small splash. The default answer to everything.',
+    status: 'burn',
+  },
+  {
+    id: 'waterball',
+    name: 'Water Ball',
+    element: 'water',
+    kind: 'bolt',
+    words: ['waterball', 'water ball', 'water orb'],
+    damage: 28,
+    mana: 7,
+    cooldown: 1.0,
+    speed: 32,
+    power: 1.8,
+    blurb: 'A compact orb of pressurised water.',
+    detail: 'Slightly cheaper than fire, with a wider splash that soaks a group.',
+    status: 'soak',
+  },
+  {
+    id: 'rockthrow',
+    name: 'Rock Throw',
+    element: 'earth',
+    kind: 'bolt',
+    words: ['rock throw', 'rockthrow', 'throw rock', 'stone throw'],
+    damage: 42,
+    mana: 10,
+    cooldown: 1.6,
+    speed: 27,
+    power: 2.0,
+    blurb: 'A heavy stone hurled hard enough to stagger.',
+    detail: 'The heaviest and slowest of the bolts. Big single-target damage for a fair mana price.',
+    status: 'stagger',
+  },
+  {
+    id: 'windcutter',
+    name: 'Wind Cutter',
+    element: 'air',
+    kind: 'bolt',
+    words: ['wind cutter', 'windcutter', 'cutter', 'wind blade'],
+    damage: 22,
+    mana: 6,
+    cooldown: 0.7,
+    speed: 42,
+    power: 1.7,
+    blurb: 'A thin blade of compressed air, thrown flat and fast.',
+    detail: 'The fastest and cheapest bolt. Low damage each, but it fires almost as often as you can click.',
+    status: 'bleed',
+  },
+  {
+    id: 'heal',
+    name: 'Heal',
+    element: 'light',
+    kind: 'regen',
+    words: ['heal', 'healing', 'mend', 'regenerate'],
+    damage: 0,
+    mana: 20,
+    cooldown: 6,
+    // 30 health spread evenly across the duration.
+    healTotal: 30,
+    healDuration: 5,
+    power: 1.5,
+    blurb: 'A slow warmth that knits the body shut over five seconds.',
+    detail: 'Restores 30 health in even ticks. Interrupting it does not refund the mana, so cast it where you are safe.',
+    status: 'regeneration 30 over 5s',
+  },
+];
+
+/** Look up a basic spell by its id. */
+export function basicById(id) {
+  return BASIC_SPELLS.find((s) => s.id === id) || null;
+}
+
+/**
+ * Pick the basic spell a chant is asking for by name, or null.
+ *
+ * Longer phrases are tested first so "water ball" is not read as a stray
+ * "water" before its own two-word name gets a chance.
+ */
+export function basicForChant(text) {
+  const haystack = String(text || '').toLowerCase().replace(/[^a-z\s]/g, ' ');
+  const flat = haystack.replace(/\s+/g, ' ').trim();
+  if (!flat) return null;
+
+  const candidates = [];
+  for (const spell of BASIC_SPELLS) {
+    for (const word of spell.words) {
+      candidates.push({ spell, word });
+    }
+  }
+  candidates.sort((a, b) => b.word.length - a.word.length);
+
+  for (const { spell, word } of candidates) {
+    // Word-boundary match, so "healing" does not fire on "wheel" and
+    // "rock throw" does not fire on "rockthrown".
+    const re = new RegExp(`(^|\\s)${word.replace(/ /g, '\\s+')}(\\s|$)`);
+    if (re.test(flat)) return spell;
+  }
+  return null;
+}
+
+/**
+ * A regeneration effect: `total` health paid out evenly across `duration`.
+ *
+ * Kept as pure state plus a stepper rather than inline in the game loop, so the
+ * "30 health over 5 seconds" promise can be proved exactly in a unit test — and
+ * so a long frame cannot accidentally pay out more or less than 30.
+ */
+export function createRegen(total, duration) {
+  return { total, remaining: total, duration, elapsed: 0 };
+}
+
+/**
+ * Advance a regeneration by `seconds`, returning the health to add.
+ *
+ * The budget is decremented as it is spent, so the sum over the whole effect is
+ * exactly `total` even with uneven frames. Returns 0 once it has run dry.
+ */
+export function stepRegen(regen, seconds) {
+  if (!regen || regen.remaining <= 0 || seconds <= 0) return 0;
+  const perSecond = regen.duration > 0 ? regen.total / regen.duration : regen.total;
+  const budget = Math.min(regen.remaining, perSecond * seconds);
+  regen.remaining -= budget;
+  regen.elapsed += seconds;
+  return budget;
+}
+
+/** True once a regeneration has paid out everything it owes. */
+export function regenDone(regen) {
+  if (!regen) return true;
+  return regen.remaining <= 0.0001 || regen.elapsed >= regen.duration;
+}
+
+/**
+ * Turn a basic spell into the analysis shape the rest of the game expects.
+ *
+ * The spell system and HUD both speak `analysis`, so a basic spell is dressed
+ * as one rather than teaching every caller about a second shape.
+ */
+export function basicAnalysis(spell, { damageMultiplier = 1 } = {}) {
+  if (!spell) return null;
+  const info = ELEMENT_INFO[spell.element] || ELEMENT_INFO.arcane;
+  const damage = Math.round(spell.damage * damageMultiplier);
+  return {
+    basic: true,
+    basicId: spell.id,
+    kind: spell.kind,
+    title: spell.name,
+    element: spell.element,
+    elementInfo: info,
+    power: spell.power,
+    charge: 0.5,
+    damage,
+    tier: 'Cantrip',
+    wordCount: 1,
+    rhymePairs: 0,
+    healTotal: spell.healTotal || 0,
+    healDuration: spell.healDuration || 0,
+    manaCost: spell.mana,
+    cooldown: spell.cooldown,
+  };
+}

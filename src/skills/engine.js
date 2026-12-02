@@ -122,7 +122,7 @@ export function masteryTotalCost(level) {
 export const MAX_LEVEL = 30;
 
 /** Skill points handed out for reaching the character level 1. */
-export const STARTING_SKILL_POINTS = 10;
+export const STARTING_SKILL_POINTS = 5;
 
 /** XP needed to step from `level` to `level + 1`. */
 export function levelStepCost(level) {
@@ -139,7 +139,7 @@ export function levelTotalCost(level) {
 /**
  * Skill points granted *by* reaching `level`.
  *
- * Level 1 pays the opening purse of 10. After that the pace tightens as you
+ * Level 1 pays the opening purse of 5. After that the pace tightens as you
  * climb — early levels come fast and buy real decisions, later ones are worth
  * more because the abilities they unlock cost more.
  */

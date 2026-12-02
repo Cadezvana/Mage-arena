@@ -680,11 +680,11 @@ test('a gesture with no recorded travel still selects', () => {
 // Character level
 // ---------------------------------------------------------------------------
 
-test('a new character starts at level 1 with ten skill points', () => {
+test('a new character starts at level 1 with five skill points', () => {
   const prog = createProgression({ tree: TREE });
   assert.equal(prog.level, 1);
   assert.equal(prog.points, STARTING_SKILL_POINTS);
-  assert.equal(STARTING_SKILL_POINTS, 10);
+  assert.equal(STARTING_SKILL_POINTS, 5);
   const lp = prog.levelProgress();
   assert.equal(lp.level, 1);
   assert.equal(lp.into, 0);
@@ -763,13 +763,13 @@ test('character level gates the higher tiers', () => {
 
 test('level points are spendable on the tree', () => {
   const prog = createProgression({ tree: TREE });
-  // Level 1 hands out ten points, which must actually buy real nodes.
-  assert.equal(prog.points, 10);
+  // Level 1 hands out five points, which must actually buy real nodes.
+  assert.equal(prog.points, 5);
   let bound = 0;
   for (const id of ['fire-spark', 'water-water-bolt', 'earth-stone-skin', 'air-gust']) {
     if (prog.unlock(id).ok) bound++;
   }
-  assert.ok(bound >= 3, `ten points should buy real basics, bound ${bound}`);
+  assert.ok(bound >= 2, `five points should buy real basics, bound ${bound}`);
   assert.ok(prog.points >= 0, 'the purse must never go negative');
 });
 

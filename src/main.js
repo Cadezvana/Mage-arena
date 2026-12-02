@@ -27,6 +27,15 @@ import { createWand } from './wand.js';
 import { buildCharacter } from './character.js';
 import { analyzeChant, ELEMENT_INFO } from './magic.js';
 import { createSlots, slotForKey } from './slots.js';
+import { createShield, damageMultiplier } from './shield.js';
+import {
+  BASIC_SPELLS,
+  basicAnalysis,
+  basicForChant,
+  createRegen,
+  stepRegen,
+  regenDone,
+} from './basics.js';
 
 // ---------------------------------------------------------------------------
 // Renderer / scene
@@ -93,7 +102,14 @@ const skillTree = createSkillTreeUi({
   },
 });
 
-/** Mirror progression into the small always-visible counters. */
+/**
+ * Mirror progression into the small always-visible counters.
+ *
+ * This is called from every place that can change the purse, and once at boot
+ * (below). It was never called at startup, so the title page showed whatever
+ * number happened to be hardcoded in the HTML — which read as six points no
+ * matter what the save actually held.
+ */
 function syncSkillCounters() {
   const pausePoints = document.getElementById('pause-points');
   if (pausePoints) pausePoints.textContent = String(progression.points);
@@ -123,6 +139,7 @@ player.handlers.onStep = (sprinting) => audio.step(sprinting);
 const dummies = createDummies(scene);
 const spells = createSpellSystem(scene, { getTargets: () => dummies.list });
 const magicCircle = createMagicCircle(camera);
+const shield = createShield(camera);
 const wand = createWand(camera);
 
 // The player's own body. In first person it is hidden from the camera, but it
@@ -156,6 +173,12 @@ const state = {
   shiftDown: false,
   castCooldown: 0,
   time: 0,
+  // Guard: held with F, halves incoming damage while it is raised.
+  shieldHeld: false,
+  // Heal: a regeneration effect that pays out over time rather than at once.
+  regen: null,
+  // Basic spells own their own cooldowns so each has its own rhythm.
+  basicCooldowns: {},
 };
 
 // ---------------------------------------------------------------------------
@@ -237,7 +260,29 @@ function recallSlot(index) {
     return;
   }
 
-  const analysis = analyzeChant(card.text);
+  /*
+   * A card that came from a basic spell is rebuilt from that spell, so it keeps
+   * its own damage and mana rather than being re-read as chant poetry.
+   */
+  let analysis;
+  if (card.basicId) {
+    const spell = BASIC_SPELLS.find((sp) => sp.id === card.basicId);
+    if (spell && spell.kind === 'regen') {
+      // Healing cards resolve on recall: there is nothing to hold and aim.
+      if (castBasic(spell)) {
+        activeSlot = index;
+        slots.take(index);
+        activeSlot = -1;
+        refreshBelt();
+        hud.toast(`${spell.name} — regeneration begun`, spell.element, 1500);
+      }
+      return;
+    }
+    const shaped = spell ? basicAnalysis(spell, { damageMultiplier: progression.passives().damage }) : null;
+    analysis = shaped || analyzeChant(card.text);
+  } else {
+    analysis = analyzeChant(card.text);
+  }
   // Fall back to the stored numbers if the words no longer parse (a data edit
   // between sessions), so a card is never dead weight.
   if (!analysis.wordCount || analysis.element === 'arcane') {
@@ -274,6 +319,37 @@ function submitChant(text, { auto = false } = {}) {
     audio.deny();
     return null;
   }
+  /*
+   * Naming one of the five basic spells summons it by name, even if the words
+   * around it carry no elemental weight. "I cast fireball" should fire a
+   * fireball rather than being refused for lacking poetic fire vocabulary.
+   */
+  const named = basicForChant(text);
+  if (named) {
+    const basic = basicAnalysis(named, { damageMultiplier: progression.passives().damage });
+    if (named.kind === 'regen') {
+      // Healing is a self-buff: it resolves immediately instead of being held.
+      const ok = castBasic(named);
+      if (!ok) return null;
+      hud.registerCast({ power: named.power });
+      hud.setTyping(false);
+      document.exitPointerLock?.();
+      hud.toast(`${named.name} — regeneration begun`, named.element, 1600);
+      fileSpell(basic, text);
+      return basic;
+    }
+    state.heldSpell = basic;
+    state.lastSubmittedText = text;
+    hud.registerCast(basic);
+    hud.setTyping(false);
+    document.exitPointerLock?.();
+    showPreview(basic);
+    hud.setHeldSpell(basic);
+    hud.toast(`${basic.title} held — left-click to cast`, basic.element, 1600);
+    fileSpell(basic, text);
+    return basic;
+  }
+
   if (!analysis.element || analysis.element === 'arcane') {
     hud.toast('No element found — name a force: fire, water, air or earth', 'warn', 2400);
     audio.deny();
@@ -322,6 +398,29 @@ function fireHeldSpell() {
     hud.toast('No spell held — hold Shift to chant', 'warn', 1300);
     state.castCooldown = 0.3;
     return;
+  }
+
+  /*
+   * A held basic spell fires through its own path, so it keeps its own damage,
+   * mana and cooldown rather than being run through the chant maths.
+   */
+  if (analysis.basic) {
+    const spell = BASIC_SPELLS.find((sp) => sp.id === analysis.basicId);
+    if (spell) {
+      const fired = castBasic(spell);
+      if (!fired) return;
+      if (activeSlot >= 0) {
+        slots.take(activeSlot);
+        activeSlot = -1;
+      }
+      state.heldSpell = null;
+      state.castCooldown = FIRE_COOLDOWN;
+      hud.setHeldSpell(null);
+      hud.resetChant();
+      refreshBelt();
+      showPreview(analyzeChant(''));
+      return;
+    }
   }
 
   const element = analysis.element === 'arcane' ? 'fire' : analysis.element;
@@ -434,6 +533,134 @@ function fireHeldSpell() {
 }
 
 // ---------------------------------------------------------------------------
+// Basic spells
+// ---------------------------------------------------------------------------
+
+/**
+ * Cast one of the five spells every mage starts with.
+ *
+ * These bypass the chant pipeline entirely: no words, no analysis, no belt. They
+ * are the floor the skill tree is built on, so they must always work, and they
+ * must never be lost by spending a card or cancelling a chant.
+ */
+function castBasic(spell, { quiet = false } = {}) {
+  if (!spell || state.paused || !state.started) return false;
+
+  const now = state.time;
+  const readyAt = state.basicCooldowns[spell.id] || 0;
+  if (now < readyAt) {
+    // Silent for held-down keys; a click on a cooling spell explains itself.
+    if (!quiet) hud.toast(`${spell.name} — ${(readyAt - now).toFixed(1)}s`, 'info', 700);
+    return false;
+  }
+
+  const bonuses = progression.passives();
+  const analysis = basicAnalysis(spell, { damageMultiplier: bonuses.damage });
+  const info = analysis.elementInfo;
+  const manaCost = Math.max(1, Math.round(spell.mana * bonuses.manaCost));
+
+  if (!hud.vitals.spendMana(manaCost)) {
+    hud.toast('Not enough mana — let it recover', 'warn', 1300);
+    audio.deny();
+    return false;
+  }
+
+  state.basicCooldowns[spell.id] = now + spell.cooldown;
+  hud.pulseBasic(spell.id);
+
+  // ------------------------------------------------------------ healing
+  if (spell.kind === 'regen') {
+    // Regeneration is an effect over time, not an instant top-up. A second cast
+    // replaces the first rather than stacking, so it cannot be spammed to full.
+    state.regen = createRegen(spell.healTotal, spell.healDuration);
+    audio.cast(spell.element, spell.power);
+    hud.flashScreen(info.css);
+    hud.toast(`${spell.name} · ${spell.healTotal} health over ${spell.healDuration}s`, spell.element, 1800);
+    magicCircle.burst(0.7);
+    wand.kick(0.5);
+    return true;
+  }
+
+  // ----------------------------------------------------------- projectile
+  const origin = player.getCastOrigin();
+  const direction = player.getAimDirection();
+
+  // The same gentle aim assist the chant path uses, so a bolt goes where the
+  // crosshair is pointing rather than straight past a near target.
+  let bestScore = Infinity;
+  let bestTarget = null;
+  for (const d of dummies.list) {
+    if (!d.alive) continue;
+    const center = d.position.clone().setY(d.position.y + 1.4);
+    const toTarget = center.clone().sub(camera.position);
+    const dist = toTarget.length();
+    if (dist > 90) continue;
+    const angle = toTarget.normalize().angleTo(direction);
+    const maxAngle = Math.atan2(1.15, Math.max(3, dist)) + 0.035;
+    if (angle < maxAngle) {
+      const score = angle * 10 + dist * 0.01;
+      if (score < bestScore) {
+        bestScore = score;
+        bestTarget = d;
+      }
+    }
+  }
+  if (bestTarget) {
+    const aimPoint = bestTarget.position.clone().setY(bestTarget.position.y + 1.35);
+    direction.copy(aimPoint).sub(origin).normalize();
+  }
+
+  spells.cast({
+    element: spell.element,
+    power: spell.power,
+    damage: analysis.damage,
+    origin,
+    direction,
+    speed: spell.speed,
+    title: spell.name,
+    analysis,
+  });
+
+  // Basic spells still earn mastery for their school: the tree should reward
+  // the school you actually play, whether you got there by chanting or not.
+  const beforeLevel = progression.masteryOf(spell.element);
+  const gain = progression.recordCast(spell.element, spell.power);
+  if (gain.character && gain.character.levels > 0) {
+    hud.toast(
+      `Level ${gain.character.level} · +${gain.character.points} skill point${gain.character.points === 1 ? '' : 's'}`,
+      'info',
+      3200,
+    );
+    audio.rhyme();
+  }
+  if (gain.levels > 0) {
+    hud.toast(
+      `${info.name} mastery ${gain.level} · +${gain.points} skill point${gain.points === 1 ? '' : 's'}`,
+      spell.element,
+      2600,
+    );
+    audio.rhyme();
+  } else if (beforeLevel === 0) {
+    hud.toast(`${info.name} path opened — see the Skill Tree`, 'info', 2400);
+  }
+  syncSkillCounters();
+
+  audio.cast(spell.element, spell.power);
+  wand.kick(0.55);
+  player.shakeCamera(0.12);
+  magicCircle.burst(spell.power * 0.45);
+  hud.flashScreen(info.css);
+  return true;
+}
+
+/** The three bolted basics, on Q / E / R. */
+const BASIC_KEYS = {
+  KeyQ: 'fireball',
+  KeyE: 'waterball',
+  KeyR: 'windcutter',
+};
+
+// ---------------------------------------------------------------------------
 // Settings
 // ---------------------------------------------------------------------------
 
@@ -543,6 +770,35 @@ window.addEventListener('keydown', (e) => {
   }
 
   /*
+   * The basic kit. Guarded while composing so these letters can still be typed
+   * into a chant ("quiet fire" must contain a q), and guarded while paused.
+   *
+   *   F  raise the guard (held, not tapped)
+   *   Q  Fireball   E  Water Ball   R  Wind Cutter
+   *   C  Heal
+   */
+  if (!hud.typing && state.started && !state.paused) {
+    if (e.code === 'KeyF') {
+      e.preventDefault();
+      state.shieldHeld = true;
+      return;
+    }
+    if (!e.repeat) {
+      const basicId = BASIC_KEYS[e.code];
+      if (basicId) {
+        e.preventDefault();
+        castBasic(BASIC_SPELLS.find((sp) => sp.id === basicId));
+        return;
+      }
+      if (e.code === 'KeyC') {
+        e.preventDefault();
+        castBasic(BASIC_SPELLS.find((sp) => sp.id === 'heal'));
+        return;
+      }
+    }
+  }
+
+  /*
    * 1 / 2 / 3 raise a stored spell.
    *
    * Guarded while the composer is open, or the digits would be stolen from the
@@ -597,6 +853,22 @@ window.addEventListener('keyup', (e) => {
   if (e.key !== 'Shift' && e.code !== 'ShiftLeft' && e.code !== 'ShiftRight') return;
   releaseShift();
 }, true);
+
+// Lowering the guard. Capture phase for the same reason as Shift: the composer
+// textarea must not be able to swallow the keyup and leave the shield stuck up.
+window.addEventListener(
+  'keyup',
+  (e) => {
+    if (e.code === 'KeyF') state.shieldHeld = false;
+  },
+  true,
+);
+
+// A window that loses focus never delivers the keyup, which would leave the
+// guard raised forever. Drop it whenever focus leaves.
+window.addEventListener('blur', () => {
+  state.shieldHeld = false;
+});
 
 // Fallback: if the keyup is lost (focus changes, window blur), poll the physical
 // key state once gameplay input resumes.
@@ -803,6 +1075,63 @@ function animate() {
   // Dummies
   dummies.update(dt, camera.position, state.time);
 
+  /*
+   * The guard. F is held, so the shield follows the physical key rather than a
+   * toggle — letting go drops it, and losing focus is treated as letting go.
+   * Damage is halved by `damageMultiplier`, which is the single place the 50%
+   * lives; the flare below is only feedback.
+   */
+  const shieldUp = state.shieldHeld && !hud.typing && !state.paused && state.started;
+  shield.update(shieldUp, dt);
+
+  // Keep the guard readout in step with the physical key.
+  if (hud.setGuarding) hud.setGuarding(shieldUp);
+
+  // Cooldown readouts for the basic kit. Cheap DOM writes only when a value
+  // actually changes, so this is safe at any frame rate.
+  const basicStates = {};
+  for (const spell of BASIC_SPELLS) {
+    const readyAt = state.basicCooldowns[spell.id] || 0;
+    const left = readyAt - state.time;
+    if (left > 0) {
+      basicStates[spell.id] = { cooling: true, ratio: left / spell.cooldown };
+    }
+  }
+  hud.renderBasics(basicStates, shieldUp);
+
+  /*
+   * Incoming swings. Every hit passes through the guard multiplier, so the
+   * shield is meaningful without any caller having to know it exists.
+   */
+  for (const hit of dummies.drainHits()) {
+    const taken = hit.damage * damageMultiplier(shield.blocking);
+    hud.vitals.damage(taken);
+    if (shield.blocking) {
+      shield.deflect();
+      // A short, bright chime and a nudge on the screen: the blow was felt but
+      // not taken, and that difference has to be audible and visible.
+      player.shakeCamera(0.06);
+      // A bright, high chime: the blow landed on the guard, not on you.
+      audio.impact('light', 0.5, 0);
+    } else {
+      player.shakeCamera(0.16);
+    }
+  }
+
+  /*
+   * Regeneration from the Heal spell.
+   *
+   * Health is paid out in even ticks across the duration rather than all at
+   * once, so the bar climbs visibly and a hit taken mid-regen still matters. The
+   * budget is decremented as it is spent, which keeps the total exact even if a
+   * frame is long or short.
+   */
+  if (state.regen) {
+    const paid = stepRegen(state.regen, dt);
+    if (paid > 0) hud.vitals.heal(paid);
+    if (regenDone(state.regen)) state.regen = null;
+  }
+
   // The magic circle always needs its per-frame update; while composing we
   // additionally refresh it with the live analysis of the chant.
   if (hud.typing) {
@@ -859,9 +1188,14 @@ function animate() {
   // Cooldowns
   if (state.castCooldown > 0) state.castCooldown -= dt;
 
-  // Vitals: mana and health trickle back over time.
+  /*
+   * Vitals trickle back on their own, but slowly. Health recovers at 0.6/s
+   * rather than 2.5/s: at the old rate a full heal took forty seconds and the
+   * Heal spell was nearly pointless, since natural regeneration outpaced it.
+   * Regeneration from Heal is a separate, much faster effect on top of this.
+   */
   hud.vitals.restoreMana(14 * dt);
-  if (hud.vitals.health < 100) hud.vitals.heal(2.5 * dt);
+  if (hud.vitals.health < 100) hud.vitals.heal(0.6 * dt);
 
   renderer.render(scene, camera);
 
@@ -878,6 +1212,10 @@ function animate() {
 animate();
 
 // Expose for debugging in the console.
+// Paint the counters once the page is wired, so the title screen shows the real
+// purse rather than the placeholder baked into the HTML.
+syncSkillCounters();
+
 window.__mageArena = {
   fireHeldSpell,
   state,
@@ -889,6 +1227,10 @@ window.__mageArena = {
   magicCircle,
   wand,
   hud,
+  shield,
+  slots,
+  castBasic,
+  BASIC_SPELLS,
   settings,
   progression,
   skillTree,

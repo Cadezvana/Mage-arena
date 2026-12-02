@@ -18,10 +18,20 @@ export const SLOT_COUNT = 3;
  * redraw the card and to re-fire the spell, and it must survive a save.
  */
 export function slotEntry(analysis, text = '') {
-  if (!analysis || !analysis.wordCount) return null;
-  const element = analysis.element === 'arcane' ? null : analysis.element;
+  if (!analysis) return null;
+  // A basic spell carries its own element even when the chant around it did not,
+  // so it is filed on the strength of the spell rather than the words.
+  const element =
+    analysis.element && analysis.element !== 'arcane'
+      ? analysis.element
+      : analysis.basic
+        ? analysis.element
+        : null;
   if (!element) return null;
+  if (!analysis.wordCount && !analysis.basic) return null;
   return {
+    basicId: analysis.basic ? analysis.basicId || null : null,
+    kind: analysis.basic ? analysis.kind || null : null,
     title: analysis.title,
     element,
     power: analysis.power,

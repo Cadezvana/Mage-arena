@@ -12,6 +12,16 @@ import {
   ELEMENTS,
 } from '../src/magic.js';
 import { createSlots, slotEntry, slotForKey, SLOT_COUNT } from '../src/slots.js';
+import {
+  BASIC_SPELLS,
+  basicById,
+  basicForChant,
+  basicAnalysis,
+  createRegen,
+  stepRegen,
+  regenDone,
+} from '../src/basics.js';
+import { SHIELD_REDUCTION, damageMultiplier } from '../src/shield.js';
 
 let passed = 0;
 let failed = 0;
@@ -410,6 +420,164 @@ test('slotEntry refuses the arcane placeholder', () => {
   assert.equal(slotEntry(fireChant('')), null);
   assert.equal(slotEntry(null), null);
   assert.equal(slotEntry(fireChant('the and of')), null);
+});
+
+// ----------------------------------------------------------- basic spells
+section('The five basic spells');
+
+test('there are exactly five basic spells, one per named spell', () => {
+  assert.equal(BASIC_SPELLS.length, 5);
+  const ids = BASIC_SPELLS.map((s) => s.id).sort();
+  assert.deepEqual(ids, ['fireball', 'heal', 'rockthrow', 'waterball', 'windcutter']);
+});
+
+test('each basic spell has a name, an element and usable numbers', () => {
+  for (const sp of BASIC_SPELLS) {
+    assert.ok(sp.name && sp.name.length > 2, `${sp.id} needs a name`);
+    assert.ok(ELEMENT_INFO[sp.element], `${sp.id} has an unknown element`);
+    assert.ok(sp.mana > 0, `${sp.id} needs a mana cost`);
+    assert.ok(sp.cooldown > 0, `${sp.id} needs a cooldown`);
+    assert.ok(sp.blurb && sp.blurb.length > 10, `${sp.id} needs a description`);
+  }
+});
+
+test('the four damaging basics deal damage; heal does not', () => {
+  for (const sp of BASIC_SPELLS) {
+    if (sp.id === 'heal') {
+      assert.equal(sp.damage, 0);
+      assert.equal(sp.kind, 'regen');
+    } else {
+      assert.ok(sp.damage > 0, `${sp.id} must deal damage`);
+      assert.equal(sp.kind, 'bolt');
+      assert.ok(sp.speed > 0, `${sp.id} must have a projectile speed`);
+    }
+  }
+});
+
+test('heal restores exactly 30 health over time', () => {
+  const heal = basicById('heal');
+  assert.equal(heal.healTotal, 30);
+  assert.ok(heal.healDuration > 0, 'healing must be spread over time');
+});
+
+test('a chant that names a basic spell selects it', () => {
+  assert.equal(basicForChant('I cast fireball').id, 'fireball');
+  assert.equal(basicForChant('a water ball, please').id, 'waterball');
+  assert.equal(basicForChant('rock throw!').id, 'rockthrow');
+  assert.equal(basicForChant('wind cutter').id, 'windcutter');
+  assert.equal(basicForChant('heal me now').id, 'heal');
+});
+
+test('basic spell names only match whole words', () => {
+  assert.equal(basicForChant('wheel of time'), null);
+  assert.equal(basicForChant('fireballing'), null);
+  assert.equal(basicForChant('unhealed wounds'), null);
+  assert.equal(basicForChant(''), null);
+  assert.equal(basicForChant(null), null);
+});
+
+test('two-word names are matched before their shorter parts', () => {
+  // "water ball" must not be read as a stray "water" and lose its identity.
+  const sp = basicForChant('water ball');
+  assert.equal(sp.id, 'waterball');
+});
+
+test('a basic spell analyses into the shape the game expects', () => {
+  const a = basicAnalysis(basicById('fireball'));
+  assert.equal(a.basic, true);
+  assert.equal(a.basicId, 'fireball');
+  assert.equal(a.element, 'fire');
+  assert.equal(a.title, 'Fireball');
+  assert.equal(a.damage, 34);
+  assert.ok(a.elementInfo, 'analysis must carry element info for the HUD');
+  assert.equal(a.wordCount, 1);
+});
+
+test('passives scale basic spell damage', () => {
+  const plain = basicAnalysis(basicById('fireball'));
+  const boosted = basicAnalysis(basicById('fireball'), { damageMultiplier: 1.5 });
+  assert.equal(boosted.damage, Math.round(plain.damage * 1.5));
+});
+
+test('an unknown basic id resolves to nothing rather than throwing', () => {
+  assert.equal(basicById('nope'), null);
+  assert.equal(basicAnalysis(null), null);
+});
+
+test('heal pays out exactly 30 health over 5 seconds', () => {
+  const heal = basicById('heal');
+  const r = createRegen(heal.healTotal, heal.healDuration);
+  let paid = 0;
+  // 60 frames a second for the full duration.
+  for (let i = 0; i < 300; i++) paid += stepRegen(r, 1 / 60);
+  assert.ok(Math.abs(paid - 30) < 1e-9, `paid ${paid}, expected 30`);
+  assert.equal(regenDone(r), true);
+});
+
+test('heal pays out exactly 30 even when frames are wildly uneven', () => {
+  const heal = basicById('heal');
+  const r = createRegen(heal.healTotal, heal.healDuration);
+  let paid = 0;
+  // A stuttering frame rate: alternating long and short frames.
+  const steps = [0.4, 0.016, 0.25, 0.05, 0.5, 0.016, 0.3, 0.9, 0.2, 0.016];
+  let i = 0;
+  while (!regenDone(r)) {
+    paid += stepRegen(r, steps[i % steps.length]);
+    i++;
+    if (i > 500) break;
+  }
+  assert.ok(Math.abs(paid - 30) < 1e-9, `paid ${paid}, expected 30`);
+});
+
+test('heal never pays more than 30 however long a frame is', () => {
+  const r = createRegen(30, 5);
+  const paid = stepRegen(r, 1000);
+  assert.ok(paid <= 30 + 1e-9, `a single huge frame paid ${paid}`);
+});
+
+test('healing arrives over time rather than all at once', () => {
+  const r = createRegen(30, 5);
+  const first = stepRegen(r, 0.5);
+  assert.ok(first > 0 && first < 30, `first half second paid ${first}`);
+  assert.ok(Math.abs(first - 3) < 1e-9, 'half a second of a 5s effect is 3 health');
+});
+
+test('a finished regeneration is inert', () => {
+  const r = createRegen(30, 5);
+  stepRegen(r, 10);
+  assert.equal(regenDone(r), true);
+  assert.equal(stepRegen(r, 1), 0);
+});
+
+// ---------------------------------------------------------------- the guard
+section('The shield');
+
+test('the shield blocks exactly half of incoming damage', () => {
+  assert.equal(SHIELD_REDUCTION, 0.5);
+  assert.equal(damageMultiplier(true), 0.5);
+});
+
+test('a lowered shield blocks nothing', () => {
+  assert.equal(damageMultiplier(false), 1);
+});
+
+test('50% of a hit is taken, 50% is turned aside', () => {
+  for (const hit of [12, 40, 137]) {
+    const taken = hit * damageMultiplier(true);
+    assert.equal(taken, hit / 2);
+    assert.equal(taken + hit / 2, hit);
+  }
+});
+
+test('a basic spell can be filed on the belt and recalled intact', () => {
+  const belt = createSlots();
+  const a = basicAnalysis(basicById('windcutter'));
+  const res = belt.store(a, 'wind cutter');
+  assert.equal(res.ok, true);
+  const card = belt.get(res.index);
+  assert.equal(card.basicId, 'windcutter');
+  assert.equal(card.title, 'Wind Cutter');
+  assert.equal(card.kind, 'bolt');
 });
 
 // ---------------------------------------------------------------------------

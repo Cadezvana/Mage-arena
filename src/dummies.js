@@ -10,6 +10,13 @@ import { groundHeight, ARENA_RADIUS } from './world.js';
 
 const MAX_HP = 320;
 
+// Dummy melee. Deliberately gentle and slow: these are training targets, not
+// an enemy wave. The point is that damage exists and can be blocked, not that
+// the arena is lethal.
+const ATTACK_RANGE = 3.4;
+const ATTACK_DAMAGE = 12;
+const ATTACK_INTERVAL = 2.6;
+
 function createDummy(x, z, index) {
   const group = new THREE.Group();
   const y = Math.max(0, groundHeight(x, z));
@@ -109,6 +116,12 @@ function createDummy(x, z, index) {
     deadTimer: 0,
     flash: 0,
     bobPhase: Math.random() * Math.PI * 2,
+    // A training dummy that is standing there doing nothing makes a shield
+    // meaningless, so each one takes a slow swing at anything within reach.
+    attackCd: 1.2 + Math.random() * 2.4,
+    lunge: 0,
+    // Swings landed this frame, drained by the game loop each tick.
+    hits: [],
   };
 
   state.damage = (amount, meta = {}) => {
@@ -174,6 +187,33 @@ function createDummy(x, z, index) {
       strawMat.emissiveIntensity = 0;
     }
 
+    // ---------------------------------------------------------- melee
+    // A dummy within arm's reach of the player winds up and swings on a slow
+    // cycle. The lunge is purely cosmetic; the damage is reported in `hits`
+    // for the caller to apply, so all the damage maths stays in one place.
+    const toPlayer = cameraPos.clone().setY(group.position.y);
+    const reach = toPlayer.distanceTo(group.position);
+    state.lunge = Math.max(0, state.lunge - dt * 4);
+    if (reach < ATTACK_RANGE) {
+      state.attackCd -= dt;
+      if (state.attackCd <= 0) {
+        state.attackCd = ATTACK_INTERVAL;
+        state.lunge = 1;
+        state.hits.push({
+          index: state.index,
+          damage: ATTACK_DAMAGE,
+          from: group.position.clone(),
+        });
+      }
+    } else {
+      // Out of reach: hold the swing rather than banking up attacks, so a
+      // player who backs off is not immediately hit on return.
+      state.attackCd = Math.max(state.attackCd, ATTACK_INTERVAL * 0.5);
+    }
+    if (state.lunge > 0) {
+      body.rotation.x = -state.swing - state.lunge * 0.22;
+    }
+
     // Hide the body when it falls.
     const dist = cameraPos.distanceTo(group.position);
     state.setHealthVisible(dist < 42 && state.hp < state.maxHp);
@@ -218,6 +258,23 @@ export function createDummies(scene) {
     list: dummies,
     update(dt, cameraPos, elapsed) {
       for (const d of dummies) d.update(dt, cameraPos, elapsed);
+    },
+    /**
+     * Every swing that has landed since the last drain.
+     *
+     * The queue is cleared *here* rather than at the top of `update`, so a hit
+     * pushed by anything else — a scripted test, a future trap — survives the
+     * frame instead of being wiped before the game loop reads it.
+     */
+    drainHits() {
+      const out = [];
+      for (const d of dummies) {
+        if (d.hits.length) {
+          out.push(...d.hits);
+          d.hits.length = 0;
+        }
+      }
+      return out;
     },
     respawnAll() {
       for (const d of dummies) {
