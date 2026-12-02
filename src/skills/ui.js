@@ -62,7 +62,6 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
   const buildEl = $('#tree-build');
   const stageEl = $('#tree-stage');
   const hintEl = $('#tree-hint');
-  const jumpEl = $('#map-jump');
   const legendEl = $('#map-legend');
   const zoomEl = $('#map-zoom');
 
@@ -137,45 +136,6 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
   }
 
   // ----------------------------------------------------------- toolbar bits
-  function renderJump() {
-    if (!jumpEl) return;
-    jumpEl.replaceChildren();
-    jumpEl.append(el('span', 'map-caption', 'Schools'));
-    for (const id of ELEMENTS) {
-      const meta = ELEMENT_META[id];
-      const b = el('button', 'map-chip');
-      b.type = 'button';
-      b.style.setProperty('--el', meta.css);
-      b.append(el('span', 'mc-glyph', meta.glyph));
-      b.append(el('span', 'mc-name', meta.name));
-      b.append(el('span', 'mc-level', String(progression.masteryOf(id))));
-      b.addEventListener('click', () => {
-        const core = world.cores.find((c) => c.element === id);
-        if (core) map.focus(core, undefined);
-        paintMap();
-      });
-      jumpEl.append(b);
-    }
-
-    jumpEl.append(el('span', 'map-caption', 'Pairs'));
-    for (const pair of TREE.fusions) {
-      const stage = progression.pairStage(pair.id);
-      const b = el('button', 'map-chip small');
-      b.type = 'button';
-      b.style.setProperty('--el', pair.css);
-      const first = world.nodes.find((n) => n.kind === 'fusion' && n.pair === pair.id);
-      b.append(el('span', 'mc-name', pair.name));
-      b.append(el('span', 'stage-pips', ''));
-      const pips = b.querySelector('.stage-pips');
-      for (let i = 0; i < 5; i++) pips.append(el('i', i < stage ? 'on' : ''));
-      b.title = `${pair.name} · ${FUSION_STAGES[stage].label}`;
-      b.addEventListener('click', () => {
-        if (first) map.focus(first, undefined);
-        paintMap();
-      });
-      jumpEl.append(b);
-    }
-  }
 
   function renderLegend() {
     if (!legendEl) return;
@@ -339,7 +299,6 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
 
   function render() {
     autoSelect();
-    renderJump();
     renderLegend();
     renderSummary();
     renderDetail();
@@ -392,8 +351,13 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
     map.zoomOut();
     paintMap();
   });
+  // "Everything" frames the whole tree; "Elements" returns to the opening view.
   $('#map-fit')?.addEventListener('click', () => {
     map.fit();
+    paintMap();
+  });
+  $('#map-elements')?.addEventListener('click', () => {
+    map.frameElements();
     paintMap();
   });
   screen?.addEventListener('click', (e) => {

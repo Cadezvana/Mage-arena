@@ -63,6 +63,33 @@ test('no two circles on the world map overlap', () => {
   }
 });
 
+// Light and Dark are the wheel's poles: the user reads them as opposites, so
+// they belong on the vertical axis rather than tucked into adjacent diagonals.
+test('Light and Dark sit at the top and bottom of the core ring', () => {
+  const W = layoutWorld(TREE);
+  const core = (id) => W.cores.find((c) => c.element === id);
+  const dark = core('dark');
+  const light = core('light');
+  assert.ok(dark && light, 'both poles must be laid out');
+  // Angle 0 is straight up, so the top core is the one with the smallest y.
+  const verticals = ['dark', 'light'].map((id) => core(id));
+  for (const c of verticals) {
+    const deg = ((c.angle * 180) / Math.PI + 360) % 360;
+    assert.ok(
+      Math.abs(deg) < 1e-6 || Math.abs(deg - 180) < 1e-6,
+      `${c.element} is at ${deg.toFixed(1)}deg, not on the vertical axis`,
+    );
+  }
+  assert.ok(dark.y < light.y, 'Dark belongs at the top, Light at the bottom');
+  assert.ok(Math.abs(dark.x - light.x) < 1e-6, 'the poles share a vertical line');
+  // And the other four must not also claim the poles.
+  for (const id of ['fire', 'water', 'earth', 'air']) {
+    const deg = ((core(id).angle * 180) / Math.PI + 360) % 360;
+    const onPole = deg < 1 || Math.abs(deg - 180) < 1 || deg > 359;
+    assert.ok(!onPole, `${id} should sit on a diagonal, not a pole`);
+  }
+});
+
 test('the world map is square so every circle stays a circle', () => {
   const W = layoutWorld(TREE);
   assert.ok(Math.abs(W.width - W.height) < 1e-9);

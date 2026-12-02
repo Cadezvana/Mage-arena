@@ -22,7 +22,9 @@ import { buildFace, buildEdge } from './nodeface.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const MIN_ZOOM = 0.12;
-const MAX_ZOOM = 5.5;
+
+/** The furthest in the camera may go, as a multiple of the opening element view. */
+const MAX_ZOOM_FACTOR = 4;
 
 /** Camera presets, as a multiple of the "whole map fits" scale. */
 const PRESETS = {
@@ -142,6 +144,24 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
   let tx = 0;
   let ty = 0;
   let fitScale = 1;
+
+  /*
+   * The zoom readout needs a fixed reference: 100% means "the opening element
+   * view". `fitScale` cannot serve, because frameElements/fit/resize all assign
+   * to it — the readout would sit at 100% no matter where the camera was. So the
+   * opening scale is captured once, after the first framing, into `refScale`.
+   */
+  let refScale = 0;
+  const zoomedTo = () => (refScale ? Math.round((scale / refScale) * 100) : 100);
+
+  /*
+   * The zoom ceiling is expressed in element-frames, not absolute units: "4x the
+   * opening view". A fixed number cannot work, because the opening scale itself
+   * depends on the window — a constant that allowed 100% on a small window
+   * clamped the camera on a large one and silently broke resize.
+   */
+  const maxZoom = () => (refScale ? refScale * MAX_ZOOM_FACTOR : MAX_ZOOM_FACTOR * 4);
+  const clampScale = (v) => Math.max(MIN_ZOOM, Math.min(maxZoom(), v));
   let moved = false;
 
   let onCamera = null;
@@ -184,8 +204,7 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
     root.classList.toggle('far', scale < fitScale * 1.25);
     root.classList.toggle('very-far', scale < fitScale * 0.75);
     applyDashPatterns();
-    // 100% means "the opening element view"; the whole map reads as less.
-    onCamera?.(Math.round((scale / fitScale) * 100));
+    onCamera?.(zoomedTo());
   }
 
   function viewportRect() {
@@ -201,23 +220,35 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
    * first ring of branches and nothing else — the map is discovered by zooming
    * out and panning. `fit` remains available on the Fit button for the whole map.
    */
-  function frameElements() {
-    const rect = viewportRect();
-    if (!rect.width || !rect.height) return;
-    // The radius that encloses every core circle.
+  /**
+   * The scale at which the six element cores exactly fill a rect. This is the
+   * definition of 100% on the zoom readout, and the anchor every resize is
+   * re-framed against — so shrinking the window zooms out to keep the same
+   * picture instead of cropping the one it already had.
+   */
+  function elementFitScale(rect) {
     let radius = 0;
     for (const c of world.cores) {
       const d = Math.hypot(c.x - world.cx, c.y - world.cy) + c.r;
       radius = Math.max(radius, d);
     }
-    // Frame the element ring with a small margin. The branches are deliberately
-    // left outside the opening view: the map is discovered by zooming out.
-    const box = radius * 2.05;
-    fitScale = Math.min(rect.width, rect.height) / box;
+    // 2.0 is the ring's own diameter: the tightest frame that still shows every
+    // core whole. Anything smaller clips the poles.
+    return Math.min(rect.width, rect.height) / (radius * 2.02);
+  }
+
+  function frameElements() {
+    const rect = viewportRect();
+    if (!rect.width || !rect.height) return;
+    // Frame the element ring tightly. The opening view should be the six schools
+    // and very little else; the rest of the tree is earned by zooming out, and
+    // pressing Fit always brings the whole map back.
+    fitScale = elementFitScale(rect);
     scale = fitScale;
     tx = rect.width / 2 - world.cx * scale;
     ty = rect.height / 2 - world.cy * scale;
     hasFit = true;
+    refScale = scale;
     applyTransform();
   }
 
@@ -234,7 +265,7 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
 
   /** Zoom about a point in viewport coordinates. */
   function zoomAt(nextScale, px, py) {
-    const clamped = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, nextScale));
+    const clamped = clampScale(nextScale);
     if (clamped === scale) return;
     const k = clamped / scale;
     tx = px - (px - tx) * k;
@@ -252,7 +283,7 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
   function focus(node, targetScale) {
     const rect = viewportRect();
     const s = targetScale ?? Math.max(scale, fitScale * 2.6);
-    scale = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, s));
+    scale = clampScale(s);
     tx = rect.width / 2 - node.x * scale;
     ty = rect.height / 2 - node.y * scale;
     applyTransform();
@@ -266,7 +297,7 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
       return;
     }
     const s = fitScale * (PRESETS[preset] ?? 1);
-    scale = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, s));
+    scale = clampScale(s);
     tx = rect.width / 2 - world.cx * scale;
     ty = rect.height / 2 - world.cy * scale;
     applyTransform();
@@ -379,25 +410,49 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
     zoomAt(scale * 1.8, e.clientX - rect.left, e.clientY - rect.top);
   });
 
+  /**
+   * Keep at least a corner of the map inside the viewport, so a wild drag can
+   * never strand the camera in empty space with the tree off-screen.
+   */
+  function clampCamera() {
+    const rect = viewportRect();
+    const w = world.width * scale;
+    const h = world.height * scale;
+    const margin = Math.min(rect.width, rect.height) * 0.35;
+    tx = Math.max(-w + margin, Math.min(rect.width - margin, tx));
+    ty = Math.max(-h + margin, Math.min(rect.height - margin, ty));
+  }
+
   // --------------------------------------------------------------- resizing
+  let previousRect = null;
   const observer = new ResizeObserver(() => {
     const rect = viewportRect();
     if (!rect.width || !rect.height) return;
     // Before the first framing there is no camera to preserve.
     if (!hasFit) {
+      previousRect = rect;
       frameElements();
       return;
     }
-    // Afterwards, keep the same world point under the centre of the viewport.
-    const previousFit = fitScale;
-    const centreX = (rect.width / 2 - tx) / scale;
-    const centreY = (rect.height / 2 - ty) / scale;
+    if (!previousRect) previousRect = rect;
+    /*
+     * Afterwards, keep the same *framing* rather than the same absolute scale.
+     * Holding the scale fixed is what made the map render into a slice of the
+     * panel: shrink the window and the camera kept a scale computed for the old,
+     * wider rect, so the tree overflowed and the visible part was all you saw.
+     * Instead, remember how far in we were relative to the whole-map fit, then
+     * re-apply that same ratio to the new rect. The relative zoom survives, and
+     * the tree always re-frames itself to the space it actually has.
+     */
+    const ratio = refScale > 0 ? scale / refScale : 1;
     fitScale = Math.min(rect.width / world.width, rect.height / world.height) * 0.94;
-    if (Math.abs(previousFit - fitScale) > 0.0001) {
-      tx = rect.width / 2 - centreX * scale;
-      ty = rect.height / 2 - centreY * scale;
-      applyTransform();
-    }
+    refScale = elementFitScale(rect);
+    scale = clampScale(refScale * ratio);
+    previousRect = rect;
+    tx = rect.width / 2 - world.cx * scale;
+    ty = rect.height / 2 - world.cy * scale;
+    clampCamera();
+    applyTransform();
   });
   observer.observe(viewport);
 
@@ -438,7 +493,7 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
 
   /** Show the exact scale as a percentage, for the toolbar readout. */
   function zoomPercent() {
-    return Math.round((scale / fitScale) * 100);
+    return zoomedTo();
   }
 
   /** Shift the camera by a screen-space delta (keyboard panning). */

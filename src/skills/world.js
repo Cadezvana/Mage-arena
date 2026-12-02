@@ -31,14 +31,14 @@
 const TAU = Math.PI * 2;
 
 /** Six schools around a small empty hub. */
-export const RING_CORE = 19.0;
-export const CORE_NODE_RADIUS = 7.4;
+export const RING_CORE = 21.5;
+export const CORE_NODE_RADIUS = 5.6;
 
 /** Rings for each school's four-node branch chain. */
-export const RING_SCHOOL = [33.5, 40.5, 47.5, 54.5];
+export const RING_SCHOOL = [38.0, 47.0, 56.0, 65.0];
 
 /** Each branch's two capstones. */
-export const RING_CAPSTONE = 62.0;
+export const RING_CAPSTONE = 74.0;
 
 /**
  * Six rings for a hybrid cluster's six slots. The first ring has to clear the
@@ -63,7 +63,13 @@ export const NODE_RADIUS = {
   transformation: 4.4,
 };
 
-export const SCHOOL_ORDER = ['fire', 'water', 'earth', 'air', 'light', 'dark'];
+/**
+ * Wheel order, clockwise from straight up. Light and Dark sit on the vertical
+ * axis (Light at the bottom, Dark at the top) because they are the two opposite
+ * absolutes and read best as the poles of the wheel. Fire, Water, Earth and Air
+ * take the diagonals.
+ */
+export const SCHOOL_ORDER = ['dark', 'water', 'air', 'light', 'earth', 'fire'];
 
 /** Wheel position of each school, in radians from straight up, clockwise. */
 export const CORE_ANGLE = Object.fromEntries(
