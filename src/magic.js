@@ -11,7 +11,7 @@
  *  - Spell names ("I cast fireball") are detected for auto-submit.
  */
 
-import { chantStrength } from './chant-power.js';
+import { chantStrength, repeatWeight } from './chant-power.js';
 
 // Order matters: it breaks weight ties, and it is the order the UI lists them.
 export const ELEMENTS = ['fire', 'water', 'earth', 'air', 'light', 'dark'];
@@ -602,11 +602,25 @@ export function analyzeChant(text, { named = false } = {}) {
   const elementScores = Object.fromEntries(ELEMENTS.map((el) => [el, 0]));
   const classified = [];
 
+  /*
+   * Repeating a word is not repeating a spell.
+   *
+   * Every word is counted as it is spoken, and each use after the first pays
+   * geometrically less until it pays nothing at all (see `repeatWeight`). Saying
+   * "fire fire fire" is one idea said three times, so it should be worth one
+   * idea — not three. This is tracked per word across the whole chant, because
+   * the point is the *vocabulary*, not the position.
+   */
+  const wordUses = new Map();
   tokens.forEach((t, i) => {
     let type = 'neutral';
     let element = null;
     let weight = 0.1;
     let typo = 0;
+
+    const uses = (wordUses.get(t.word) || 0) + 1;
+    wordUses.set(t.word, uses);
+    const repeat = repeatWeight(uses);
 
     const hit = lookupWord(t.word);
     if (hit) {
@@ -614,14 +628,14 @@ export function analyzeChant(text, { named = false } = {}) {
       element = hit.element;
       typo = hit.typo || 0;
       // A guessed word is worth a little less than a correctly spelled one.
-      weight = typo ? Math.max(0.15, hit.weight * 0.75) : hit.weight;
+      weight = (typo ? Math.max(0.15, hit.weight * 0.75) : hit.weight) * repeat;
       elementScores[element] += weight;
     } else if (INTENSIFIERS.has(t.word)) {
       type = 'intensify';
-      weight = 0.35;
+      weight = 0.35 * repeat;
     } else if (STOPWORDS.has(t.word)) {
       type = 'stop';
-      weight = 0.04;
+      weight = 0.04 * repeat;
     } else {
       // A real, unrelated word: slight boost only.
       type = 'foreign';
@@ -637,6 +651,9 @@ export function analyzeChant(text, { named = false } = {}) {
       element,
       weight,
       typo,
+      // How much of this word's value survived the repeat rule (1 for the first
+      // use, decaying after). Everything downstream scales by this.
+      repeat,
     });
   });
 
@@ -664,34 +681,50 @@ export function analyzeChant(text, { named = false } = {}) {
   let neutralRaw = 0;
   let keywordCount = 0;
 
+  /*
+   * Every contribution is scaled by its repeat weight, so a word said five times
+   * contributes what one word is worth, not five. The keyword *count* is what
+   * drives the receipt and the mastery curve, so it counts fresh words only.
+   */
   for (const t of classified) {
+    if (!t.weight) continue;
+    const fresh = t.type === 'name' || t.element ? t.repeat === 1 : t.repeat > 0.01;
     if (t.type === 'stop') {
-      neutralRaw += 0.03;
+      neutralRaw += 0.03 * t.repeat;
       continue;
     }
     if (t.type === 'name') {
       if (t.element === element) alignedRaw += t.weight;
-      else foreignRaw += 1.1;
-      keywordCount++;
+      else foreignRaw += 1.1 * t.repeat;
+      if (fresh) keywordCount++;
       continue;
     }
     if (t.element) {
       if (t.element === element) {
         alignedRaw += t.weight;
-        keywordCount++;
+        if (fresh) keywordCount++;
       } else {
         foreignRaw += t.weight * 0.7;
       }
       continue;
     }
-    if (t.type === 'intensify') neutralRaw += 0.5;
-    else neutralRaw += 0.1;
+    if (t.type === 'intensify') neutralRaw += 0.5 * t.repeat;
+    else neutralRaw += 0.1 * t.repeat;
   }
 
+  /*
+   * Length counts *distinct* words, not keystrokes.
+   *
+   * If raw token count paid, "flame flame flame" would beat "flame": three words
+   * is more length. But it is one word of vocabulary, and saying it three times
+   * is not a longer chant — it is the same chant, louder. Distinct vocabulary is
+   * the honest measure of how much a chant has to say.
+   */
   const wordCount = tokens.length;
+  const distinctWords = new Set(tokens.map((t) => t.word)).size;
 
   // ----- Length -----------------------------------------------------------
-  const lengthStrength = Math.min(1, Math.pow(wordCount / 20, 0.8));
+  const lengthStrength = Math.min(1, Math.pow(distinctWords / 20, 0.8));
   const lengthPts = 0.95 * lengthStrength;
 
   // ----- Element alignment ------------------------------------------------

@@ -852,14 +852,43 @@ test('keywords have diminishing returns, not runaway growth', () => {
   assert.ok(many.multiplier > 1.5, `fifteen keywords gave only ${many.multiplier}`);
 });
 
-test('repeating one keyword does not pay repeatedly', () => {
+test('repeating one keyword decays instead of paying again', () => {
   // A whole line, because a two-word phrase is the bare-name case and never
   // reaches the keyword maths at all.
   const once = chantStrength('I call the burning fire forth', {});
+  const twice = chantStrength('I call the burning burning fire forth', {});
   const thrice = chantStrength('I call the burning burning burning fire forth', {});
   assert.equal(once.words, 1);
   assert.equal(thrice.words, 1, 'the same word three times is still one idea');
-  assert.equal(once.multiplier, thrice.multiplier);
+
+  // Each repetition is worth strictly less than the last, and never more.
+  assert.ok(twice.multiplier < once.multiplier, `${twice.multiplier} < ${once.multiplier}`);
+  assert.ok(thrice.multiplier < twice.multiplier, `${thrice.multiplier} < ${twice.multiplier}`);
+  assert.ok(thrice.keywordWeight < twice.keywordWeight);
+});
+
+test('a repeated word eventually pays nothing at all', () => {
+  // "until the effect is +0": a word chanted past its useful life is worth zero.
+  const many = chantStrength(`I call the ${'burning '.repeat(12)}fire forth`, {});
+  const uses = many.wordUses.find((u) => u.word === 'burning');
+  assert.ok(uses, 'the word is still noticed');
+  assert.equal(uses.weight, 0, 'the twelfth burning is worth nothing');
+  assert.ok(many.keywordWeight < 0.05, 'and the chant carries almost no keyword power');
+});
+
+test('fresh words always pay in full, however many there are', () => {
+  const four = chantStrength('I call the burning searing molten ruinous fire forth', {});
+  assert.equal(four.keywordWeight, 4, 'four different words are four full weights');
+  assert.ok(four.multiplier > chantStrength('I call the burning fire forth', {}).multiplier);
+});
+
+test('repeating a name does not buy extra strength', () => {
+  // A loophole worth closing: three tokens used to trip past the bare-name rule
+  // and collect the full-line base for saying one word three times.
+  const once = chantStrength('flame').multiplier;
+  const thrice = chantStrength('flame flame flame').multiplier;
+  assert.equal(once, 0.5, 'one word is half');
+  assert.ok(thrice < 1, `saying it three times must not reach a full line (${thrice})`);
 });
 
 test('a bare name is exactly half, and a keyword multiplies that half', () => {

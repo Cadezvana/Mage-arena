@@ -269,7 +269,7 @@ const state = {
   paused: false,
   chanting: false, // Shift held
   composing: true, // composer overlays unlocked
-  heldSpell: null, // analysis held ready after releasing Shift
+  heldSpell: null, // analysis recalled from the belt, ready to fire
   lastSubmittedText: '',
   shiftDown: false,
   castCooldown: 0,
@@ -1071,11 +1071,10 @@ function beginTyping() {
 /**
  * Close the composer and throw the chant away.
  *
- * Releasing Shift now *submits* rather than cancels, so this is only reached
- * when the box was empty — letting go without saying anything. Kept separate
- * from submitChant because "you said nothing" and "you said something that did
- * not resolve" deserve different treatment: the first closes quietly, the second
- * keeps the words on screen.
+ * This is what releasing Shift does, and what Escape does. Binding a spell is a
+ * separate, deliberate act — a left-click while the words are still up — so a
+ * slipped finger on Shift can never commit a half-written chant. Enter stays
+ * what it has always been: a new line, because rhymes at line ends are rewarded.
  */
 function cancelChant({ quiet = false } = {}) {
   if (!hud.typing && !state.shiftDown) return;
@@ -1192,13 +1191,13 @@ window.addEventListener('keydown', (e) => {
 });
 
 /**
- * Shift released -> commit the chant.
+ * Shift released: cancel the chant, whatever was in it.
  *
- * Releasing the key is the statement that you have finished speaking, so it is
- * what submits. The spell resolves, is filed into the first free slot, and the
- * composer closes. Letting go with an empty box is a quiet no-op rather than an
- * error, and a chant with no elemental weight is refused by submitChant, which
- * leaves the composer open so the words are not thrown away.
+ * Shift is the *holding breath* of a chant, not the trigger. Letting go closes
+ * the composer and throws the words away; binding a spell is a deliberate act
+ * (a left-click) taken while the words are still on screen. Submitting on
+ * release meant a half-typed chant became a spell the moment your finger
+ * slipped, and there was no way to back out of one.
  */
 function releaseShift() {
   if (!state.shiftDown) return;
@@ -1207,22 +1206,9 @@ function releaseShift() {
 
   if (!hud.typing) return;
 
-  const text = hud.el.chantInput.value;
-  if (!text.trim()) {
-    // Nothing was spoken: close the composer without a fuss.
-    cancelChant({ quiet: true });
-    return;
-  }
-
-  const submitted = submitChant(text);
-  if (!submitted) {
-    // The chant did not resolve (no element named). Keep the text so the player
-    // can fix it instead of having to retype the whole thing.
-    hud.refocus?.();
-    return;
-  }
-
-  // submitChant closes the composer for a resolved spell; nothing more to do.
+  // Keep the player's hand on the wand: cancelling should not leave the composer
+  // open waiting for words that are no longer coming.
+  cancelChant({ quiet: true });
 }
 
 // Capture phase so the composer textarea can't swallow the Shift release.

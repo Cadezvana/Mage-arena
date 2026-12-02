@@ -62,9 +62,29 @@ export const POWER_WORDS = [
 const POWER_SET = new Set(POWER_WORDS);
 
 /**
+ * How much a word of power pays for its nth use.
+ *
+ * Saying a word once is worth full value. Saying it again is worth a fifth less,
+ * and again less than that, geometrically, until a word you have already chanted
+ * the bones out of is worth *nothing at all*. The floor is deliberately zero
+ * rather than a small trickle: the point of the rule is that leaning on one
+ * adjective is not a strategy, and a floor above zero would still reward spamming
+ * it. Saying a fresh word always pays in full.
+ */
+export const REPEAT_FALLOFF = 0.62;
+
+/** The value of the `nth` use of one word, 1-indexed. Exactly 0 past the tail. */
+export function repeatWeight(nth) {
+  if (!(nth >= 1)) return 0;
+  const w = Math.pow(REPEAT_FALLOFF, nth - 1);
+  // Below a rounding error it is over: stop pretending the eleventh "burning" counts.
+  return w < 0.01 ? 0 : w;
+}
+
+/**
  * How many power words are in a phrase.
  *
- * Counts each distinct word once: repeating "burning burning burning" is one
+ * Counts each *distinct* word once: repeating "burning burning burning" is one
  * idea said three times, and should not pay three times.
  */
 export function powerWordsIn(text) {
@@ -96,6 +116,61 @@ export function powerWordsIn(text) {
   return [...found].filter((w) => w !== 'the' && w !== 'of' && w !== 'by' && w !== 'from');
 }
 
+/**
+ * The power words in a chant, with how *much* each one is worth after repeats.
+ *
+ * `count` is how many times the word appears, `weight` what it actually pays
+ * (1 for the first use, decaying geometrically, exactly 0 once the tail has run
+ * out). Order is first appearance, so the receipt reads in the player's own
+ * word order rather than alphabetically.
+ */
+export function powerWordUse(text) {
+  const flat = ` ${String(text || '')
+    .toLowerCase()
+    .replace(/[^a-z\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()} `;
+  if (!flat.trim()) return [];
+
+  const order = [];
+  const counts = new Map();
+  const bump = (w) => {
+    if (!counts.has(w)) {
+      counts.set(w, 0);
+      order.push(w);
+    }
+    counts.set(w, counts.get(w) + 1);
+  };
+
+  // Phrases claim their own words, same as powerWordsIn, so "by the light" is one
+  // idea rather than three loose tokens.
+  const words = flat.trim().split(' ');
+  const claimed = new Set();
+  for (const phrase of POWER_WORDS) {
+    if (!phrase.includes(' ')) continue;
+    if (!flat.includes(` ${phrase} `)) continue;
+    for (const w of phrase.split(' ')) claimed.add(w);
+    bump(phrase);
+  }
+  for (const raw of words) {
+    if (claimed.has(raw)) continue;
+    if (POWER_SET.has(raw)) bump(raw);
+  }
+
+  return order
+    .filter((w) => w !== 'the' && w !== 'of' && w !== 'by' && w !== 'from')
+    .map((word) => {
+      const count = counts.get(word);
+      return {
+        word,
+        count,
+        weight: repeatWeight(count),
+        // Every use after the first is diminished; this drives the HUD receipt.
+        decayed: count > 1,
+      };
+    });
+}
+
 /** Non-empty, non-whitespace lines: a chant's line count. */
 export function countLines(text) {
   return String(text || '')
@@ -112,14 +187,17 @@ export function countLines(text) {
  * line count is the better lever for real power.
  */
 export function keywordMultiplier(count) {
-  if (!(count > 0)) return 1;
-  // 1 + 0.2 * (1 + 0.75 + 0.75^2 + ...) — a geometric tail.
-  let sum = 0;
-  let term = 1;
-  for (let i = 0; i < count; i++) {
-    sum += term;
-    term *= 0.75;
-  }
+  const n = Math.max(0, Number(count) || 0);
+  if (n <= 0) return 1;
+  /*
+   * The same curve as before, but continuous rather than summed over whole
+   * keywords: a keyword repeated past its useful life is worth a fraction of a
+   * keyword, and the bonus has to be able to *shrink* as well as stop growing.
+   * The series 1 + 0.75 + 0.75² … converges to 1/(1−0.75) = 4, so the bonus
+   * tends to 1 + 0.2·4 = 1.8 for a chant made entirely of fresh words.
+   */
+  const FULL_SERIES = 4;
+  const sum = FULL_SERIES * (1 - Math.pow(0.75, n));
   return 1 + 0.2 * sum;
 }
 
@@ -171,10 +249,32 @@ export function chantStrength(text, { named = false } = {}) {
    * own keyword bonus, so adding a keyword to a bare name always helps and a
    * bare keyword never outranks a line.
    */
-  const loneWord = wordCount <= 2 && lines <= 1;
-  const bare = loneWord;
+  /*
+   * Bare means *one idea*, not "one or two words".
+   *
+   * A bare chant is a lone name or element: one line, no word of power, and at
+   * most two distinct words ("fire ball"). Counting repetitions toward the limit
+   * was a loophole — "fire fire fire" tripped past it and collected the full-line
+   * base for saying one word three times. Repeats are not extra vocabulary, so
+   * they must not buy extra strength.
+   */
+  const distinctWords = new Set(
+    String(text || '').toLowerCase().match(/[a-z']+/g) || [],
+  ).size;
+  const loneName = distinctWords <= 2 && lines <= 1;
+  const bare = loneName;
 
-  const keywordMul = keywordMultiplier(words.length);
+  /*
+   * Keywords pay according to how *fresh* they are. The first use of a word is
+   * worth its full share; repeating it decays geometrically until it is worth
+   * nothing, so a chant of "burning burning burning" is not a stronger chant than
+   * one that says "burning" once. `keywordMultiplier` takes the total weight, so
+   * the dimishing-returns curve applies to how much new word-power a chant
+   * actually carries.
+   */
+  const uses = powerWordUse(text);
+  const keywordWeight = uses.reduce((sum, u) => sum + u.weight, 0);
+  const keywordMul = keywordMultiplier(keywordWeight);
   const base = bare ? 0.5 : lineMultiplier(lines);
 
   /*
@@ -192,6 +292,9 @@ export function chantStrength(text, { named = false } = {}) {
     loneKeyword: bare && words.length > 0,
     lines,
     words: words.length,
+    // How much keyword power survived the repeat rule, and what was repeated.
+    keywordWeight: Math.round(keywordWeight * 100) / 100,
+    wordUses: uses,
     lineMultiplier: base,
     keywordMultiplier: keywordMul,
     keywords: words,

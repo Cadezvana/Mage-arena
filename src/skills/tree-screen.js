@@ -14,6 +14,7 @@
  */
 import { ELEMENTS, ELEMENT_META, TREE, treeStats, MAX_MASTERY } from './index.js';
 import { layoutWorld } from './world.js';
+import { TIERS, filterFor, describeTier } from './tiers.js';
 import { createSkillMap } from './canvas.js';
 import { createAbilityPanel } from './tree-panel.js';
 
@@ -36,8 +37,50 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
 
   let selectedId = null;
   let open = false;
+  /** Which complexity register is on show. 1 is single-element. */
+  let tier = 1;
 
   const isOpen = () => open;
+
+  /** Paint the tab strip and say what the current register holds. */
+  function renderTabs() {
+    for (const btn of document.querySelectorAll('.tier-tab')) {
+      const id = Number(btn.dataset.tier);
+      const def = TIERS.find((t) => t.id === id);
+      if (!def) continue;
+      const selected = id === tier;
+      btn.setAttribute('aria-selected', selected ? 'true' : 'false');
+      btn.tabIndex = selected ? 0 : -1;
+      if (def) btn.title = def.blurb;
+      const detail = btn.querySelector('.tier-detail');
+      if (detail) detail.textContent = describeTier(id, TREE).line;
+    }
+  }
+
+  /**
+   * Switch register.
+   *
+   * The map does the hiding; this only decides which predicate to hand it and
+   * keeps the tab strip honest. A selection from another register is cleared,
+   * because a circle you can no longer see must not stay selected.
+   */
+  function setTier(next) {
+    if (!TIERS.some((t) => t.id === next)) return;
+    tier = next;
+    renderTabs();
+    selectedId = null;
+    panel.close();
+    map.setFilter(filterFor(tier));
+    paintMap();
+    const def = TIERS.find((t) => t.id === tier);
+    const hint = $('#tree-hint');
+    if (hint && def) {
+      hint.textContent =
+        progression.points > 0
+          ? `${def.name} · ${progression.points} point${progression.points === 1 ? '' : 's'} to spend · click any circle`
+          : `${def.name} · no points left — cast spells to earn more`;
+    }
+  }
 
   function colorOf(node) {
     if (node.kind === 'fusion') {
@@ -123,12 +166,13 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
   }
 
   function renderFooter() {
+    const def = TIERS.find((t) => t.id === tier) || TIERS[0];
     const hint = $('#tree-hint');
     if (hint) {
       hint.textContent =
         progression.points > 0
-          ? `${progression.points} point${progression.points === 1 ? '' : 's'} to spend · click any circle`
-          : 'No points left · cast spells to earn more';
+          ? `${def.name} · ${progression.points} point${progression.points === 1 ? '' : 's'} to spend · click any circle`
+          : `${def.name} · no points left — cast spells to earn more`;
     }
     const stage = $('#tree-stage');
     if (stage) {
@@ -139,6 +183,7 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
 
   function refresh() {
     renderSummary();
+    renderTabs();
     renderFooter();
     paintMap();
   }
@@ -155,7 +200,14 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
     if (showIt) {
       refresh();
       requestAnimationFrame(() => {
+        /*
+         * Order matters: frame first, filter second. `setFilter` re-frames on the
+         * surviving nodes, and calling `frameElements` after it put the camera
+         * back on the whole wheel — so the second register opened on nothing but
+         * six empty cores, scrolled far off screen.
+         */
         map.frameElements();
+        map.setFilter(filterFor(tier));
         paintMap();
       });
     } else {
@@ -171,6 +223,28 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
   }
 
   // -------------------------------------------------------------------- wiring
+  // Complexity tabs. Arrow keys move between them, as a tablist should.
+  const tabButtons = [...document.querySelectorAll('.tier-tab')];
+  for (const btn of tabButtons) {
+    btn.addEventListener('click', () => {
+      setTier(Number(btn.dataset.tier));
+    });
+    btn.addEventListener('keydown', (e) => {
+      const i = tabButtons.indexOf(btn);
+      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        const next = tabButtons[(i + 1) % tabButtons.length];
+        next.focus();
+        setTier(Number(next.dataset.tier));
+      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const prev = tabButtons[(i - 1 + tabButtons.length) % tabButtons.length];
+        prev.focus();
+        setTier(Number(prev.dataset.tier));
+      }
+    });
+  }
+
   $('#tree-close')?.addEventListener('click', close);
   $('#map-zoom-in')?.addEventListener('click', () => {
     map.zoomIn();
@@ -237,7 +311,21 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
 
   refresh();
 
-  return { show, close, isOpen, refresh, sync, map, panel, render: refresh };
+  return {
+    show,
+    close,
+    isOpen,
+    refresh,
+    sync,
+    map,
+    panel,
+    render: refresh,
+    // The register API, so the pause menu and the tests can read and set it.
+    setTier,
+    get tier() {
+      return tier;
+    },
+  };
 }
 
 export { MAX_MASTERY };

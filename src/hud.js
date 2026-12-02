@@ -404,7 +404,8 @@ export function createHud() {
       heldSpell = null;
       document.body.classList.remove('holding');
       refresh();
-      el.chantStatus.textContent = 'Speak your chant';
+      // Shift no longer commits, so say what does.
+      el.chantStatus.textContent = 'Speak your chant — click to bind it';
       // Focus synchronously, then once more on the next frame. Focusing an
       // element inside a `visibility: hidden` subtree is a no-op in some
       // browsers, so we retry after the overlay has begun to appear.

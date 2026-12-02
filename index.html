@@ -248,8 +248,9 @@
                     <p class="tp-eyebrow">A game of spoken magic</p>
                     <h1 class="tp-title">Mage<span>Arena</span></h1>
                     <p class="tp-lede">
-                      Your words are your weapon. Press <b>Shift</b>, speak a chant, and the
-                      circle answers. Let go and it fades; left-click and it flies.
+                      Your words are your weapon. Hold <b>Shift</b> and speak a chant, then
+                      <b>click</b> to bind it to your belt. Let go of Shift and the words
+                      are lost — recall the card and click to cast.
                     </p>
 
                     <div class="tp-actions">
@@ -441,6 +442,29 @@
                       <button id="tree-close" class="icon-button" aria-label="Close skill tree">✕</button>
                     </div>
                   </header>
+
+                  <!--
+                    The three complexities. Each tab shows only its own register:
+                    single-element paths, then every two-school pairing, then
+                    every three-school combination.
+                  -->
+                  <nav class="tier-tabs" role="tablist" aria-label="Spell complexity">
+                    <button type="button" class="tier-tab" role="tab" data-tier="1" aria-selected="true">
+                      <span class="tier-numeral">I</span>
+                      <span class="tier-name">Single Element</span>
+                      <span class="tier-detail">6 schools</span>
+                    </button>
+                    <button type="button" class="tier-tab" role="tab" data-tier="2" aria-selected="false">
+                      <span class="tier-numeral">II</span>
+                      <span class="tier-name">Two Elements</span>
+                      <span class="tier-detail">all 15 pairings</span>
+                    </button>
+                    <button type="button" class="tier-tab" role="tab" data-tier="3" aria-selected="false">
+                      <span class="tier-numeral">III</span>
+                      <span class="tier-name">Three Elements</span>
+                      <span class="tier-detail">20 combinations</span>
+                    </button>
+                  </nav>
 
                   <nav class="tree-tabs map-toolbar" aria-label="Skill tree view">
                     <div class="tabs-row">

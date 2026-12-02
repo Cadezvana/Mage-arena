@@ -3530,7 +3530,15 @@ body.chanting-words .chant-breakdown {
 
 .tree-shell {
   display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  /*
+   * header · complexity tabs · map toolbar · the map · footer.
+   *
+   * The map row is the only flexible one; everything else is content-sized. The
+   * row count has to match the child count exactly — adding the tab strip without
+   * adding a row here made the map row collapse to zero height, which rendered
+   * the whole tree as an empty screen.
+   */
+  grid-template-rows: auto auto auto minmax(0, 1fr) auto;
   grid-template-columns: minmax(0, 1fr);
   flex: 0 1 1420px;
   min-width: 0;
@@ -5338,6 +5346,111 @@ body.chanting-words .chant-breakdown {
   position: absolute;
   inset: 0;
   pointer-events: none;
+}
+
+/* ============================ COMPLEXITY TABS ========================= */
+/*
+ * Three registers of one map. The tabs sit above the map and read as a
+ * progression rather than a filter bar: numerals, then a name, then what the
+ * register holds. Selecting one hides every node of the other two.
+ */
+.tier-tabs {
+  display: flex;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  border-bottom: 1px solid rgba(196, 172, 122, 0.18);
+}
+
+.tier-tab {
+  flex: 1 1 0;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-rows: auto auto;
+  gap: 2px 12px;
+  padding: 12px 18px 13px;
+  border: 0;
+  border-right: 1px solid rgba(196, 172, 122, 0.12);
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.2s ease, border-color 0.2s ease;
+}
+
+.tier-tab:last-child {
+  border-right: 0;
+}
+
+.tier-tab:hover {
+  background: rgba(226, 214, 186, 0.04);
+}
+
+.tier-tab[aria-selected='true'] {
+  border-bottom-color: #d8b877;
+  background: linear-gradient(180deg, rgba(216, 184, 119, 0.1), transparent);
+}
+
+.tier-numeral {
+  grid-row: 1 / span 2;
+  align-self: center;
+  font-family: var(--font-display);
+  font-size: 22px;
+  line-height: 1;
+  color: rgba(216, 184, 119, 0.42);
+  transition: color 0.2s ease;
+}
+
+.tier-tab[aria-selected='true'] .tier-numeral {
+  color: #f0d9a4;
+}
+
+.tier-name {
+  font-family: var(--font-display);
+  font-size: 12px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #e8dfc9;
+}
+
+.tier-detail {
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: rgba(226, 214, 186, 0.42);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/*
+ * Hidden by the register filter. Kept in place so the map never reflows.
+ *
+ * `display: none` rather than an opacity fade: the other two registers are not a
+ * state of the node, they are simply not part of this tab. Fading them left
+ * ghosts of ninety pair clusters hanging around the single-element wheel, and at
+ * low zoom those ghosts were more visible than the circles that mattered.
+ *
+ * `!important` because the per-state rules below (`locked`, `core`, `bound`) set
+ * opacity on the same element, and a filtered node must not inherit the visual
+ * weight of a state nobody is being told about.
+ */
+.mnode.is-filtered,
+.map-label.is-filtered,
+.map-edge.is-filtered {
+  display: none !important;
+}
+
+@media (max-width: 760px) {
+  /* The names carry the meaning; the numerals go first. */
+  .tier-numeral {
+    display: none;
+  }
+  .tier-tab {
+    grid-template-columns: 1fr;
+    padding: 9px 10px 10px;
+  }
 }
 
 .mnode {

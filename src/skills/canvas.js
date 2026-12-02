@@ -50,6 +50,14 @@ function el(tag, cls, text) {
  * @param {Function} opts.colorOf    node -> css colour
  */
 export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
+  /*
+   * The register currently on show. `null` means everything.
+   *
+   * Filtering is done by hiding, not by rebuilding: the map's geometry, its
+   * camera and every node's wired-up click handler stay put, so switching tabs
+   * is instant and cannot leave a stale listener behind.
+   */
+  let filter = null;
   // --------------------------------------------------------------- structure
   const root = el('div', 'map-root');
   const viewport = el('div', 'map-viewport');
@@ -528,7 +536,75 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
    * Repaint node classes and edge states from the progression. Called after a
    * bind, so the map lights up without rebuilding it.
    */
+  /**
+   * Show only what the current register contains.
+   *
+   * Hidden nodes keep their place in the world so the map never reflows, but
+   * they leave the tab order and ignore clicks, and any edge that touches one is
+   * hidden with it — a tether to a circle you cannot see reads as a bug.
+   */
+  function applyFilter() {
+    for (const { el: b, node } of nodeEls.values()) {
+      const shown = !filter || filter(node);
+      b.classList.toggle('is-filtered', !shown);
+      b.tabIndex = shown ? 0 : -1;
+      b.setAttribute('aria-hidden', shown ? 'false' : 'true');
+      const entry = nodeEls.get(node.id);
+      if (entry && entry.label) entry.label.classList.toggle('is-filtered', !shown);
+    }
+    for (const { line, edge } of edgeEls) {
+      const shown = !filter || (filter(edge.to) && (!edge.from || filter(edge.from)));
+      line.classList.toggle('is-filtered', !shown);
+    }
+  }
+
+  /**
+   * Change the register on show and re-frame the camera on what is left.
+   *
+   * `focusVisible` reframes to the visible nodes' bounding box; without it the
+   * camera keeps its position and the tab switch only changes what is drawn.
+   */
+  function setFilter(fn, { focusVisible = true } = {}) {
+    filter = typeof fn === 'function' ? fn : null;
+    applyFilter();
+    if (focusVisible) frameVisible();
+  }
+
+  /** Fit the camera to whatever survives the filter, with a little air. */
+  function frameVisible() {
+    const shown = world.nodes.filter((n) => !filter || filter(n));
+    if (!shown.length) return;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const n of shown) {
+      minX = Math.min(minX, n.x - n.r);
+      minY = Math.min(minY, n.y - n.r);
+      maxX = Math.max(maxX, n.x + n.r);
+      maxY = Math.max(maxY, n.y + n.r);
+    }
+    const rect = viewportRect();
+    if (!rect.width || !rect.height) return;
+    const w = Math.max(1, maxX - minX);
+    const h = Math.max(1, maxY - minY);
+    /*
+     * Generous padding: the bounding box is built from node *radii*, but a label
+     * hangs off each circle and the outermost cluster needs air around it, so a
+     * tight fit clips the very groups the player opened the tab to read.
+     */
+    const pad = 1.34;
+    const next = Math.min(rect.width / (w * pad), rect.height / (h * pad));
+    scale = clampScale(next);
+    tx = rect.width / 2 - ((minX + maxX) / 2) * scale;
+    ty = rect.height / 2 - ((minY + maxY) / 2) * scale;
+    hasFit = true;
+    refScale = scale;
+    applyTransform();
+  }
+
   function paint(progression) {
+    applyFilter();
     for (const { el: b, node } of nodeEls.values()) {
       const s = stateOf(node, progression);
       b.classList.toggle('bound', s.bound);
@@ -593,9 +669,15 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
       return { x: tx + node.x * scale, y: ty + node.y * scale, r: node.r * scale };
     },
     paint,
+    setFilter,
+    frameVisible,
     resize: () => {
       const r = viewportRect();
-      if (r.width && r.height) fit();
+      if (!r.width || !r.height) return;
+      // Reframe the current register, not the whole map: resizing the window must
+      // not silently pull a player out of the tab they were reading.
+      if (filter) frameVisible();
+      else fit();
     },
     destroy: () => observer.disconnect(),
   };

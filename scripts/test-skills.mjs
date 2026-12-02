@@ -49,11 +49,11 @@ function test(name, fn) {
 
 test('the world map holds every ability in the game', () => {
   const W = layoutWorld(TREE);
-  assert.equal(W.nodes.length, 256, 'expected 250 abilities plus 6 cores');
+  assert.equal(W.nodes.length, 267, 'expected 261 abilities plus 6 cores');
   const abilities = W.nodes.filter((n) => n.kind !== 'core');
-  assert.equal(abilities.length, 250);
+  assert.equal(abilities.length, 261);
   assert.equal(W.nodes.filter((n) => n.kind === 'fusion').length, 90);
-  assert.equal(W.nodes.filter((n) => n.kind === 'secret').length, 10);
+  assert.equal(W.nodes.filter((n) => n.kind === 'secret').length, 21);
   assert.equal(W.nodes.filter((n) => n.kind === 'node').length, 150);
 });
 
@@ -484,12 +484,12 @@ test('node ids are unique', () => {
   }
 });
 
-test('the tree totals 250 nodes: 150 school, 90 hybrid, 10 triple', () => {
+test('the tree totals 261 nodes: 150 school, 90 hybrid, 21 triple', () => {
   const stats = treeStats();
-  assert.equal(stats.total, 250);
+  assert.equal(stats.total, 261);
   assert.equal(stats.school, 150);
   assert.equal(stats.hybrids, 90);
-  assert.equal(stats.triples, 10);
+  assert.equal(stats.triples, 21);
 });
 
 test('every element has UI metadata', () => {
