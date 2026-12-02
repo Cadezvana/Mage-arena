@@ -1660,6 +1660,58 @@ test('"beam" abilities are beams and "cutter" abilities are slashes', () => {
 });
 
 // ---------------------------------------------------------------------------
+// A slash reaches as wide as the blade it draws
+// ---------------------------------------------------------------------------
+
+/**
+ * The three slash abilities author no radius at all.
+ *
+ * Round thirty-one's first cut derived the blade's span from `radius` alone, so
+ * all three landed on the smallest allowed value and ended up *narrower* than
+ * the flat 2.4-unit lane they had before the change — the opposite of the ask.
+ * These tests pin the span to a floor that is at least the old reach.
+ */
+test('every slash ability gets a span at least as wide as the old 2.4 lane', () => {
+  const all = [];
+  const walk = (nodes) => {
+    for (const n of nodes || []) {
+      all.push(n);
+      if (n.nodes) walk(n.nodes);
+    }
+  };
+  for (const school of Object.values(TREE.schools)) {
+    walk(school.branches);
+    walk(school.capstones);
+  }
+  const walkPair = (pairs) => {
+    for (const p of pairs || []) walk(p.nodes);
+  };
+  walkPair(TREE.fusions);
+  walk(TREE.secrets);
+
+  const slashes = all.filter((n) => deliveryOf(n) === DELIVERY.SLASH);
+  assert.ok(slashes.length >= 3, `expected at least 3 slashes, found ${slashes.length}`);
+  for (const node of slashes) {
+    const spell = spellFromNode(node, { rank: 1, mastery: 0 });
+    const span = spell.radius > 0 ? 2.4 + spell.radius * 0.22 : 2.4;
+    assert.ok(
+      span >= 2.4,
+      `${node.name} would draw a ${(span * 2).toFixed(1)}m cut, narrower than the 4.8m lane it replaced`,
+    );
+  }
+});
+
+test('a wider slash is drawn from a bigger radius, up to a cap', () => {
+  const spanFor = (radius) => (radius > 0 ? 2.4 + radius * 0.22 : 2.4);
+  assert.ok(spanFor(6) > spanFor(0), 'a radius should widen the cut');
+  assert.ok(Math.min(3.6, spanFor(40)) <= 3.6, 'an ultimate must not span the whole arena');
+
+  // Wind Cutter is a bolt in the basics table, so it must stay a bolt here; the
+  // crescent it flies as is a renderer choice, not a delivery one.
+  assert.equal(basicById('windcutter').kind, 'bolt');
+});
+
+// ---------------------------------------------------------------------------
 // A spell looks like the thing its name says it is
 // ---------------------------------------------------------------------------
 

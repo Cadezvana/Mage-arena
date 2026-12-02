@@ -439,66 +439,272 @@ const BUILDERS = {
  * its shape, so this one keeps that promise: a thin curved plane with a sharpened
  * leading edge, and a trail of cut air behind it.
  */
-function buildWindBlade() {
+/**
+ * A horizontal crescent of cutting air.
+ *
+ * This is the shape the whole slash family is built from, and getting it *flat*
+ * is the entire point. The first version was a torus spun about its flight axis,
+ * which reads as a thrown disc — a ribbon of light with a round hole in the
+ * middle, seen edge-on most of the time. A cut is not a disc: it is a thin
+ * horizontal plane, wide across and shallow top-to-bottom, like the arc of a
+ * scythe seen from the side.
+ *
+ * So: the crescent lies in the group's local XZ plane (horizontal), its opening
+ * faces the direction of travel, and its two points sweep back and outward. The
+ * group is oriented once at spawn so local +Z is the flight direction and local
+ * +X is the cut's width — which means the blade never spins in flight (a spinning
+ * blade would turn edge-on and vanish) and its width always matches the hitbox.
+ *
+ * @param {number} tint base colour of the blade
+ * @param {number} accent brighter colour of the leading edge
+ * @param {number} width half-span of the crescent, in world units
+ */
+export function buildCrescent(tint = 0xeafcff, accent = 0x8fe4ff, width = 1.15) {
   const group = new THREE.Group();
+  const ARC = Math.PI * 0.78;
 
-  // The blade itself: a partial torus, squashed into a crescent.
-  const blade = new THREE.Mesh(
-    new THREE.TorusGeometry(0.62, 0.035, 6, 34, Math.PI * 0.92),
-    additiveMat({ color: 0xeafcff, opacity: 0.92 }),
-  );
-  blade.rotation.z = Math.PI * 0.54;
-  blade.scale.set(1, 0.72, 1);
-  group.add(blade);
+  /*
+   * The body of the cut: a filled crescent, built from a ring of vertices whose
+   * *inner* radius pulls away from the outer edge toward each tip.
+   *
+   * A torus of tube radius 0.045 was the previous blade and it was wrong in play:
+   * from behind the caster it is a wire hoop, and against grass it read as two
+   * thin white outlines with a hole in the middle. A slash in flight is a wall
+   * of disturbed air with a bright edge, so the shape is filled and tapers to a
+   * point at both ends.
+   *
+   * The crescent is generated in the XZ plane directly rather than being a torus
+   * rotated into place, so nothing can tip it out of horizontal later.
+   */
+  const SEGMENTS = 56;
+  const outer = width;
+  const positions = [];
+  const uvs = [];
+  const indices = [];
 
-  // An inner echo, slightly behind and bluer, so the blade has some thickness.
-  const echo = new THREE.Mesh(
-    new THREE.TorusGeometry(0.62, 0.075, 6, 30, Math.PI * 0.88),
-    additiveMat({ color: 0x8fe4ff, opacity: 0.4 }),
+  /** Radius of the inner edge at `t` (0..1 along the arc): thin at both ends. */
+  const innerAt = (t) => {
+    // sin(t*PI) is 0 at both tips, 1 mid-arc, so the blade is widest at the
+    // middle and vanishes to a point where the arc ends.
+    const body = Math.sin(t * Math.PI);
+    return outer * (1 - 0.52 * body);
+  };
+
+  for (let i = 0; i <= SEGMENTS; i++) {
+    const t = i / SEGMENTS;
+    // Sweep from one end of the arc to the other, centred on +Z.
+    const a = -ARC / 2 + ARC * t;
+    const sx = Math.sin(a);
+    const sz = Math.cos(a);
+    const rIn = innerAt(t);
+    // Inner then outer vertex, so ribbon triangles are simple.
+    positions.push(sx * rIn, 0, sz * rIn);
+    positions.push(sx * outer, 0, sz * outer);
+    // u runs tip to tip; v is the thin inner edge to the broad outer edge.
+    uvs.push(t, 0, t, 1);
+    if (i < SEGMENTS) {
+      const k = i * 2;
+      indices.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
+    }
+  }
+
+  const bodyGeo = new THREE.BufferGeometry();
+  bodyGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  bodyGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  bodyGeo.setIndex(indices);
+  bodyGeo.computeVertexNormals();
+
+  /*
+   * Additive blending means opacity *stacks* where the ribbon overlaps itself,
+   * which is why the body is deliberately faint: the bright edge does the
+   * reading, and this only fills the wall behind it with a breath of light.
+   */
+  const bodyMat = additiveMat({
+    color: tint,
+    opacity: 0.3,
+    vertexColors: true,
+  });
+  /*
+   * Fade the body out at both tips and keep it strongest at the outer edge by
+   * baking a gradient into vertex colours. Without this the ribbon's ends cut
+   * off as hard vertical lines.
+   */
+  const colors = [];
+  for (let i = 0; i <= SEGMENTS; i++) {
+    const t = i / SEGMENTS;
+    const tip = Math.sin(t * Math.PI);       // 0 at tips, 1 mid
+    const strength = 0.22 + tip * 0.78;
+    // inner vertex is dimmer, outer vertex carries the blade's colour.
+    colors.push(0.45 * strength, 0.55 * strength, 0.65 * strength);
+    colors.push(strength, strength, strength);
+  }
+  bodyGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+
+  const body = new THREE.Mesh(bodyGeo, bodyMat);
+  group.add(body);
+
+  /*
+   * The bright leading edge: a thin band riding just outside the body's outer
+   * arc, so the silhouette has one hard, unmistakable line. It is a separate
+   * ribbon rather than a torus because it has to taper with the body.
+   */
+  const edgePositions = [];
+  const edgeUvs = [];
+  const edgeIdx = [];
+  const edgeInner = outer * 0.985;
+  const edgeOuter = outer * 1.045;
+  for (let i = 0; i <= SEGMENTS; i++) {
+    const t = i / SEGMENTS;
+    const a = -ARC / 2 + ARC * t;
+    /*
+     * The band shrinks to zero *thickness* at the tips without ever letting its
+     * outer radius fall below its inner one.
+     *
+     * The first version modulated the two radii independently, so near the ends
+     * the outer edge ended up inside the inner one and the ribbon folded over
+     * itself — visible as a bright hook curling back at each tip. Width now
+     * tapers to nothing while the inner radius stays fixed.
+     */
+    const shoulder = Math.pow(Math.sin(Math.PI * t), 0.5);
+    const rIn = edgeInner;
+    const rOut = edgeInner + (edgeOuter - edgeInner) * shoulder;
+    const sx = Math.sin(a);
+    const sz = Math.cos(a);
+    edgePositions.push(sx * rIn, 0, sz * rIn);
+    edgePositions.push(sx * rOut, 0, sz * rOut);
+    edgeUvs.push(t, 0, t, 1);
+    if (i < SEGMENTS) {
+      const k = i * 2;
+      edgeIdx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
+    }
+  }
+  const edgeGeo = new THREE.BufferGeometry();
+  edgeGeo.setAttribute('position', new THREE.Float32BufferAttribute(edgePositions, 3));
+  edgeGeo.setAttribute('uv', new THREE.Float32BufferAttribute(edgeUvs, 2));
+  edgeGeo.setIndex(edgeIdx);
+  edgeGeo.computeVertexNormals();
+
+  const edgeMat = additiveMat({ color: 0xffffff, opacity: 0.62 });
+  const edge = new THREE.Mesh(edgeGeo, edgeMat);
+  edge.position.y = 0.004;
+  group.add(edge);
+
+  /*
+   * The blade's own thickness: a shallow vertical band standing on the cutting
+   * edge.
+   *
+   * A perfectly flat plane is correct but nearly invisible from the caster's
+   * eye — a horizontal cut is seen *edge-on* at eye level and collapses to a
+   * hairline, which is how Wind Cutter looked in play even once the shape was
+   * right. Real blades have thickness, so the outer edge is extruded a little
+   * above and below the plane and fades to nothing top and bottom. It stays
+   * unmistakably horizontal — the band is 0.68 units tall against a 3.5 metre
+   * span, a ratio of about 1:5, so it reads as a broad shearing cut rather than
+   * as a vertical wall — but it now has a body you can see from any angle,
+   * including the caster's own eye, which is level with the cut.
+   */
+  const BAND = 0.34;
+  const bandPositions = [];
+  const bandColors = [];
+  const bandIdx = [];
+  for (let i = 0; i <= SEGMENTS; i++) {
+    const t = i / SEGMENTS;
+    const a = -ARC / 2 + ARC * t;
+    const shoulder = Math.pow(Math.sin(Math.PI * t), 0.5);
+    const r = outer * 0.995 * (0.93 + 0.07 * shoulder);
+    const sx = Math.sin(a);
+    const sz = Math.cos(a);
+    // top, middle, bottom — the middle row carries full brightness.
+    bandPositions.push(sx * r, BAND * shoulder, sz * r);
+    bandPositions.push(sx * r, 0, sz * r);
+    bandPositions.push(sx * r, -BAND * shoulder, sz * r);
+    bandColors.push(0.25 * shoulder, 0.35 * shoulder, 0.45 * shoulder);
+    bandColors.push(shoulder, shoulder, shoulder);
+    bandColors.push(0.25 * shoulder, 0.35 * shoulder, 0.45 * shoulder);
+    if (i < SEGMENTS) {
+      const k = i * 3;
+      // upper quad
+      bandIdx.push(k, k + 1, k + 3, k + 1, k + 4, k + 3);
+      // lower quad
+      bandIdx.push(k + 1, k + 2, k + 4, k + 2, k + 5, k + 4);
+    }
+  }
+  const bandGeo = new THREE.BufferGeometry();
+  bandGeo.setAttribute('position', new THREE.Float32BufferAttribute(bandPositions, 3));
+  bandGeo.setAttribute('color', new THREE.Float32BufferAttribute(bandColors, 3));
+  bandGeo.setIndex(bandIdx);
+  bandGeo.computeVertexNormals();
+  const bandMat = additiveMat({ color: tint, opacity: 0.34, vertexColors: true });
+  const band = new THREE.Mesh(bandGeo, bandMat);
+  group.add(band);
+
+  /*
+   * A faint wake behind the cut, so the blade is not a decal pasted on the air.
+   * Kept well below the body in brightness — it is atmosphere, not a second
+   * blade, and at 0.16 it was invisible anyway; 0.1 is a deliberate puff.
+   */
+  const wake = new THREE.Mesh(
+    new THREE.RingGeometry(outer * 0.3, outer * 0.96, 26, 1, Math.PI / 2 - ARC / 2, ARC),
+    additiveMat({ color: accent, opacity: 0.1 }),
   );
-  echo.rotation.z = Math.PI * 0.54;
-  echo.scale.set(1, 0.72, 1);
-  echo.position.z = -0.03;
-  group.add(echo);
+  wake.rotation.x = -Math.PI / 2;
+  wake.position.set(0, -0.02, -0.05);
+  group.add(wake);
 
   const glow = new THREE.Sprite(
     new THREE.SpriteMaterial({
-      map: glowTex, color: 0xb8f6ff, transparent: true,
-      depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.55,
+      map: glowTex, color: accent, transparent: true,
+      depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.2,
     }),
   );
-  glow.scale.setScalar(1.9);
+  glow.scale.setScalar(width * 1.9);
+  glow.position.y = -0.04;
   group.add(glow);
-
-  // Two thin streaks of cut air trailing the blade.
-  const streaks = [];
-  for (let i = 0; i < 2; i++) {
-    const streak = new THREE.Mesh(
-      new THREE.BoxGeometry(0.014, 0.014, 0.85),
-      additiveMat({ color: 0xdffaff, opacity: 0.5 }),
-    );
-    streak.position.set((i - 0.5) * 0.42, 0, -0.5);
-    group.add(streak);
-    streaks.push(streak);
-  }
 
   return {
     group,
     update(t) {
-      // Spin about the flight axis, so it reads as a thrown cutting disc.
-      blade.rotation.y = t * 11;
-      echo.rotation.y = t * 11;
-      const pulse = 1 + Math.sin(t * 22) * 0.05;
-      blade.scale.set(pulse, 0.72 * pulse, 1);
-      streaks.forEach((st, i) => {
-        st.position.z = -0.5 - ((t * 7 + i * 0.4) % 1) * 0.7;
-        st.material.opacity = 0.5 * (1 - ((t * 7 + i * 0.4) % 1));
-      });
+      /*
+       * The blade does not spin. It *breathes* along its own plane and shimmers
+       * in brightness, which is what a travelling cut actually looks like. The
+       * old spin about the flight axis turned the crescent edge-on twice a
+       * revolution, so it flashed in and out of visibility.
+       */
+      const pulse = 1 + Math.sin(t * 16) * 0.03;
+      // Stretch across the span and pinch along it, never out of the plane.
+      body.scale.set(pulse, 1, 1 + Math.sin(t * 9) * 0.05);
+      edge.scale.set(pulse, 1, 1 + Math.sin(t * 9) * 0.05);
+      band.scale.set(pulse, 1, 1 + Math.sin(t * 9) * 0.05);
+      wake.scale.setScalar(1 + Math.sin(t * 7) * 0.05);
+      bodyMat.opacity = 0.26 + Math.sin(t * 14) * 0.05;
+      bandMat.opacity = 0.3 + Math.sin(t * 14) * 0.06;
+      glow.material.opacity = 0.17 + Math.sin(t * 12) * 0.05;
     },
-    color: 0xb8f6ff,
-    // A blade is wider than a bolt is round, so it is easier to clip with.
-    hitRadius: 0.52,
+    color: tint,
+    /*
+     * How wide the cut is, in world units, as a *half span*.
+     *
+     * This is the number the collision code uses: a slash hits anything within
+     * `width` of its centre line along the plane, plus its own body radius. It
+     * is exported so the crescent's size and the hitbox can never disagree —
+     * they are the same number.
+     */
+    halfWidth: width,
+    hitRadius: 0.5,
   };
+}
+
+/**
+ * Wind Cutter's blade: the basic spell the slash family is modelled on.
+ *
+ * Width 1.75 rather than the crescent's 1.15 default. The default was sized to
+ * look like a blade at rest; in flight, against a dummy nearly two metres wide,
+ * a 2.3-metre span read as a thin streak you had to aim exactly. At 3.5 metres
+ * across it reads as a cut you swept with — which is what the spell's name
+ * promises, and what its plane hit-test now covers.
+ */
+function buildWindBlade() {
+  return buildCrescent(0xeafcff, 0x8fe4ff, 1.75);
 }
 
 /**
@@ -819,13 +1025,27 @@ export function createSpellSystem(scene, { getTargets } = {}) {
       velocity: direction.clone().multiplyScalar(speed || 34),
       // A blade is wider than a bolt is round; the builder decides its own girth.
       radius: visual.hitRadius || radius,
+      /*
+       * A slash is a plane, not a sphere, and the collision test below reads
+       * this to decide how wide across the path it reaches. It is the same
+       * number the crescent was built with, so the drawn blade and the hitbox
+       * cannot disagree.
+       */
+      halfWidth: visual.halfWidth || 0,
       spellId: spellId || null,
       life: 0,
       maxLife: 4.2,
       alive: true,
       trail: [],
       trailAccum: 0,
-      radiusDamage: 2.2 + power * 0.85,
+      /*
+       * A slash's impact is as wide as the cut that caused it. A round bolt
+       * bursts in a circle; a blade hits everything it swept through, so its
+       * impact reach is scaled by the blade's half-span.
+       */
+      radiusDamage: visual.halfWidth
+        ? (2.2 + power * 0.85) + visual.halfWidth * 1.6
+        : 2.2 + power * 0.85,
       wobble: Math.random() * Math.PI * 2,
     };
     projectiles.push(projectile);
@@ -1394,10 +1614,32 @@ export function createSpellSystem(scene, { getTargets } = {}) {
   function spawnTrail(p, dt) {
     const color = p.info.color;
     const accent = p.info.accent;
-    const geo = new THREE.SphereGeometry(p.radius * (0.22 + Math.random() * 0.18), 5, 4);
-    const mat = additiveMat({ color: Math.random() > 0.4 ? color : accent, opacity: 0.75 });
+    /*
+     * A blade leaves a *streak*, not a string of beads.
+     *
+     * The trail was one small sphere per blob for every projectile, so Wind
+     * Cutter — which spawns a blob every 8ms — laid a dense chain of fat white
+     * puffs down its path that buried the crescent and read as a cloud. A plane
+     * instead leaves one wide, almost flat sliver so the trail follows the same
+     * horizontal cut the blade does, and at a low opacity it hints at the wake
+     * without competing with the blade itself.
+     */
+    const isPlane = p.halfWidth > 0;
+    const geo = isPlane
+      ? new THREE.SphereGeometry(1, 6, 3)
+      : new THREE.SphereGeometry(p.radius * (0.22 + Math.random() * 0.18), 5, 4);
+    const mat = additiveMat({
+      color: Math.random() > 0.4 ? color : accent,
+      opacity: isPlane ? 0.22 : 0.75,
+    });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.position.copy(p.mesh.position);
+    if (isPlane) {
+      // Wide across the cut, wafer-thin vertically, short along the path: the
+      // silhouette of the wound the blade just made.
+      mesh.scale.set(p.halfWidth * 0.8, 0.035, 0.22);
+      mesh.rotation.y = Math.atan2(p.velocity.x, p.velocity.z);
+    }
     scene.add(mesh);
     const drift = new THREE.Vector3(
       (Math.random() - 0.5) * 1.4,
@@ -1413,8 +1655,18 @@ export function createSpellSystem(scene, { getTargets } = {}) {
         this.t += dt2;
         const k = this.t / this.life;
         mesh.position.addScaledVector(drift, dt2);
-        mesh.scale.setScalar(1 + k * 0.9);
-        mat.opacity = (1 - k) * 0.7;
+        if (isPlane) {
+          // Spread outward as it fades, rather than growing into a ball.
+          mesh.scale.set(
+            p.halfWidth * (0.8 + k * 0.35),
+            0.035 * (1 - k * 0.6),
+            0.22 + k * 0.3,
+          );
+          mat.opacity = (1 - k) * 0.22;
+        } else {
+          mesh.scale.setScalar(1 + k * 0.9);
+          mat.opacity = (1 - k) * 0.7;
+        }
         return k >= 1;
       },
       dispose() {
@@ -1440,13 +1692,46 @@ export function createSpellSystem(scene, { getTargets } = {}) {
     const wall = blockedAtHeight(pos.x, pos.y, pos.z);
     if (wall) return { hit: true, point: pos.clone(), cover: wall };
 
-    // Targets
+    /*
+     * Targets.
+     *
+     * A round bolt is a sphere and a distance test is exactly right for it. A
+     * slash is not: it is a horizontal plane a couple of metres wide and a few
+     * centimetres thick, so the distance test clipped only what happened to be
+     * within half a metre of the plane's *centre*. Wind Cutter was drawn as a
+     * broad crescent and flew through the arena cutting a narrow lane.
+     *
+     * When the projectile carries a `halfWidth` it is tested as a plane: the
+     * target's offset from the blade's centre is split into "across" (in the
+     * horizontal plane, where the blade is wide) and "vertical" (where it is
+     * thin), and each is compared against its own reach.
+     */
     const targets = getTargets ? getTargets() : [];
     for (const target of targets) {
       if (!target.alive) continue;
       tempVec.copy(target.position);
       tempVec.y += target.hitHeight || 1;
-      if (tempVec.distanceTo(pos) < p.radius + (target.radius || 0.9)) {
+      const girth = target.radius || 0.9;
+
+      if (p.halfWidth > 0) {
+        /*
+         * The flight direction is derived from the velocity rather than stored,
+         * because the air element steers its projectile every frame.
+         */
+        const forward = tempVec2.copy(p.velocity).normalize();
+        const to = tempVec.clone().sub(pos);
+        const along = to.dot(forward);
+        const side = to.clone().addScaledVector(forward, -along);
+        const lateral = Math.hypot(side.x, side.z);
+        const vertical = Math.abs(side.y);
+        if (
+          Math.abs(along) < 1.1 + girth &&
+          lateral < p.halfWidth + girth &&
+          vertical < 1.4 + girth * 0.5
+        ) {
+          return { hit: true, point: pos.clone(), target };
+        }
+      } else if (tempVec.distanceTo(pos) < p.radius + girth) {
         return { hit: true, point: pos.clone(), target };
       }
     }
@@ -1487,17 +1772,32 @@ export function createSpellSystem(scene, { getTargets } = {}) {
       p.mesh.position.addScaledVector(p.velocity, dt);
       p.mesh.updateMatrixWorld();
 
-      // Orient the bolt along its path.
+      /*
+       * Orient the body along its path — but a blade only yaws.
+       *
+       * `lookAt` aims the group's +Z down the velocity, which is right for a
+       * bolt: a lump of rock should tumble to face where it is going. A crescent
+       * is not a lump. Its cut is the local XZ plane, so any pitch or roll tilts
+       * the blade out of horizontal — and an air blade wobbles *vertically* every
+       * frame, so `lookAt` was tipping the cut toward the sky and back. Wind
+       * Cutter flew as a wobbling, raked wedge instead of a level crescent.
+       * Planes therefore take a single yaw and keep their edge level, matching
+       * the rule the slash ability already follows.
+       */
       if (p.velocity.lengthSq() > 0.001) {
-        tempVec.copy(p.mesh.position).add(p.velocity);
-        p.mesh.lookAt(tempVec);
+        if (p.halfWidth > 0) {
+          p.mesh.rotation.set(0, Math.atan2(p.velocity.x, p.velocity.z), 0);
+        } else {
+          tempVec.copy(p.mesh.position).add(p.velocity);
+          p.mesh.lookAt(tempVec);
+        }
       }
 
       p.visual.update(p.life, p.velocity.clone().normalize());
 
       // Trail
       p.trailAccum += dt;
-      const interval = p.element === 'air' ? 0.008 : 0.018;
+      const interval = p.halfWidth > 0 ? 0.022 : p.element === 'air' ? 0.008 : 0.018;
       while (p.trailAccum > interval) {
         p.trailAccum -= interval;
         spawnTrail(p, dt);
@@ -1686,32 +1986,46 @@ export function createSpellSystem(scene, { getTargets } = {}) {
       // ------------------------------------------------------------- slash
       case 'slash': {
         /*
-         * A crescent of cutting air thrown flat and wide. It travels with its
-         * own lifetime rather than a projectile object, because a slash is a
-         * short-lived plane rather than a sphere.
+         * A crescent of cutting air thrown flat and wide.
+         *
+         * It travels with its own lifetime rather than a projectile object,
+         * because a slash is a short-lived plane rather than a sphere, and it
+         * uses the same `buildCrescent` as Wind Cutter so a tree ability and a
+         * basic spell cut with the same shape.
+         *
+         * The skill's own `radius` widens the cut. A slash is the one delivery
+         * where a bigger number should read as a *broader* stroke rather than a
+         * fatter ball, so the radius drives the crescent's half-span (clamped so
+         * a radius-14 ultimate does not cover the whole arena in one stroke).
          */
-        const group = new THREE.Group();
-        const crescent = new THREE.Mesh(
-          new THREE.TorusGeometry(1.5, 0.055, 8, 40, Math.PI * 1.15),
-          additiveMat({ color: info.accent, opacity: 0.95 }),
-        );
-        crescent.rotation.y = Math.PI / 2;
-        group.add(crescent);
-        const glow = new THREE.Sprite(
-          new THREE.SpriteMaterial({
-            map: glowTex, color: info.color, transparent: true,
-            depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.8,
-          }),
-        );
-        glow.scale.setScalar(3.4);
-        group.add(glow);
-        group.position.copy(origin2);
-        group.lookAt(origin2.clone().add(aim));
-        scene.add(group);
+        /*
+         * The span is anchored at 2.4, not derived from radius alone.
+         *
+         * Every slash node in the tree authors no radius at all, so a formula
+         * that started near zero gave them all a 1.15 half-span — *narrower*
+         * than the flat 2.4 lane they used to have. The whole point of the
+         * change was a wider cut, so the floor is the old reach and the
+         * skill's own radius (when it has one) pushes out from there.
+         */
+        const span = radius > 0 ? radius : 0;
+        const halfWidth = Math.min(3.6, 2.4 + span * 0.22);
+        const visual = buildCrescent(info.accent, info.color, halfWidth);
+        visual.group.position.copy(origin2);
+        /*
+         * No `lookAt` any more. A crescent has an up and a down; pointing it with
+         * lookAt let the arc tilt wherever the aim ray went, which is how a
+         * horizontal cut ended up angled toward the floor. The group is instead
+         * yawed to face the aim and left level, so the cut is always a horizontal
+         * plane — and it keeps its own orientation in flight rather than
+         * re-aiming at every step.
+         */
+        visual.group.rotation.y = Math.atan2(aim.x, aim.z);
+        scene.add(visual.group);
 
         abilities.push({
-          kind: 'slash', group, crescent, glow, element, damage,
+          kind: 'slash', group: visual.group, visual, element, damage,
           direction: aim.clone(), travelled: 0, life: 0, range, speed: speed * 1.6,
+          halfWidth,
           hit: new Set(),
         });
         break;
@@ -1947,18 +2261,40 @@ export function createSpellSystem(scene, { getTargets } = {}) {
       if (a.kind === 'slash') {
         a.travelled += a.speed * dt;
         a.group.position.addScaledVector(a.direction, a.speed * dt);
-        a.group.lookAt(a.group.position.clone().add(a.direction));
-        a.crescent.rotation.z += dt * 9;
-        a.glow.material.opacity = Math.max(0, 0.85 * (1 - a.life / 0.7));
+        /*
+         * The blade keeps the yaw it was spawned with. It used to `lookAt` the
+         * step direction every frame, which let the plane pitch and roll to
+         * follow the aim — so a horizontal cut could end up standing on edge or
+         * raking into the floor as the player looked up.
+         */
+        // Breathing and fading are the visual's own job, so it keeps the whole
+        // of its animation in one place instead of being poked from the loop.
+        a.visual.update(a.life);
 
-        // Sweep hit test: everything within a band around the plane's path.
+        /*
+         * Sweep hit test, widened to the crescent's own span.
+         *
+         * This used a hard-coded 2.4-unit perpendicular reach, so a slash only
+         * ever clipped what was almost exactly in front of its centre — the
+         * blade was drawn three metres wide and hit a two-metre lane. The reach
+         * now comes from the *same* number the geometry was built with
+         * (`halfWidth`), so what is drawn is what is hit.
+         *
+         * `along` is given a small positive window because the plane is thick
+         * enough to overlap a target across a frame at these speeds; a negative
+         * one would let a blade hit things it had already flown past.
+         */
         const targets = getTargets ? getTargets() : [];
         for (const target of targets) {
           if (!target.alive || a.hit.has(target)) continue;
           const to = target.position.clone().setY(target.position.y + 1.2).sub(a.group.position);
           const along = to.dot(a.direction);
-          const perp = to.clone().addScaledVector(a.direction, -along).length();
-          if (Math.abs(along) < 1.7 && perp < 2.4 + (target.radius || 0.9)) {
+          const side = to.clone().addScaledVector(a.direction, -along);
+          // Horizontal reach is the blade's span; vertical is deliberately
+          // shallow, because a cut is a plane and not a sphere.
+          const lateral = Math.hypot(side.x, side.z);
+          const vertical = Math.abs(side.y);
+          if (Math.abs(along) < 1.7 && lateral < a.halfWidth + (target.radius || 0.9) && vertical < 2.0) {
             a.hit.add(target);
             target.hp = Math.max(0, target.hp - Math.round(a.damage));
             (target.hits || (target.hits = [])).push({
@@ -2014,6 +2350,8 @@ export function createSpellSystem(scene, { getTargets } = {}) {
   }
 
   return {
+    /** Shaped abilities in flight — exposed so probes can read their hitbox. */
+    abilities,
     cast,
     strike,
     update,
