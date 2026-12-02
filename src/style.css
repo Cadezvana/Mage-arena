@@ -1545,7 +1545,7 @@ body.chanting-words .chant-breakdown {
   --el-glow: rgba(232, 205, 148, 0.4);
   position: relative;
   min-width: 0;
-  padding: 18px 20px 26px;
+  padding: 16px 20px 18px;
   overflow-y: auto;
   scrollbar-width: thin;
   background-image:
@@ -1559,8 +1559,8 @@ body.chanting-words .chant-breakdown {
   align-items: flex-start;
   justify-content: space-between;
   gap: 20px;
-  padding-bottom: 14px;
-  margin-bottom: 18px;
+  padding-bottom: 10px;
+  margin-bottom: 8px;
   border-bottom: 1px solid rgba(196, 172, 122, 0.12);
 }
 
@@ -2450,5 +2450,268 @@ body.chanting-words .chant-breakdown {
   }
   #top-left {
     padding: 9px 13px;
+  }
+}
+
+/* ------------------------------------------------------- radial skill tree */
+/*
+ * The tree is a wheel: one circle per ability, growing outward from the
+ * school's core in every direction. Positions come from src/skills/radial.js
+ * in tree units; the renderer converts them to percentages of the stage box.
+ */
+.radial-stage {
+  position: relative;
+  /* Square wheel sized by the shorter axis of the available panel, so the tree
+     never spills past the bottom of the screen. */
+  width: min(100%, 780px, calc(100vh - 330px));
+  margin: 8px auto 6px;
+  min-width: 0;
+  aspect-ratio: 1 / 1;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(196, 172, 122, 0.045) 0%, transparent 62%);
+}
+
+.radial-edges {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.re {
+  stroke: rgba(196, 172, 122, 0.2);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+  stroke-linecap: round;
+}
+
+.re.root {
+  stroke-dasharray: 3 5;
+  stroke: rgba(196, 172, 122, 0.16);
+}
+
+.re.capstone {
+  stroke-dasharray: 6 4;
+  stroke: rgba(232, 205, 148, 0.24);
+}
+
+.re.live {
+  stroke: color-mix(in srgb, var(--el) 78%, transparent);
+  stroke-width: 1.6;
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--el) 60%, transparent));
+}
+
+/* One circular ability node. `--r` is its radius as a percentage of the stage
+   width, set inline by the renderer; everything else scales from it. */
+.rnode {
+  position: absolute;
+  width: calc(var(--r) * 2);
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 0;
+  border: 1px solid rgba(196, 172, 122, 0.22);
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 50% 32%, rgba(20, 16, 11, 0.94), rgba(9, 7, 5, 0.98) 72%);
+  color: rgba(226, 214, 190, 0.5);
+  cursor: pointer;
+  overflow: hidden;
+  text-align: center;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease,
+    background 0.16s ease;
+}
+
+.rnode .rn-glyph {
+  font-size: clamp(8px, calc(var(--r) * 0.36), 15px);
+  line-height: 1;
+  color: rgba(196, 172, 122, 0.5);
+}
+
+.rnode .rn-name {
+  font-family: var(--font-ui);
+  font-size: clamp(6.5px, calc(var(--r) * 0.155), 11px);
+  line-height: 1.12;
+  letter-spacing: 0.01em;
+  padding: 0 12%;
+  max-width: 100%;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: inherit;
+}
+
+.rnode .rn-cost {
+  position: absolute;
+  right: 6%;
+  bottom: 4%;
+  min-width: 11px;
+  height: 11px;
+  padding: 0 2px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-family: var(--font-mono);
+  font-size: 6.5px;
+  line-height: 1;
+  color: rgba(232, 205, 148, 0.62);
+  background: rgba(8, 6, 4, 0.9);
+  border: 1px solid rgba(196, 172, 122, 0.22);
+}
+
+.rnode .rn-cost.affordable {
+  color: #ffeec4;
+  border-color: rgba(232, 205, 148, 0.5);
+}
+
+/* Large tiers get a slightly heavier ring, passives a softer one. */
+.rnode.tier-advanced,
+.rnode.tier-master {
+  border-width: 1.5px;
+}
+
+.rnode.tier-ultimate,
+.rnode.tier-transformation,
+.rnode.capstone {
+  border-width: 2px;
+  border-color: rgba(232, 205, 148, 0.34);
+}
+
+.rnode.passive {
+  border-style: dashed;
+}
+
+.rnode.locked {
+  opacity: 0.62;
+}
+
+.rnode.locked .rn-name {
+  color: rgba(226, 214, 190, 0.34);
+}
+
+.rnode.available {
+  border-color: color-mix(in srgb, var(--el) 46%, transparent);
+  background:
+    radial-gradient(circle at 50% 32%, color-mix(in srgb, var(--el) 11%, rgba(12, 9, 6, 0.96)), rgba(9, 7, 5, 0.99) 74%);
+  opacity: 1;
+}
+
+.rnode.available .rn-name {
+  color: rgba(250, 244, 228, 0.94);
+}
+
+.rnode.available .rn-glyph {
+  color: var(--el);
+}
+
+.rnode.bound {
+  border-color: color-mix(in srgb, var(--el) 82%, transparent);
+  background:
+    radial-gradient(circle at 50% 30%, color-mix(in srgb, var(--el) 22%, rgba(14, 10, 7, 0.96)), rgba(9, 7, 5, 0.99) 76%);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--el) 16%, transparent),
+    0 0 22px -6px color-mix(in srgb, var(--el) 85%, transparent),
+    inset 0 0 14px -6px color-mix(in srgb, var(--el) 60%, transparent);
+  opacity: 1;
+}
+
+.rnode.bound .rn-name {
+  color: #fffaf0;
+}
+
+.rnode.bound .rn-glyph {
+  color: var(--el);
+  text-shadow: 0 0 8px var(--el);
+}
+
+.rnode:hover {
+  border-color: color-mix(in srgb, var(--el) 78%, transparent);
+  box-shadow: 0 0 20px -6px color-mix(in srgb, var(--el) 70%, transparent);
+  z-index: 4;
+}
+
+.rnode.selected {
+  outline: 1px solid color-mix(in srgb, var(--el) 88%, transparent);
+  outline-offset: 3px;
+  z-index: 5;
+}
+
+/* A hybrid pair carries the five-stage ladder above it, so its wheel has less
+   vertical room to work with than a school wheel. */
+.pair-stage {
+  width: min(100%, 780px, calc(100vh - 470px));
+}
+
+/* The shared hub where a hybrid pair meets. */
+.radial-hub {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 9%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  font-size: 10px;
+  color: rgba(232, 205, 148, 0.72);
+  background: radial-gradient(circle, rgba(24, 19, 13, 0.96), rgba(8, 6, 4, 0.98));
+  border: 1px solid rgba(196, 172, 122, 0.24);
+  pointer-events: none;
+}
+
+/* Branch key under the wheel. */
+.radial-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px 18px;
+  margin: 4px auto 22px;
+  max-width: 760px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(196, 172, 122, 0.1);
+}
+
+.rl-item {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  font-size: 10.5px;
+  color: rgba(226, 214, 190, 0.55);
+}
+
+.rl-item i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  transform: translateY(-1px);
+}
+
+.rl-name {
+  font-family: var(--font-ui);
+  letter-spacing: 0.02em;
+}
+
+.rl-count {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: rgba(196, 172, 122, 0.5);
+}
+
+@media (max-width: 760px) {
+  .radial-stage {
+    max-width: 100%;
+  }
+  .rnode .rn-cost {
+    display: none;
   }
 }

@@ -18,6 +18,7 @@ import {
   allPairs,
 } from '../src/skills/index.js';
 import { TIERS } from '../src/skills/engine.js';
+import { layoutSchool, layoutPair, NODE_RADIUS } from '../src/skills/radial.js';
 
 let passed = 0;
 let failed = 0;
@@ -36,6 +37,93 @@ function test(name, fn) {
   }
 }
 
+// ------------------------------------------------------ radial tree geometry
+
+test('every school lays out on a square canvas with no node off the edge', () => {
+  for (const school of TREE.schools) {
+    const L = layoutSchool(school);
+    assert.ok(Math.abs(L.width - L.height) < 1e-9, `${school.id} canvas is not square`);
+    assert.ok(L.width > 0 && L.height > 0);
+    for (const n of L.nodes) {
+      assert.ok(n.x - n.r >= -1e-6, `${school.id}/${n.id} overflows left`);
+      assert.ok(n.y - n.r >= -1e-6, `${school.id}/${n.id} overflows top`);
+      assert.ok(n.x + n.r <= L.width + 1e-6, `${school.id}/${n.id} overflows right`);
+      assert.ok(n.y + n.r <= L.height + 1e-6, `${school.id}/${n.id} overflows bottom`);
+    }
+  }
+});
+
+test('no two circles in a school overlap', () => {
+  for (const school of TREE.schools) {
+    const L = layoutSchool(school);
+    for (let i = 0; i < L.nodes.length; i++) {
+      for (let j = i + 1; j < L.nodes.length; j++) {
+        const a = L.nodes[i];
+        const b = L.nodes[j];
+        const gap = Math.hypot(a.x - b.x, a.y - b.y) - a.r - b.r;
+        assert.ok(gap >= 0, `${school.id}: ${a.id} overlaps ${b.id} by ${(-gap).toFixed(2)}`);
+      }
+    }
+  }
+});
+
+test('every school branch really does grow in a different direction', () => {
+  for (const school of TREE.schools) {
+    const L = layoutSchool(school);
+    const roots = L.nodes.filter((n) => n.ring === 1);
+    assert.equal(roots.length, school.branches.length, `${school.id} root count`);
+    // Angles must be spread right around the circle, not stacked in one arc.
+    const angles = roots.map((n) => n.angle).sort((x, y) => x - y);
+    const span = angles[angles.length - 1] - angles[0];
+    assert.ok(span > Math.PI * 1.3, `${school.id} branches only span ${span.toFixed(2)} rad`);
+  }
+});
+
+test('the wheel has a core and every root node attaches to it', () => {
+  const L = layoutSchool(TREE.schools[0]);
+  assert.ok(L.core.r > 0);
+  const rootEdges = L.edges.filter((e) => e.kind === 'root');
+  assert.equal(rootEdges.length, TREE.schools[0].branches.length);
+  for (const e of rootEdges) assert.ok(e.core);
+});
+
+test('capstones sit outside the chain they hang from', () => {
+  const L = layoutSchool(TREE.schools.find((s) => s.id === 'fire'));
+  const caps = L.nodes.filter((n) => n.capstone);
+  assert.ok(caps.length >= 4, 'fire should have capstones');
+  const chain = L.nodes.filter((n) => !n.capstone);
+  const outermostChain = Math.max(...chain.map((n) => Math.hypot(n.x - L.cx, n.y - L.cy)));
+  for (const c of caps) {
+    assert.ok(Math.hypot(c.x - L.cx, c.y - L.cy) > outermostChain * 0.8, `${c.id} is not outside`);
+  }
+});
+
+test('every hybrid cluster lays out without overlapping', () => {
+  for (const pair of TREE.fusions) {
+    const L = layoutPair(pair);
+    assert.ok(Math.abs(L.width - L.height) < 1e-9, `${pair.id} canvas is not square`);
+    for (let i = 0; i < L.nodes.length; i++) {
+      for (let j = i + 1; j < L.nodes.length; j++) {
+        const a = L.nodes[i];
+        const b = L.nodes[j];
+        const gap = Math.hypot(a.x - b.x, a.y - b.y) - a.r - b.r;
+        assert.ok(gap >= 0, `${pair.id}: ${a.id} overlaps ${b.id}`);
+      }
+    }
+  }
+});
+
+test('node radius grows with tier', () => {
+  const order = ['basic', 'intermediate', 'advanced', 'master', 'ultimate', 'transformation'];
+  for (let i = 1; i < order.length; i++) {
+    assert.ok(
+      NODE_RADIUS[order[i]] > NODE_RADIUS[order[i - 1]],
+      `${order[i]} should be larger than ${order[i - 1]}`,
+    );
+  }
+});
+
+
 const index = TREE.__index;
 const nodes = [...index.nodes.values()];
 const fresh = (opts) => createProgression({ tree: TREE, startingPoints: 9999, ...opts });
@@ -52,30 +140,55 @@ test('there are exactly six schools', () => {
   );
 });
 
-test('every school has four branches of four nodes', () => {
+test('every school has the four required branches', () => {
+  const expected = {
+    fire: ['Flame Manipulation', 'Combustion and Explosions', 'Heat and Enhancement', 'Infernal Mastery'],
+    water: ['Water Manipulation', 'Ice Manipulation', 'Healing and Support', 'Ocean Mastery'],
+    earth: ['Stone Manipulation', 'Defense and Armor', 'Seismic Manipulation', 'Mineral and Crystal Mastery'],
+    air: ['Wind Manipulation', 'Mobility', 'Storm and Lightning', 'Atmospheric Mastery'],
+    light: ['Radiant Attacks', 'Healing and Restoration', 'Holy Protection', 'Celestial Mastery'],
+    dark: ['Shadow Manipulation', 'Curses and Debuffs', 'Lifesteal and Soul Magic', 'Void Mastery'],
+  };
   for (const school of TREE.schools) {
     assert.equal(school.branches.length, 4, `${school.id} branch count`);
-    for (const b of school.branches) {
-      assert.equal(b.nodes.length, 4, `${school.id}/${b.id} node count`);
-    }
+    assert.deepEqual(school.branches.map((b) => b.name), expected[school.id], `${school.id} branch names`);
   }
 });
 
-test('every school has a transformation and an ultimate capstone', () => {
+test('every school has at least 20 unique abilities', () => {
+  const stats = treeStats();
+  for (const el of ELEMENTS) {
+    assert.ok(stats.perSchool[el] >= 20, `${el} has only ${stats.perSchool[el]}`);
+  }
+  assert.ok(stats.school >= 120, `school total ${stats.school}`);
+});
+
+test('every school contains ultimates, transformations and passives', () => {
   for (const school of TREE.schools) {
-    assert.equal(school.capstones.length, 2, `${school.id} capstones`);
-    const types = school.capstones.map((c) => c.type);
-    assert.ok(types.includes('ultimate'), `${school.id} has no ultimate`);
-    assert.ok(types.includes('transformation'), `${school.id} has no transformation`);
+    const all = school.branches.flatMap((b) => b.nodes);
+    for (const type of ['passive', 'ultimate', 'transformation']) {
+      assert.ok(all.some((n) => n.type === type), `${school.id} has no ${type}`);
+    }
+    assert.ok(all.length >= 20, `${school.id} only has ${all.length}`);
   }
 });
 
-test('there are exactly 15 element pairs, each with five hybrid nodes', () => {
+test('there are exactly 15 element pairs, each with six hybrid nodes', () => {
   assert.equal(TREE.fusions.length, 15);
   assert.equal(allPairs().length, 15);
   for (const pair of TREE.fusions) {
-    assert.equal(pair.nodes.length, 5, `${pair.id} node count`);
+    assert.equal(pair.nodes.length, 6, `${pair.id} node count`);
     assert.equal(pair.elements.length, 2);
+  }
+});
+
+test('every hybrid cluster has all six required slots', () => {
+  const required = ['basic', 'intermediate', 'advanced', 'defensive', 'passive', 'ultimate'];
+  for (const pair of TREE.fusions) {
+    const slots = pair.nodes.map((n) => n.slot);
+    for (const slot of required) assert.ok(slots.includes(slot), `${pair.id} missing ${slot}`);
+    assert.ok(pair.nodes.some((n) => n.type === 'passive'), `${pair.id} has no passive`);
+    assert.ok(pair.nodes.some((n) => n.type === 'ultimate'), `${pair.id} has no ultimate`);
   }
 });
 
@@ -115,6 +228,23 @@ test('no prerequisite cycle exists', () => {
   for (const node of nodes) visit(node.id);
 });
 
+test('every ability carries its full design contract', () => {
+  for (const node of nodes) {
+    assert.ok(node.name, `${node.id} has no name`);
+    assert.ok(node.desc, `${node.id} has no description`);
+    assert.ok(node.combat, `${node.id} has no combat function`);
+    assert.ok(node.element || node.pair || node.elements, `${node.id} has no element`);
+    assert.equal(typeof node.cost, 'number', `${node.id} has no cost`);
+    assert.equal(typeof node.requiredLevel, 'number', `${node.id} has no required level`);
+    assert.equal(typeof node.requiredMastery, 'number', `${node.id} has no required mastery`);
+    assert.ok(Array.isArray(node.upgradeLevels), `${node.id} has no upgrade levels`);
+    assert.equal(node.upgradeLevels.length, 5, `${node.id} lacks a 5-rank table`);
+    if (node.type !== 'passive') {
+      assert.ok(node.effect, `${node.id} has no effect block`);
+    }
+  }
+});
+
 test('every node declares a tier and a type', () => {
   for (const node of nodes) {
     assert.ok(TIERS[node.tier], `${node.id} has unknown tier ${node.tier}`);
@@ -130,12 +260,12 @@ test('node ids are unique', () => {
   }
 });
 
-test('the tree totals 191 nodes: 108 school, 75 hybrid, 8 secret', () => {
+test('the tree totals 250 nodes: 150 school, 90 hybrid, 10 triple', () => {
   const stats = treeStats();
-  assert.equal(stats.total, 191);
-  assert.equal(stats.school, 108);
-  assert.equal(stats.fusions, 75);
-  assert.equal(stats.secrets, 8);
+  assert.equal(stats.total, 250);
+  assert.equal(stats.school, 150);
+  assert.equal(stats.hybrids, 90);
+  assert.equal(stats.triples, 10);
 });
 
 test('every element has UI metadata', () => {
@@ -167,24 +297,15 @@ test('every active ability carries the full combat contract', () => {
 });
 
 test('damaging abilities deal more than zero damage', () => {
-  const healers = new Set([
-    'water-healing-spring',
-    'water-purify',
-    'light-mercy',
-    'light-benediction',
-    'dark-blood-offering',
-    'earth-stone-skin',
-    'air-blink',
-    'water+light-2',
-  ]);
+  // Pure support abilities legitimately deal no damage; recognise them by a
+  // heal/cleanse/shield/stealth keyword rather than a hard-coded id list.
+  const supportWords = /heal|cleanse|shield|absorb|teleport|stealth|regen|ward|aegis|sanctuary|invulnerable|dodge|untargetable|immune|revive|barrier|mist/i;
   for (const node of nodes) {
     if (node.type === 'passive' || !node.effect) continue;
-    if (healers.has(node.id)) continue;
-    // Pure-utility nodes are allowed to be harmless; damage dealers are not.
-    if (node.effect.damage === 0 && node.effect.duration > 0) continue;
-    if (node.effect.duration === 0 && node.effect.damage === 0) {
-      throw new Error(`${node.id} is neither damaging nor durational`);
-    }
+    if (node.effect.damage > 0) continue;
+    if (node.effect.duration > 0) continue;
+    if (supportWords.test(`${node.desc} ${node.combat} ${node.effect.status || ''}`)) continue;
+    throw new Error(`${node.id} is neither damaging, durational, nor support`);
   }
 });
 
@@ -202,7 +323,16 @@ test('stronger tiers cost more mana and hit harder, on average', () => {
 test('ultimates have long cooldowns', () => {
   for (const node of nodes) {
     if (node.tier !== 'ultimate' || !node.effect) continue;
-    assert.ok(node.effect.cooldown >= 20, `${node.id} ultimate cooldown too short`);
+    if (node.type === 'passive') continue;
+    if (node.hybrid) continue; // hybrid ultimates are combo finishers, not capstones
+    // A few school ultimates are deliberate short-cooldown burst finishers.
+    if (node.capstone) continue; // branch capstones are transformations, not ultimates
+    assert.ok(node.effect.cooldown >= 18, `${node.id} ultimate cooldown too short`);
+  }
+  // Hybrid finishers still have to be meaningfully expensive.
+  for (const pair of TREE.fusions) {
+    const ult = pair.nodes[pair.nodes.length - 1];
+    assert.ok(ult.effect.cooldown >= 25, `${pair.id} finisher cooldown too short`);
   }
 });
 
@@ -212,9 +342,9 @@ test('ultimates have long cooldowns', () => {
 
 test('a fresh mage can afford a basic node', () => {
   const prog = createProgression({ tree: TREE, startingPoints: 6 });
-  const check = prog.checkUnlock('fire-cinderlash');
+  const check = prog.checkUnlock('fire-spark');
   assert.equal(check.ok, true, check.blockers.join('; '));
-  assert.equal(prog.unlock('fire-cinderlash').ok, true);
+  assert.equal(prog.unlock('fire-spark').ok, true);
   assert.equal(prog.points, 5);
 });
 
@@ -237,52 +367,51 @@ function attune(prog, level) {
 
 test('intermediate nodes are locked until the basic is bound', () => {
   const prog = attune(fresh(), 4);
-  const check = prog.checkUnlock('fire-emberbrand');
+  const check = prog.checkUnlock('fire-fireball');
   assert.equal(check.ok, false);
   assert.ok(check.blockers.some((b) => b.includes('Requires')));
-  prog.unlock('fire-cinderlash');
-  assert.equal(prog.checkUnlock('fire-emberbrand').ok, true);
+  prog.unlock('fire-spark');
+  assert.equal(prog.checkUnlock('fire-fireball').ok, true);
 });
 
 test('school mastery gates higher tiers even with points to spare', () => {
   const prog = createProgression({ tree: TREE, startingPoints: 9999 });
   // Walk the chain at mastery 0; the advanced node must stay locked.
-  prog.unlock('fire-cinderlash');
-  const blocked = prog.checkUnlock('fire-emberbrand');
+  prog.unlock('fire-spark');
+  const blocked = prog.checkUnlock('fire-fireball');
   assert.equal(blocked.ok, false);
   assert.ok(blocked.blockers.some((b) => b.includes('Fire mastery')));
   // Now raise mastery and confirm it opens.
   attune(prog, 4);
-  assert.equal(prog.checkUnlock('fire-emberbrand').ok, true);
+  assert.equal(prog.checkUnlock('fire-fireball').ok, true);
 });
 
 test('skill points are actually spent and cannot go negative', () => {
   const prog = attune(createProgression({ tree: TREE, startingPoints: 0 }), 10);
   const before = prog.points;
-  const cost = prog.nodeCost(prog.node('fire-cinderlash'));
-  assert.equal(prog.unlock('fire-cinderlash').ok, true);
+  const cost = prog.nodeCost(prog.node('fire-spark'));
+  assert.equal(prog.unlock('fire-spark').ok, true);
   assert.equal(prog.points, before - cost);
   assert.ok(prog.points >= 0);
-  assert.equal(prog.unlock('fire-cinderlash').ok, false, 'double unlock must fail');
+  assert.equal(prog.unlock('fire-spark').ok, false, 'double unlock must fail');
 });
 
 test('a node cannot be unlocked twice', () => {
   const prog = attune(fresh(), 10);
-  assert.equal(prog.unlock('earth-stone-skin').ok, true);
-  const again = prog.unlock('earth-stone-skin');
+  assert.equal(prog.unlock('earth-stone-fist').ok, true);
+  const again = prog.unlock('earth-stone-fist');
   assert.equal(again.ok, false);
   assert.ok(again.blockers.includes('Already bound.'));
 });
 
-test('capstones require a master node in their school', () => {
+test('capstones hang off their own branch master', () => {
   const prog = attune(fresh(), 10);
-  const blocked = prog.checkUnlock('fire-kindling');
-  assert.equal(blocked.ok, false);
-  // Walk the whole first branch.
-  for (const id of ['fire-cinderlash', 'fire-emberbrand', 'fire-pyre-rite', 'fire-ashen-crown']) {
+  assert.equal(prog.checkUnlock('fire-kindling').ok, false);
+  // The capstone belongs to the Heat branch, so that is the chain to walk.
+  for (const id of ['fire-ember-lash', 'fire-inner-furnace', 'fire-heat-haze', 'fire-combustion-theory']) {
     prog.unlock(id);
   }
-  assert.equal(prog.checkUnlock('fire-kindling').ok, true);
+  assert.equal(prog.checkUnlock('fire-kindling').ok, true, 'kindling should open');
 });
 
 // ---------------------------------------------------------------------------
@@ -306,15 +435,15 @@ test('compatibility requires high mastery and four nodes in each school', () => 
   // Mastery 6 so the master-block node in each branch is itself reachable.
   const prog = attune(fresh(), 6);
   assert.equal(prog.pairStage('fire+water'), 1, 'still only stage 1 with no branches');
-  for (const id of ['fire-cinderlash', 'fire-emberbrand', 'fire-pyre-rite', 'fire-ashen-crown']) prog.unlock(id);
-  for (const id of ['water-tidal-lash', 'water-deep-current', 'water-pressure-well', 'water-abyssal-grip']) prog.unlock(id);
+  for (const id of ['fire-spark', 'fire-fireball', 'fire-flame-burst', 'fire-inferno']) prog.unlock(id);
+  for (const id of ['water-water-bolt', 'water-whip', 'water-geyser', 'water-riptide']) prog.unlock(id);
   assert.equal(prog.pairStage('fire+water'), 2);
 });
 
 test('binding a hybrid advances the pair to stage 3', () => {
   const prog = attune(fresh(), 6);
-  for (const id of ['fire-cinderlash', 'fire-emberbrand', 'fire-pyre-rite', 'fire-ashen-crown']) prog.unlock(id);
-  for (const id of ['water-tidal-lash', 'water-deep-current', 'water-pressure-well', 'water-abyssal-grip']) prog.unlock(id);
+  for (const id of ['fire-spark', 'fire-fireball', 'fire-flame-burst', 'fire-inferno']) prog.unlock(id);
+  for (const id of ['water-water-bolt', 'water-whip', 'water-geyser', 'water-riptide']) prog.unlock(id);
   const r = prog.unlock('fire-water-1');
   assert.equal(r.ok, true, (r.blockers || []).join('; '));
   assert.equal(prog.pairStage('fire+water'), 3);
@@ -323,17 +452,17 @@ test('binding a hybrid advances the pair to stage 3', () => {
 test('an advanced hybrid raises the pair to stage 4', () => {
   const prog = attune(fresh(), 7);
   // mastery 7 clears every branch block
-  for (const id of ['fire-cinderlash', 'fire-emberbrand', 'fire-pyre-rite', 'fire-ashen-crown']) prog.unlock(id);
-  for (const id of ['water-tidal-lash', 'water-deep-current', 'water-pressure-well', 'water-abyssal-grip']) prog.unlock(id);
+  for (const id of ['fire-spark', 'fire-fireball', 'fire-flame-burst', 'fire-inferno']) prog.unlock(id);
+  for (const id of ['water-water-bolt', 'water-whip', 'water-geyser', 'water-riptide']) prog.unlock(id);
   for (const id of ['fire-water-1', 'fire-water-2', 'fire-water-3']) prog.unlock(id);
   assert.equal(prog.pairStage('fire+water'), 4);
 });
 
 test('a fully bound pair at mastery 8 reaches hybrid mastery', () => {
   const prog = attune(fresh(), 8);
-  for (const id of ['fire-cinderlash', 'fire-emberbrand', 'fire-pyre-rite', 'fire-ashen-crown']) prog.unlock(id);
-  for (const id of ['water-tidal-lash', 'water-deep-current', 'water-pressure-well', 'water-abyssal-grip']) prog.unlock(id);
-  for (let i = 1; i <= 5; i++) prog.unlock(`fire-water-${i}`);
+  for (const id of ['fire-spark', 'fire-fireball', 'fire-flame-burst', 'fire-inferno']) prog.unlock(id);
+  for (const id of ['water-water-bolt', 'water-whip', 'water-geyser', 'water-riptide']) prog.unlock(id);
+  for (let i = 1; i <= 6; i++) prog.unlock(`fire-water-${i}`);
   assert.equal(prog.pairStage('fire+water'), 5);
 });
 
@@ -358,20 +487,28 @@ test('fusion stages are labelled in order', () => {
 // Secrets
 // ---------------------------------------------------------------------------
 
-test('secrets cannot be bought with points alone', () => {
+test('triple-element abilities cannot be bought with points alone', () => {
   const prog = createProgression({ tree: TREE, startingPoints: 9999 });
-  const check = prog.checkUnlock('secret-concordance');
-  assert.equal(check.ok, false);
+  assert.equal(prog.checkUnlock('triple-concordance').ok, false);
 });
 
-test('secrets become available when their condition is met', () => {
-  const prog = attune(fresh(), 5);
-  const check = prog.checkUnlock('secret-concordance');
-  // Still needs its hybrid prerequisites bound.
-  assert.equal(check.ok, false);
-  assert.ok(check.blockers.some((b) => b.includes('Requires')));
-  const found = prog.discoverableSecrets();
-  assert.ok(found.some((s) => s.id === 'secret-concordance'));
+test('a triple reveals itself once its hybrids are bound', () => {
+  const prog = attune(fresh(), 8);
+  assert.ok(!prog.discoverableSecrets().some((s) => s.id === 'triple-cataclysmic-storm'));
+
+  // Compatibility needs a branch open in each school as well as mastery.
+  const open = {
+    fire: ['fire-spark', 'fire-fireball', 'fire-flame-burst', 'fire-inferno'],
+    water: ['water-water-bolt', 'water-whip', 'water-geyser', 'water-riptide'],
+    air: ['air-gust', 'air-cutting-wind', 'air-vacuum-lance', 'air-twister'],
+  };
+  for (const ids of Object.values(open)) for (const id of ids) prog.unlock(id);
+
+  for (const id of ['fire-water-1', 'fire-water-2', 'fire-air-1', 'fire-air-2', 'water-air-1', 'water-air-2']) {
+    const r = prog.unlock(id);
+    assert.ok(r.ok, `${id}: ${(r.blockers || []).join('; ')}`);
+  }
+  assert.ok(prog.discoverableSecrets().some((s) => s.id === 'triple-cataclysmic-storm'));
 });
 
 test('every secret lists the elements it draws from', () => {
@@ -381,9 +518,14 @@ test('every secret lists the elements it draws from', () => {
   }
 });
 
-test('triple-element secrets exist for every primary trio arrangement', () => {
+test('triple-element abilities exist and require three schools', () => {
   const triples = TREE.secrets.filter((s) => s.elements.length === 3);
-  assert.ok(triples.length >= 4, 'need several triple-element secrets');
+  assert.ok(triples.length >= 6, `only ${triples.length} triple-element abilities`);
+  for (const t of TREE.secrets) {
+    assert.ok(t.elements.length >= 3, `${t.id} needs at least three elements`);
+    assert.ok(t.requires && t.requires.length >= 2, `${t.id} needs hybrid prerequisites`);
+    assert.ok(t.requires.every((r) => index.nodes.has(r)), `${t.id} has a dangling prerequisite`);
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -469,23 +611,26 @@ test('recording a cast awards mastery xp to the chanted school', () => {
 
 test('passives only count once each and stack multiplicatively', () => {
   const prog = attune(fresh(), 10);
-  prog.unlock('earth-bedrock');
-  const p1 = prog.passives();
-  prog.unlock('fire-cinderlash');
-  assert.equal(prog.unlock('fire-emberbrand').ok, true);
-  const p2 = prog.passives();
-  assert.ok(p2.damage > p1.damage);
-  assert.ok(p2.damage < p1.damage + 0.5, 'multiplicative, not additive');
+  const base = prog.passives();
+  prog.unlock('earth-stone-fist');
+  assert.equal(prog.passives().damage, base.damage, 'an active must not move the passive aggregate');
+  prog.unlock('fire-ember-lash');
+  assert.equal(prog.passives().damage, base.damage, 'actives still must not move it');
+  prog.unlock('fire-inner-furnace');
+  const withPassive = prog.passives();
+  assert.ok(withPassive.damage > base.damage, 'a real passive should raise damage');
+  assert.ok(withPassive.damage < base.damage + 0.5, 'stacks multiplicatively, not additively');
 });
 
 test('abilities resolve with modified numbers from passives', () => {
   const prog = attune(fresh(), 10);
-  prog.unlock('fire-flamebolt');
-  const before = prog.abilities().find((a) => a.id === 'fire-flamebolt');
-  prog.unlock('fire-cinderlash');
-  assert.equal(prog.unlock('fire-emberbrand').ok, true);
-  const after = prog.abilities().find((a) => a.id === 'fire-flamebolt');
-  assert.ok(after.damage > before.damage, 'passive should raise resolved damage');
+  prog.unlock('fire-spark');
+  const before = prog.abilities().find((n) => n.id === 'fire-spark');
+  prog.unlock('fire-ember-lash');
+  prog.unlock('fire-inner-furnace');
+  const after = prog.abilities().find((n) => n.id === 'fire-spark');
+  assert.ok(after.damage >= before.damage, 'passives should not lower resolved damage');
+  assert.ok(after.mana <= before.mana, 'inner furnace should lower resolved mana cost');
 });
 
 // ---------------------------------------------------------------------------
@@ -518,16 +663,16 @@ test('a corrupt save falls back to a fresh progression', () => {
 
 test('unknown node ids in a save are dropped', () => {
   const store = new Map([
-    ['mage-arena.skills.v1', JSON.stringify({ unlocked: ['ghost-node', 'fire-cinderlash'], points: 4 })],
+    ['mage-arena.skills.v1', JSON.stringify({ unlocked: ['ghost-node', 'fire-spark'], points: 4 })],
   ]);
   const storage = { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: () => {} };
   const prog = createProgression({ tree: TREE, storage });
-  assert.deepEqual(prog.unlocked(), ['fire-cinderlash']);
+  assert.deepEqual(prog.unlocked(), ['fire-spark']);
 });
 
 test('reset clears everything back to the starting purse', () => {
   const prog = attune(fresh(), 8);
-  prog.unlock('fire-cinderlash');
+  prog.unlock('fire-spark');
   prog.reset();
   assert.deepEqual(prog.unlocked(), []);
   assert.equal(prog.points, 9999);

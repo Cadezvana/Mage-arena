@@ -1,0 +1,128 @@
+/**
+ * MAGE ARENA — TRIPLE-ELEMENT ABILITIES
+ *
+ * The rarest tier. Each requires three schools attuned and three hybrids bound,
+ * and every one is a transformation or an ultimate. They cannot be bought with
+ * points alone: the condition has to come true while you were busy playing.
+ *
+ * `requires` lists the hybrid abilities that must already be bound, using the
+ * readable pair form (`fire+water-2`); the assembler normalises these onto the
+ * real node ids.
+ */
+import { u, t } from './schema.js';
+
+export default [
+  {
+    id: 'triple-cataclysmic-storm',
+    name: 'Cataclysmic Storm',
+    elements: ['fire', 'water', 'air'],
+    blurb: 'Steam, plasma and storm held in one shape.',
+    hint: 'Fire, Water and Air at mastery 6, with one hybrid in each of the three pairs.',
+    requires: ['fire+water-2', 'fire+air-2', 'water+air-2'],
+    node: t('triple-cataclysmic-storm', 'Cataclysmic Storm', 'Three storms arguing in the same body. Nothing lands a hit on you while it lasts.',
+      'Transformation: constant chain lightning, scalding aura, and full immunity to projectiles.',
+      { d: 240, r: 45, cd: 90, m: 58, aoe: 14, dur: 13, st: 'transformed · pierce · freeze · burn' },
+      { damage: 1.3, statusPower: 1.3, moveSpeed: 1.15 }),
+  },
+  {
+    id: 'triple-volcanic-tempest',
+    name: 'Volcanic Tempest',
+    elements: ['fire', 'earth', 'air'],
+    blurb: 'The ash column of an eruption, moving with intent.',
+    hint: 'Fire, Earth and Air at mastery 7, with Magma, Plasma and Sand started.',
+    requires: ['fire+earth-2', 'fire+air-2', 'earth+air-2'],
+    node: u('triple-volcanic-tempest', 'Volcanic Tempest', 'Raise a moving ash column that scours, burns and crushes everything it passes.',
+      'A travelling eruption: leaves a burning sand trail, blinds, and knocks everything backward.',
+      { d: 260, r: 48, cd: 44, m: 54, aoe: 12, dur: 7, st: 'burn · blind · knockback · stagger' }),
+  },
+  {
+    id: 'triple-world-restoration',
+    name: 'World Restoration',
+    elements: ['water', 'earth', 'light'],
+    blurb: 'The tree that holds the world.',
+    hint: 'Water, Earth and Light at mastery 7, with Nature, Holy Water and Adamant begun.',
+    requires: ['water+earth-2', 'water+light-2', 'earth+light-2'],
+    node: t('triple-world-restoration', 'World Restoration', 'You cannot die inside it, and nothing escapes it.',
+      'Transformation: continuous healing, roots every enemy around you, and grants immunity to death.',
+      { d: 170, r: 35, cd: 85, m: 56, aoe: 14, dur: 14, st: 'transformed · heal · root · undying' },
+      { healPower: 1.6, damage: 1.2, statusPower: 1.3 }),
+  },
+  {
+    id: 'triple-voidfire-tornado',
+    name: 'Voidfire Tornado',
+    elements: ['fire', 'dark', 'air'],
+    blurb: 'Fire that burns the idea of a thing rather than the thing.',
+    hint: 'Fire, Air and Dark at mastery 8, with Hellfire and Nightwind both started.',
+    requires: ['fire+dark-2', 'air+dark-2', 'fire+air-2'],
+    node: u('triple-voidfire-tornado', 'Voidfire Tornado', 'A spinning column of black flame that drags everything into itself.',
+      'A moving vortex that pulls, burns, silences and drains. Cannot be escaped once caught.',
+      { d: 270, r: 46, cd: 46, m: 56, aoe: 12, dur: 8, st: 'pull · burn · silence · lifesteal 30%' }),
+  },
+  {
+    id: 'triple-celestial-blizzard',
+    name: 'Celestial Blizzard',
+    elements: ['water', 'light', 'air'],
+    blurb: 'Snow that falls upward, from a sky that is not above you.',
+    hint: 'Water, Light and Air at mastery 8, with Storm, Aether and Holy Water started.',
+    requires: ['water+air-2', 'air+light-2', 'water+light-2'],
+    node: u('triple-celestial-blizzard', 'Celestial Blizzard', 'A blizzard of frozen starlight that heals you and freezes everything else.',
+      'A wide falling field: heavy freeze buildup, constant chipping damage, and continuous healing for you.',
+      { d: 235, r: 44, cd: 42, m: 52, aoe: 13, dur: 9, st: 'freeze · chill · heal you · blind' }),
+  },
+  {
+    id: 'triple-abyssal-magma',
+    name: 'Abyssal Magma',
+    elements: ['earth', 'dark', 'fire'],
+    blurb: 'The heat that made the world, coming back for it.',
+    hint: 'Fire, Earth and Dark at mastery 8, with Magma, Hellfire and Corruption begun.',
+    requires: ['fire+earth-2', 'fire+dark-2', 'earth+dark-2'],
+    node: u('triple-abyssal-magma', 'Abyssal Magma', 'A single eruption from the bottom of everything, ignoring armour entirely.',
+      'Ground-level eruption that ignores all armour, fears everything, and heals you for the total.',
+      { d: 300, r: 40, cd: 50, m: 58, aoe: 13, dur: 6, st: 'melt · fear · lifesteal · antiheal' }),
+  },
+  {
+    id: 'triple-hollow-crown',
+    name: 'The Hollow Crown',
+    elements: ['light', 'dark', 'earth'],
+    blurb: 'Rule over both absolutes from a throne of stone.',
+    hint: 'Light and Dark both at mastery 8, with Adamant and Corruption advanced.',
+    requires: ['light+dark-3', 'earth+light-3', 'earth+dark-3'],
+    node: u('triple-hollow-crown', 'The Hollow Crown', 'Damage you deal returns as health, and death refuses you once.',
+      'Arena-wide twilight: you become invulnerable for 10s and every enemy decays.',
+      { d: 250, r: 30, cd: 88, m: 60, aoe: 12, dur: 10, st: 'invulnerable · decay · heal · fear' }),
+  },
+  {
+    id: 'triple-perfect-storm-eye',
+    name: 'Eye of the Perfect Storm',
+    elements: ['air', 'water', 'dark'],
+    blurb: 'A hurricane with a will.',
+    hint: 'Air, Water and Dark at mastery 7, with Storm, Abyssal and Nightwind begun.',
+    requires: ['water+air-2', 'water+dark-2', 'air+dark-2'],
+    node: u('triple-perfect-storm-eye', 'Eye of the Perfect Storm', 'Freeze, silence and lightning for everything in its path.',
+      'A stationary eye that you can move in: everything outside is struck continuously.',
+      { d: 245, r: 45, cd: 45, m: 56, aoe: 14, dur: 8, st: 'freeze · silence · lifesteal · blind' }),
+  },
+  {
+    id: 'triple-frozen-sun',
+    name: 'The Frozen Sun',
+    elements: ['fire', 'water', 'light'],
+    blurb: 'A sun kept at absolute zero.',
+    hint: 'Fire, Water and Light all at mastery 8, with Radiant Fire and Holy Water advanced.',
+    requires: ['fire+light-3', 'water+light-3', 'fire+water-3'],
+    node: u('triple-frozen-sun', 'The Frozen Sun', 'Burns and freezes everything at once, then heals you whole.',
+      'A freezing detonation that applies burn to frozen enemies and freeze to burning ones.',
+      { d: 255, r: 50, cd: 47, m: 58, aoe: 14, dur: 8, st: 'burn · freeze · heal 80' }),
+  },
+  {
+    id: 'triple-concordance',
+    name: 'Concordance of Six',
+    elements: ['fire', 'water', 'earth', 'air', 'light', 'dark'],
+    blurb: 'All six schools speaking at once.',
+    hint: 'Hold mastery 5 in every school and bind one ultimate from each half of the wheel.',
+    requires: ['fire+water-6', 'earth+air-6', 'water+earth-6', 'light+dark-6', 'air+light-6', 'fire+dark-6'],
+    node: t('triple-concordance', 'Concordance of Six', 'The arena answers to you for as long as it lasts.',
+      'Transformation: every element at once — all damage types, all statuses, 25% reduced cooldowns.',
+      { d: 320, r: 60, cd: 130, m: 70, aoe: 20, dur: 16, st: 'transformed · every element · every status' },
+      { damage: 1.5, healPower: 1.5, statusPower: 1.5, cooldown: 0.75 }),
+  },
+];

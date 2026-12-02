@@ -16,6 +16,14 @@ import {
   MAX_MASTERY,
   treeStats,
 } from './index.js';
+import { layoutSchool, layoutPair } from './radial.js';
+
+const GLYPH = {
+  active: '◆',
+  passive: '●',
+  ultimate: '★',
+  transformation: '✹',
+};
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const el = (tag, cls, text) => {
@@ -170,55 +178,70 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
     head.append(mast);
     canvas.append(head);
 
-    const lanes = el('div', 'lanes');
-    for (const branch of school.branches) {
-      const lane = el('div', 'lane');
-      const lh = el('div', 'lane-head');
-      lh.append(el('strong', null, branch.name));
-      lh.append(el('span', null, branch.blurb));
-      lane.append(lh);
+    // The tree itself: one circle per ability, growing outward in every
+    // direction from the school's core.
+    const stage = el('div', 'radial-stage');
+    const layout = layoutSchool(school);
+    stage.style.aspectRatio = `${layout.width} / ${layout.height}`;
+    stage.style.setProperty('--w', String(layout.width));
 
-      const track = el('div', 'lane-track');
-      branch.nodes.forEach((node, i) => {
-        if (i > 0) {
-          const link = el('div', 'lane-link');
-          const prev = branch.nodes[i - 1];
-          if (progression.isUnlocked(prev.id)) link.classList.add('live');
-          track.append(link);
-        }
-        track.append(nodeChip(node));
-      });
-      lane.append(track);
-      lanes.append(lane);
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'radial-edges');
+    svg.setAttribute('viewBox', `0 0 ${layout.width} ${layout.height}`);
+    svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+    for (const e of layout.edges) {
+      const a = e.from;
+      const b = e.to;
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+      path.setAttribute('x1', String(a.x));
+      path.setAttribute('y1', String(a.y));
+      path.setAttribute('x2', String(b.x));
+      path.setAttribute('y2', String(b.y));
+      path.setAttribute('class', `re ${e.kind}${progression.isUnlocked(b.id) ? ' live' : ''}`);
+      svg.append(path);
     }
-    canvas.append(lanes);
+    stage.append(svg);
 
-    const caps = el('div', 'capstones');
-    caps.append(el('span', 'cap-label', 'Capstones'));
-    for (const cap of school.capstones) caps.append(nodeChip(cap, 'cap'));
-    canvas.append(caps);
+    const scale = 100 / layout.width;
+    for (const n of layout.nodes) {
+      const b = radialNode(n, layout, scale);
+      stage.append(b);
+    }
+    canvas.append(stage);
 
-    // Cross-links: every pair this school belongs to, with its stage. This is
-    // what makes the six trees read as one network rather than six lists.
+    // Branch legend, so the wheel is readable without hovering every circle.
+    const legend = el('div', 'radial-legend');
+    for (const branch of school.branches) {
+      const item = el('div', 'rl-item');
+      const dot = el('i');
+      dot.style.background = meta.css;
+      item.append(dot);
+      item.append(el('span', 'rl-name', branch.name));
+      item.append(el('span', 'rl-count', `${branch.nodes.length}`));
+      legend.append(item);
+    }
+    canvas.append(legend);
+
+    // Cross-links: every pair this school belongs to, with its stage.
     const pairs = TREE.fusions.filter((f) => f.elements.includes(schoolId));
     const net = el('div', 'cross-links');
     net.append(el('span', 'cap-label', 'Fusions'));
     const grid = el('div', 'xl-grid');
     for (const pair of pairs) {
-      const stage = progression.pairStage(pair.id);
+      const pstage = progression.pairStage(pair.id);
       const other = pair.elements.find((e) => e !== schoolId);
       const otherMeta = ELEMENT_META[other];
       const b = el('button', 'xl-card');
       b.type = 'button';
       b.style.setProperty('--el', pair.css);
-      b.classList.toggle('ready', stage >= 2);
+      b.classList.toggle('ready', pstage >= 2);
       const top = el('div', 'xl-top');
       top.append(el('span', 'xl-eyebrow', `${meta.name} + ${otherMeta.name}`));
-      top.append(el('span', 'xl-stage', FUSION_STAGES[stage].label));
+      top.append(el('span', 'xl-stage', FUSION_STAGES[pstage].label));
       b.append(top);
       b.append(el('strong', 'xl-name', pair.name));
       const pips = el('span', 'stage-pips');
-      for (let i = 0; i < 5; i++) pips.append(el('i', i < stage ? 'on' : ''));
+      for (let i = 0; i < 5; i++) pips.append(el('i', i < pstage ? 'on' : ''));
       b.append(pips);
       b.addEventListener('click', () => {
         view = { mode: 'pair', school: null, pair: pair.id };
@@ -230,6 +253,47 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
     net.append(grid);
     canvas.append(net);
   }
+
+  // ------------------------------------------------------------ radial node
+  /**
+   * One circular ability node, absolutely placed on the stage. The label sits
+   * inside the circle for the big tiers and beside it for the small ones.
+   */
+  function radialNode(node, layout, scale) {
+    const unlocked = progression.isUnlocked(node.id);
+    const check = progression.checkUnlock(node.id);
+    const b = el('button', 'rnode');
+    b.type = 'button';
+    b.dataset.node = node.id;
+    b.title = `${node.name} — ${TIER_LABEL[node.tier] || node.tier}`;
+    b.style.left = `${(node.x / layout.width) * 100}%`;
+    b.style.top = `${(node.y / layout.height) * 100}%`;
+    b.style.setProperty('--r', `${(node.r / layout.width) * 100}%`);
+    b.style.setProperty('--el', chipColor(node));
+    if (unlocked) b.classList.add('bound');
+    else if (check.ok) b.classList.add('available');
+    else b.classList.add('locked');
+    if (selectedId === node.id) b.classList.add('selected');
+    b.classList.add(`tier-${node.tier}`);
+    if (node.capstone) b.classList.add('capstone');
+    if (node.type === 'passive') b.classList.add('passive');
+
+    b.append(el('span', 'rn-glyph', GLYPH[node.type] || '◆'));
+    b.append(el('span', 'rn-name', node.name));
+    if (!unlocked) {
+      const cost = el('span', 'rn-cost', String(progression.nodeCost(node)));
+      if (progression.points >= progression.nodeCost(node)) cost.classList.add('affordable');
+      b.append(cost);
+    }
+    b.addEventListener('click', () => {
+      selectedId = node.id;
+      for (const n of canvas.querySelectorAll('.rnode.selected')) n.classList.remove('selected');
+      b.classList.add('selected');
+      renderDetail();
+    });
+    return b;
+  }
+
 
   // ------------------------------------------------------------- pair view
   function renderPair(pairId) {
@@ -265,15 +329,78 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
     });
     canvas.append(ladder);
 
-    // The five hybrid nodes as a rising chain.
-    const chain = el('div', 'fusion-chain');
-    pair.nodes.forEach((n, i) => {
-      const wrap = el('div', 'fc-slot');
-      wrap.style.setProperty('--i', String(i));
-      wrap.append(nodeChip(n, 'fusion'));
-      chain.append(wrap);
-    });
-    canvas.append(chain);
+    // The six hybrid abilities as a radial cluster meeting in the middle.
+    const stageEl2 = el('div', 'radial-stage pair-stage');
+    const layout = layoutPair(pair);
+    stageEl2.style.aspectRatio = `${layout.width} / ${layout.height}`;
+
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'radial-edges');
+    svg.setAttribute('viewBox', `0 0 ${layout.width} ${layout.height}`);
+    svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+    for (const e of layout.edges) {
+      const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+      line.setAttribute('x1', String(e.from.x));
+      line.setAttribute('y1', String(e.from.y));
+      line.setAttribute('x2', String(e.to.x));
+      line.setAttribute('y2', String(e.to.y));
+      line.setAttribute('class', `re ${e.kind}${progression.isUnlocked(e.to.id) ? ' live' : ''}`);
+      svg.append(line);
+    }
+    stageEl2.append(svg);
+
+    const hub = el('div', 'radial-hub');
+    hub.style.left = `${(layout.core.x / layout.width) * 100}%`;
+    hub.style.top = `${(layout.core.y / layout.height) * 100}%`;
+    hub.append(el('span', null, metaA.glyph));
+    hub.append(el('span', null, metaB.glyph));
+    stageEl2.append(hub);
+
+    for (const n of layout.nodes) {
+      const b = el('button', 'rnode hybrid');
+      b.type = 'button';
+      b.dataset.node = n.id;
+      b.title = n.name;
+      b.style.left = `${(n.x / layout.width) * 100}%`;
+      b.style.top = `${(n.y / layout.height) * 100}%`;
+      b.style.setProperty('--r', `${(n.r / layout.width) * 100}%`);
+      b.style.setProperty('--el', pair.css);
+      const unlocked = progression.isUnlocked(n.id);
+      const check = progression.checkUnlock(n.id);
+      if (unlocked) b.classList.add('bound');
+      else if (check.ok) b.classList.add('available');
+      else b.classList.add('locked');
+      if (selectedId === n.id) b.classList.add('selected');
+      b.classList.add(`tier-${n.tier}`);
+      b.append(el('span', 'rn-glyph', GLYPH[n.type] || '◆'));
+      b.append(el('span', 'rn-name', n.name));
+      if (!unlocked) {
+        const cost = el('span', 'rn-cost', String(progression.nodeCost(n)));
+        if (progression.points >= progression.nodeCost(n)) cost.classList.add('affordable');
+        b.append(cost);
+      }
+      b.addEventListener('click', () => {
+        selectedId = n.id;
+        for (const x of canvas.querySelectorAll('.rnode.selected')) x.classList.remove('selected');
+        b.classList.add('selected');
+        renderDetail();
+      });
+      stageEl2.append(b);
+    }
+    canvas.append(stageEl2);
+
+    // Slot legend.
+    const legend = el('div', 'radial-legend');
+    for (const n of layout.nodes) {
+      const item = el('div', 'rl-item');
+      const dot = el('i');
+      dot.style.background = pair.css;
+      item.append(dot);
+      item.append(el('span', 'rl-name', n.slot));
+      item.append(el('span', 'rl-count', n.name));
+      legend.append(item);
+    }
+    canvas.append(legend);
 
     // Mastery requirement for the pair.
     const req = el('div', 'pair-req');
@@ -291,6 +418,7 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
     }
     canvas.append(req);
   }
+
 
   // ----------------------------------------------------------- secret view
   function renderSecrets() {

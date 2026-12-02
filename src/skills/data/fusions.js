@@ -1,0 +1,356 @@
+/**
+ * MAGE ARENA — HYBRID ABILITIES
+ *
+ * All fifteen pairings. Each holds six abilities: basic, intermediate,
+ * advanced, defensive, passive and ultimate. Hybrid abilities introduce new
+ * mechanics rather than recolouring a parent spell.
+ *
+ * The order of `stages` is fixed so the UI can render the same six-slot
+ * ladder for every pair:
+ *   [basic, intermediate, advanced, defensive, passive, ultimate]
+ */
+import { a, p, u } from './schema.js';
+
+function pair(id, name, elements, blurb, stages) {
+  const prefix = id.replace('+', '-');
+  const slots = ['basic', 'intermediate', 'advanced', 'defensive', 'passive', 'ultimate'];
+  const nodes = stages.map((make, i) => make(`${prefix}-${i + 1}`, slots[i]));
+  // Chain them so a cluster is taken roughly in order.
+  for (let i = 1; i < nodes.length; i++) {
+    const prev = nodes[i - 1];
+    nodes[i].requires = [prev.id];
+  }
+  return { id, name, elements, blurb, nodes };
+}
+
+export default [
+  // ------------------------------------------------------- Fire + Water ----
+  pair('fire+water', 'Steamfire', ['fire', 'water'], 'Scalding pressure, and then the whole room goes.', [
+    (id, s) => a(id, 'Steam Burst', 'A cloud of scalding vapour that blinds and burns.',
+      'Short-range burst: blinds for a moment and applies burn. Cheap hybrid opener.',
+      { d: 44, r: 20, cd: 4, m: 14, aoe: 4, dur: 2, st: 'scald · blind 1.5s · burn' }),
+    (id) => a(id, 'Pressure Explosion', 'Seal a target in steam that has nowhere to go.',
+      'Seals the target in place, then detonates for heavy damage after two seconds. Nothing escapes the pressure.',
+      { d: 78, r: 24, cd: 9, m: 22, aoe: 3, dur: 2, st: 'sealed · detonate · burn' }),
+    (id) => a(id, 'Boiling Tempest', 'Everything liquid in the area becomes vapour simultaneously.',
+      "Boils the target's blood: damage scales with how much health they are missing.",
+      { d: 110, r: 32, cd: 14, m: 30, aoe: 7, dur: 3, st: 'burn · stagger · antiheal 2s' }),
+    (id) => a(id, 'Pressurised Veil', 'A shell of superheated steam that hurts to approach.',
+      'Defensive: absorbs damage and scalds anything that melee-attacks you while it holds.',
+      { d: 30, r: 0, cd: 18, m: 22, aoe: 3, dur: 5, st: 'absorb 70 · scald attacker' }),
+    (id) => p(id, 'Thermal Edge', 'Fire burns hotter on wet skin. Water cuts deeper through burns.',
+      'Passive: your burns deal +30% on soaked targets and your water +25% on burning ones.',
+      { passive: { damage: 1.18, statusPower: 1.25 } }),
+    (id) => u(id, 'Superheated Cataclysm', 'A wall of scalding steam rolls forward and ignites behind you.',
+      'A travelling wall that scalds everything it passes, then ignites at the far end.',
+      { d: 185, r: 45, cd: 28, m: 44, aoe: 10, dur: 4, st: 'burn · blind · knockback' }),
+  ]),
+
+  // -------------------------------------------------------- Fire + Earth ----
+  pair('fire+earth', 'Magma', ['fire', 'earth'], 'The slowest, heaviest, least survivable fire.', [
+    (id) => a(id, 'Magma Bolt', 'Lava in the shape of a good idea.',
+      'Slow projectile that sticks where it lands, creating a burning patch.',
+      { d: 54, r: 34, cd: 2.6, m: 12, aoe: 2.5, dur: 4, st: 'burning ground 4s · slow' }),
+    (id) => p(id, 'Furnace Skin', 'Molten armour. It is exactly as pleasant as it sounds.',
+      'Passive/defensive: attackers that hit you in melee take burn damage and are slowed.',
+      { passive: { damage: 1.1, burn: 0.3 } }),
+    (id) => a(id, 'Volcanic Vent', 'Open the ground and let the planet speak.',
+      'A vent that erupts every 1.5 seconds in place, launching enemies each time.',
+      { d: 96, r: 26, cd: 15, m: 28, aoe: 5, dur: 7, st: 'eruption · launch · burn' }),
+    (id) => a(id, 'Molten Shell', 'You are briefly made of the inside of a mountain.',
+      'Defensive: 55% damage reduction for four seconds; melee attackers take heavy burn.',
+      { d: 40, r: 0, cd: 20, m: 26, aoe: 3, dur: 4, st: 'damage −55% · burn attacker' }),
+    (id) => p(id, 'Tectonic Heat', 'Your quakes leave lava behind and the lava remembers.',
+      'Passive: quake abilities leave lava, and all burns last 40% longer.',
+      { passive: { damage: 1.2, aoe: 1.2 } }),
+    (id) => u(id, 'Caldera', 'The ground collapses into a bowl of fire.',
+      'Collapses an area into a caldera; enemies inside cannot climb out and burn continuously.',
+      { d: 210, r: 35, cd: 32, m: 48, aoe: 11, dur: 6, st: 'trapped · burn · fall damage' }),
+  ]),
+
+  // ---------------------------------------------------------- Fire + Air ----
+  pair('fire+air', 'Plasma', ['fire', 'air'], 'Fire with nowhere to go but forward.', [
+    (id) => a(id, 'Plasma Spear', 'Fire compressed until it stops being polite.',
+      'Rail-thin jet that pierces everything in a line and ignites each target.',
+      { d: 60, r: 48, cd: 3.2, m: 14, st: 'pierce · burn 4s' }),
+    (id) => a(id, 'Flame Cyclone', 'A tornado that is on fire and has chosen a victim.',
+      'A burning vortex that tracks the nearest enemy, lifting and igniting.',
+      { d: 66, r: 30, cd: 10, m: 22, aoe: 4, dur: 5, st: 'lift · burn · collide' }),
+    (id) => a(id, 'Ionised Air', 'The air itself is now conductive and annoyed.',
+      'Charges a wide area: every burn and every lightning strike chains one extra target.',
+      { d: 94, r: 36, cd: 13, m: 28, aoe: 6, dur: 3, st: 'chain · burn amplification' }),
+    (id) => a(id, 'Plasma Ward', 'A bubble of ionised gas that eats incoming missiles.',
+      'Defensive: destroys small projectiles outright and reflects larger ones at half damage.',
+      { d: 0, r: 0, cd: 20, m: 24, dur: 4, st: 'projectile destroy · reflect 50%' }),
+    (id) => p(id, 'Plasma Sheath', 'You run hot enough to leave sparks in your wake.',
+      'Passive: +15% damage, 10% faster cooldowns, and you leave a fire trail while moving.',
+      { passive: { damage: 1.15, cooldown: 0.9 } }),
+    (id) => u(id, 'Solar Flare', 'Burn so bright the arena whitelists for a moment.',
+      'A line of plasma the width of the arena. Massive damage, blinding, ignites everything.',
+      { d: 200, r: 55, cd: 30, m: 46, aoe: 6, dur: 3, st: 'burn · blind 3s · pierce' }),
+  ]),
+
+  // -------------------------------------------------------- Water + Earth ----
+  pair('water+earth', 'Nature', ['water', 'earth'], 'Growth, mud, and things that will not let go.', [
+    (id) => a(id, 'Mire', 'Mud that grips.',
+      'Ground field that roots and slows everything standing in it. Cheap crowd lock.',
+      { d: 30, r: 24, cd: 5, m: 12, aoe: 5, dur: 5, st: 'slow 60% · root · soaked' }),
+    (id) => a(id, 'Bramble', 'Thorns erupt where the target is standing.',
+      'Roots a target and bleeds them; thorns persist for three seconds after.',
+      { d: 52, r: 28, cd: 8, m: 18, aoe: 3, dur: 3, st: 'root · bleed 6/s · thorns' }),
+    (id) => a(id, 'Bloom', 'A healing grove that grows over the field.',
+      'A healing zone that regenerates you, cleanses debuffs and slows enemies inside.',
+      { d: 20, r: 20, cd: 18, m: 30, aoe: 6, dur: 8, st: 'heal 10/s · cleanse · slow enemies' }),
+    (id) => a(id, 'Barkwall', 'Wood grows faster than the swing.',
+      'Defensive: absorbs a large amount of damage, regenerates while it holds, and roots attackers.',
+      { d: 0, r: 0, cd: 20, m: 24, dur: 6, st: 'absorb 120 · regen 6/s · root attacker' }),
+    (id) => p(id, 'Deeproot', 'Healing you receive also plants you firmly.',
+      'Passive: +30% healing received and +65% armour for three seconds after any heal.',
+      { passive: { healPower: 1.3, statusPower: 1.25 } }),
+    (id) => u(id, 'World Tree', 'Raise something that was here before the arena was.',
+      'Summons a world tree: heals you continuously, roots enemies, sheds damaging seeds.',
+      { d: 150, r: 30, cd: 34, m: 46, aoe: 12, dur: 9, st: 'root · heal · seed damage' }),
+  ]),
+
+  // --------------------------------------------------------- Water + Air ----
+  pair('water+air', 'Storm', ['water', 'air'], 'Cold systems, and the weather that follows them.', [
+    (id) => a(id, 'Frostwind', 'A gust that arrives already frozen.',
+      'Wide cone of freezing wind: chills, pushes, and builds toward freeze.',
+      { d: 42, r: 32, cd: 3.4, m: 12, aoe: 5, st: 'chill · push 3m' }),
+    (id) => a(id, 'Blizzard', 'Cold that moves and keeps being cold.',
+      'A drifting blizzard field that stacks chill into a hard freeze.',
+      { d: 62, r: 30, cd: 12, m: 24, aoe: 7, dur: 6, st: 'chill → freeze · slow 50%' }),
+    (id) => a(id, 'Hailstorm', 'Ice the size of fists, delivered downward.',
+      'Heavy area damage with repeated stagger; freezes anything that stays.',
+      { d: 100, r: 40, cd: 15, m: 30, aoe: 8, dur: 4, st: 'stagger · freeze 1.5s' }),
+    (id) => a(id, 'Frozen Gale Shield', 'A shell of circulating cold air.',
+      'Defensive: slows all projectiles entering it and freezes melee attackers on contact.',
+      { d: 30, r: 0, cd: 19, m: 24, aoe: 3, dur: 5, st: 'slow projectiles · freeze attacker' }),
+    (id) => p(id, 'Sea Squall', 'Your slow effects are not slow. They are preludes.',
+      'Passive: every third slow you apply becomes a hard root.',
+      { passive: { damage: 1.12, statusPower: 1.3 } }),
+    (id) => u(id, 'Perfect Storm', 'A rotating weather system with an opinion about the arena.',
+      'A storm that freezes, chains lightning, and rains healing on you for its duration.',
+      { d: 190, r: 40, cd: 32, m: 48, aoe: 12, dur: 7, st: 'freeze · chain · heal you' }),
+  ]),
+
+  // --------------------------------------------------------- Earth + Air ----
+  pair('earth+air', 'Sand & Crystal', ['earth', 'air'], 'Everything the wind can carry, and everything it cuts.', [
+    (id) => a(id, 'Sandblast', 'Grit delivered at speed.',
+      'Abrasive cone that blinds and strips armour from everything it touches.',
+      { d: 44, r: 26, cd: 4, m: 12, aoe: 4, st: 'blind 2s · sunder 30%' }),
+    (id) => a(id, 'Sandstorm', 'A storm that hides you and finds them.',
+      'A moving sandstorm that blinds enemies and grants you stealth inside it.',
+      { d: 58, r: 30, cd: 13, m: 24, aoe: 7, dur: 6, st: 'blind · stealth · sunder' }),
+    (id) => a(id, 'Crystal Spears', 'Glass grows from the floor in a very straight line.',
+      'A line of crystal spears that pierce, bleed, and remain as obstacles.',
+      { d: 104, r: 34, cd: 14, m: 28, aoe: 3, dur: 3, st: 'bleed · pierce · obstacle' }),
+    (id) => a(id, 'Glass Aegis', 'A shield made of something that cuts back.',
+      'Defensive: absorbs damage and reflects 40% of melee damage as bleed.',
+      { d: 40, r: 0, cd: 20, m: 24, dur: 5, st: 'absorb 90 · reflect 40% bleed' }),
+    (id) => p(id, 'Facet', 'Your crystals refract. That is a weapon, not a look.',
+      'Passive: +12% crit, and your crits shatter crystals for an extra 40% area damage.',
+      { passive: { crit: 0.12, damage: 1.12 } }),
+    (id) => u(id, 'Prism Cathedral', 'A lattice of crystal and glass, lit from inside.',
+      'Raises a prism lattice: light bends through it and cuts everything, continuously.',
+      { d: 185, r: 36, cd: 33, m: 46, aoe: 11, dur: 6, st: 'pierce · bleed · reflect' }),
+  ]),
+
+  // -------------------------------------------------------- Fire + Light ----
+  pair('fire+light', 'Radiant Fire', ['fire', 'light'], 'Fire that only burns what deserves it.', [
+    (id) => a(id, 'Ember Halo', 'A ring of holy flame that orbits you.',
+      'A rotating ring that damages enemies and cleanses debuffs from you as it passes.',
+      { d: 40, r: 12, cd: 4, m: 12, aoe: 4, dur: 4, st: 'cleanse · burn · reveal' }),
+    (id) => a(id, 'Solar Lance', 'A lance of concentrated daylight.',
+      'Piercing lance that deals double damage to Dark-aligned targets and reveals them.',
+      { d: 90, r: 44, cd: 8, m: 22, st: 'pierce · reveal · +100% vs Dark' }),
+    (id) => a(id, 'Purifying Flame', 'Burn the curse off, then burn the one who cast it.',
+      'Cleanses a debuff and reflects its damage back at its source as holy fire.',
+      { d: 66, r: 30, cd: 12, m: 24, aoe: 4, st: 'cleanse · backlash damage · burn' }),
+    (id) => a(id, 'Dawn Ward', 'A wall of early-morning light.',
+      'Defensive: blocks projectiles, heals you over time, and burns anything that crosses.',
+      { d: 50, r: 12, cd: 20, m: 26, aoe: 5, dur: 6, st: 'wall · heal 6/s · burn crossers' }),
+    (id) => p(id, 'Dawnfire', 'Your fire is not consuming. It is consecrating.',
+      'Passive: your burns heal you for 15% of the damage they deal.',
+      { passive: { damage: 1.15, healPower: 1.2 } }),
+    (id) => u(id, 'Second Sun', 'A second sun rises behind you, and it is closer.',
+      'Holy fire rains for eight seconds, healing you and blinding all Dark users.',
+      { d: 200, r: 50, cd: 30, m: 48, aoe: 12, dur: 8, st: 'burn · heal · blind Dark' }),
+  ]),
+
+  // --------------------------------------------------------- Fire + Dark ----
+  pair('fire+dark', 'Hellfire', ['fire', 'dark'], 'Fire that feeds on what it kills.', [
+    (id) => a(id, 'Brimstone', 'Sulphur flame that leaves a cursed burn.',
+      'Applies a burn that cannot be healed or cleansed for its duration.',
+      { d: 48, r: 28, cd: 3.6, m: 14, aoe: 3, st: 'unextinguishable burn · antiheal' }),
+    (id) => a(id, 'Soul Burn', 'Set the part of them that matters alight.',
+      "Burns the target's essence: you gain 30% lifesteal from all damage it takes.",
+      { d: 68, r: 26, cd: 9, m: 20, dur: 5, st: 'lifesteal 30% · curse · burn' }),
+    (id) => a(id, 'Infernal Gate', 'Open a door that only opens one way.',
+      'A gate that pulls enemies toward it, burns them, and applies fear.',
+      { d: 96, r: 30, cd: 16, m: 30, aoe: 6, dur: 5, st: 'pull · burn · fear' }),
+    (id) => a(id, 'Ashen Shroud', 'You become smoke and the smoke is still on fire.',
+      'Defensive: become untargetable for 1.5s, then reappear in a burst of black flame.',
+      { d: 60, r: 0, cd: 22, m: 26, aoe: 5, dur: 1.5, st: 'untargetable · burn burst · fear' }),
+    (id) => p(id, 'Pact of Ash', 'The closer you are to dying, the more it likes you.',
+      'Passive: damage rises as health falls, up to +30% at 25% health. 8% lifesteal.',
+      { passive: { damage: 1.3, lifesteal: 0.08 } }),
+    (id) => u(id, 'Ashen Dominion', 'Burn the field to ash and rule what is left.',
+      'Turns the arena into a pyre of black flame: burn, fear, and lifesteal for you.',
+      { d: 215, r: 36, cd: 32, m: 50, aoe: 13, dur: 7, st: 'burn · fear · lifesteal 40%' }),
+  ]),
+
+  // ------------------------------------------------------- Water + Light ----
+  pair('water+light', 'Holy Water', ['water', 'light'], 'Mercy, in a shape that can be thrown.', [
+    (id) => a(id, 'Blessed Tide', 'A wave that heals you as it passes.',
+      'A healing wave that damages enemies and cleanses one debuff from you.',
+      { d: 38, r: 24, cd: 5, m: 14, aoe: 5, st: 'heal 25 · cleanse 1 · slow enemies' }),
+    (id) => a(id, 'Sanctuary Spring', 'A pool that refuses to let anything bad happen.',
+      'A pool that heals continuously and purifies every debuff each second.',
+      { d: 10, r: 16, cd: 16, m: 26, aoe: 5, dur: 8, st: 'regen 12/s · cleanse/s · slow enemies' }),
+    (id) => a(id, 'Holy Lance', 'Blessed water under pressure is still under pressure.',
+      'Piercing lance that heals you for a portion of its damage.',
+      { d: 92, r: 42, cd: 11, m: 26, st: 'pierce · heal 25 · cleanse' }),
+    (id) => a(id, 'Font of Grace', 'You built a well. Now stand in it.',
+      'Defensive: absorbs damage, heals over time, and reflects curses onto attackers.',
+      { d: 20, r: 0, cd: 20, m: 26, dur: 6, st: 'absorb 100 · regen 8/s · reflect curse' }),
+    (id) => p(id, 'Tide of Mercy', 'Every heal gives a little more than it takes.',
+      'Passive: every heal also shields for 25 and restores 6 mana.',
+      { passive: { healPower: 1.4, manaRegen: 1.2 } }),
+    (id) => u(id, 'Deluge of Mercy', 'Flood the arena with blessed water.',
+      'Heals you fully, cleanses everything, freezes all enemies, and leaves holy water behind.',
+      { d: 160, r: 40, cd: 33, m: 46, aoe: 12, dur: 6, st: 'heal · cleanse · freeze' }),
+  ]),
+
+  // -------------------------------------------------------- Water + Dark ----
+  pair('water+dark', 'Abyssal', ['water', 'dark'], 'The pressure at the bottom of the world.', [
+    (id) => a(id, 'Black Tide', 'Water that is a little more than water.',
+      'A dark wave that saps health on contact and slows what it passes through.',
+      { d: 46, r: 26, cd: 4.2, m: 13, aoe: 5, st: 'lifesteal 20% · slow 30% · curse' }),
+    (id) => a(id, 'Drowning', 'Fill the lungs. Wait.',
+      'Silences a target and deals heavy damage over time while it holds.',
+      { d: 60, r: 24, cd: 10, m: 20, dur: 4, st: 'silence · suffocate 14/s' }),
+    (id) => a(id, 'Abyssal Maw', 'A mouth in the floor, and it is patient.',
+      'A zone that roots and crushes; enemies inside cannot be healed.',
+      { d: 108, r: 30, cd: 17, m: 32, aoe: 6, dur: 5, st: 'root · crush · antiheal' }),
+    (id) => a(id, 'Trench Cloak', 'Wrap yourself in water that is mostly pressure.',
+      'Defensive: reduces damage 40%, and attackers are slowed and cursed.',
+      { d: 30, r: 0, cd: 21, m: 26, aoe: 3, dur: 5, st: 'damage −40% · slow attacker · curse' }),
+    (id) => p(id, 'Deep Cold', 'Cold that takes as well as it keeps.',
+      'Passive: frozen enemies transfer health to you while they remain frozen.',
+      { passive: { statusPower: 1.35, lifesteal: 0.07 } }),
+    (id) => u(id, 'Trench', 'Collapse everything into a lightless trench.',
+      'A crushing, lightless trench: roots, silences, and drains everything inside.',
+      { d: 200, r: 34, cd: 31, m: 50, aoe: 11, dur: 6, st: 'root · silence · lifesteal 35%' }),
+  ]),
+
+  // -------------------------------------------------------- Earth + Light ----
+  pair('earth+light', 'Adamant', ['earth', 'light'], 'The shield that will not break, and the light behind it.', [
+    (id) => a(id, 'Bulwark Sigil', 'A gold ward, drawn in stone.',
+      'A ward that absorbs damage, blinds the attacker, and heals you slightly.',
+      { d: 20, r: 0, cd: 12, m: 16, dur: 5, st: 'absorb 75 · blind attacker · heal 10' }),
+    (id) => a(id, 'Judgement Stone', 'Drop a weight of light on someone.',
+      'Heavy single-target impact that marks the target and staggers everything nearby.',
+      { d: 96, r: 30, cd: 10, m: 24, aoe: 4, st: 'mark · stagger · reveal' }),
+    (id) => a(id, 'Consecrated Ground', 'Stone that has been asked to be holy.',
+      'A stone circle where enemies burn and you regenerate. Persists after you leave.',
+      { d: 50, r: 20, cd: 16, m: 28, aoe: 7, dur: 9, st: 'holy field · regen 8/s · burn enemies' }),
+    (id) => a(id, 'Immovable', 'You cannot be moved. That is the whole ability.',
+      'Defensive: immune to all displacement and crowd control, +40% armour, reflect 30%.',
+      { d: 30, r: 0, cd: 24, m: 26, dur: 6, st: 'CC immune · armour +40% · reflect 30%' }),
+    (id) => p(id, 'Adamance', 'Being certain is a form of armour.',
+      'Passive: cannot be slowed or knocked back; take 15% less damage.',
+      { passive: { damage: 1.12, healPower: 1.2 } }),
+    (id) => u(id, 'Fortress of Dawn', 'Raise a fortress and let it do the arguing.',
+      'A fortress of light that heals you, fires beams at enemies, and blocks the field.',
+      { d: 170, r: 30, cd: 34, m: 48, aoe: 12, dur: 9, st: 'heal · turret · block' }),
+  ]),
+
+  // --------------------------------------------------------- Earth + Dark ----
+  pair('earth+dark', 'Corruption', ['earth', 'dark'], 'Stone that rots, and graves that open on command.', [
+    (id) => a(id, 'Grave Rot', 'Ground that has stopped being ground and become grave.',
+      'A patch of dead earth that decays anything standing on it and slows escape.',
+      { d: 46, r: 24, cd: 4.6, m: 13, aoe: 5, dur: 5, st: 'decay 10/s · slow 40%' }),
+    (id) => a(id, 'Cairn', 'A pile of stones that pulls things into it.',
+      'Raises a cairn that pulls enemies in, roots them, and buries them for damage.',
+      { d: 76, r: 24, cd: 12, m: 24, aoe: 4, dur: 5, st: 'pull · root · fear' }),
+    (id) => a(id, 'Fossil Shell', 'Armour made of things that died a very long time ago.',
+      'Defensive: converts 40% of damage taken into damage dealt back to the attacker.',
+      { d: 30, r: 0, cd: 20, m: 22, dur: 5, st: 'armour +50% · thorns 40% · curse attacker' }),
+    (id) => a(id, 'Ossuary', 'The floor is a graveyard and it is opening.',
+      'Bone spikes erupt in a wide area, decaying and fearing everything struck.',
+      { d: 110, r: 28, cd: 18, m: 30, aoe: 7, dur: 4, st: 'decay · fear · bleed' }),
+    (id) => p(id, 'Entropy', 'Everything you damage decays. Everything that decays heals you.',
+      'Passive: all damage you deal applies 12% decay over time, which heals you.',
+      { passive: { damage: 1.22, lifesteal: 0.05 } }),
+    (id) => u(id, 'Ossuary of the Deep', 'The ground becomes a graveyard, and then it becomes worse.',
+      'Bones rise: decays everything, fears everything, and heals you for the total.',
+      { d: 200, r: 34, cd: 33, m: 49, aoe: 12, dur: 8, st: 'decay · fear · lifesteal' }),
+  ]),
+
+  // ---------------------------------------------------------- Air + Light ----
+  pair('air+light', 'Aether', ['air', 'light'], 'The clear, fast, untouchable place above the fight.', [
+    (id) => a(id, 'Aether Lance', 'A lance of white wind.',
+      'Piercing lance that marks what it hits and reveals it to you.',
+      { d: 44, r: 44, cd: 3, m: 11, st: 'pierce · mark · reveal' }),
+    (id) => a(id, 'Zephyr Ward', 'Wind that has been told to protect you.',
+      'A wind shield that deflects projectiles and blinds whatever it pushes away.',
+      { d: 24, r: 12, cd: 11, m: 18, aoe: 4, dur: 4, st: 'deflect · blind · push' }),
+    (id) => a(id, 'Ascension', 'You leave the floor and the floor is no longer relevant.',
+      'Lift yourself high; rain light down. You cannot be melee-attacked while airborne.',
+      { d: 110, r: 40, cd: 16, m: 30, aoe: 8, dur: 3, st: 'airborne · stun · burn' }),
+    (id) => a(id, 'Seraphic Veil', 'A veil of moving light that simply is not where the hit lands.',
+      'Defensive: 50% dodge chance for four seconds, and you heal when you dodge.',
+      { d: 0, r: 0, cd: 22, m: 24, dur: 4, st: 'dodge 50% · heal on dodge' }),
+    (id) => p(id, 'Halo Wind', 'You never fall. Falling is for other people.',
+      'Passive: immune to gravity effects and fall damage, +20% move speed, +20% healing.',
+      { passive: { moveSpeed: 1.2, healPower: 1.2 } }),
+    (id) => u(id, 'Seraph Tempest', 'Wings of white wind, and the weather obeys them.',
+      'You fly and strike everywhere at once: heal, chain lightning, and blind for eight seconds.',
+      { d: 180, r: 40, cd: 32, m: 47, aoe: 13, dur: 8, st: 'heal · chain · blind · flight' }),
+  ]),
+
+  // ----------------------------------------------------------- Air + Dark ----
+  pair('air+dark', 'Nightwind', ['air', 'dark'], 'Nothing moves quieter, or arrives sooner.', [
+    (id) => a(id, 'Nightcut', 'A slash of air you cannot see coming.',
+      'Silent, armour-piercing slash that bleeds and keeps you stealthed.',
+      { d: 42, r: 38, cd: 2.4, m: 9, st: 'bleed · stealth · armour-piercing' }),
+    (id) => a(id, 'Shroud', 'Dark wind that hides you and blinds them.',
+      'Wraps the area in dark wind: you vanish, they are blinded, and the area is cursed.',
+      { d: 32, r: 20, cd: 13, m: 20, aoe: 6, dur: 5, st: 'stealth · blind · curse' }),
+    (id) => a(id, 'Death Gale', 'A front of wind that arrives carrying fear.',
+      'A howling front that fears, pushes, and silences everything in its path.',
+      { d: 100, r: 38, cd: 15, m: 30, aoe: 8, dur: 3, st: 'fear · knockback · silence' }),
+    (id) => a(id, 'Windveil', 'They are aiming at where you were.',
+      'Defensive: become untargetable for two seconds and gain 30% move speed on exit.',
+      { d: 0, r: 0, cd: 20, m: 20, dur: 2, st: 'untargetable · haste 30% · stealth' }),
+    (id) => p(id, 'Featherfall', 'From behind, everything is easier.',
+      'Passive: attacks from behind deal 30% more damage and heal you for the bonus.',
+      { passive: { moveSpeed: 1.25, lifesteal: 0.06 } }),
+    (id) => u(id, 'Long Night', 'The arena goes dark and the wind does the rest.',
+      'Arena-wide darkness and wind: stealth for you, fear, silence, and bleed for everyone else.',
+      { d: 190, r: 40, cd: 31, m: 48, aoe: 13, dur: 7, st: 'stealth · fear · silence · bleed' }),
+  ]),
+
+  // ------------------------------------------------------- Light + Dark -----
+  pair('light+dark', 'Twilight', ['light', 'dark'], 'The exact instant between two absolutes.', [
+    (id) => a(id, 'Penumbra', 'A shadow that heals the one who cast it.',
+      'A dark cloud that damages enemies and heals you for the damage it deals.',
+      { d: 42, r: 22, cd: 4.4, m: 13, aoe: 4, dur: 3, st: 'heal 50% · curse · slow' }),
+    (id) => a(id, 'Judgement & Curse', 'Two bolts. One for each of you.',
+      'Fires a healing bolt at yourself and a hollowing bolt at the target simultaneously.',
+      { d: 70, r: 32, cd: 9, m: 21, st: 'heal 30 · sunder · antiheal' }),
+    (id) => a(id, 'Eclipse Contract', 'Bind an area in both halves at once.',
+      'A zone that purifies and heals you while corrupting and decaying enemies inside.',
+      { d: 92, r: 26, cd: 16, m: 30, aoe: 7, dur: 6, st: 'cleanse you · decay them · blind' }),
+    (id) => a(id, 'Twilight Ward', 'A shield that is half light and half absence.',
+      'Defensive: absorbs damage and converts the absorbed amount into a heal.',
+      { d: 0, r: 0, cd: 23, m: 26, dur: 5, st: 'absorb 110 · convert to heal 40%' }),
+    (id) => p(id, 'Equinox', 'Light and Dark feed each other. So do you.',
+      'Passive: every heal adds damage, and every kill adds healing. 5% lifesteal.',
+      { passive: { damage: 1.2, healPower: 1.3, lifesteal: 0.05 } }),
+    (id) => u(id, 'Twilight Reign', 'Day and night occupy the same space.',
+      'Massive healing for you and massive decay for everyone else, for eight seconds.',
+      { d: 210, r: 30, cd: 33, m: 50, aoe: 12, dur: 8, st: 'heal · decay · fear · blind' }),
+  ]),
+];

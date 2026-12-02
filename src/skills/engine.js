@@ -78,12 +78,12 @@ export const ELEMENT_META = {
 // ---------------------------------------------------------------------------
 
 export const TIERS = {
-  basic: { key: 'basic', label: 'Basic', nodeCost: 1, mastery: 0, order: 0 },
-  intermediate: { key: 'intermediate', label: 'Intermediate', nodeCost: 2, mastery: 2, order: 1 },
-  advanced: { key: 'advanced', label: 'Advanced', nodeCost: 3, mastery: 4, order: 2 },
-  master: { key: 'master', label: 'Master', nodeCost: 4, mastery: 6, order: 3 },
-  ultimate: { key: 'ultimate', label: 'Ultimate', nodeCost: 5, mastery: 8, order: 4 },
-  transformation: { key: 'transformation', label: 'Transformation', nodeCost: 6, mastery: 9, order: 5 },
+  basic: { key: 'basic', label: 'Basic', nodeCost: 1, cost: 1, mastery: 0, level: 1, order: 0 },
+  intermediate: { key: 'intermediate', label: 'Intermediate', nodeCost: 2, cost: 2, mastery: 2, level: 3, order: 1 },
+  advanced: { key: 'advanced', label: 'Advanced', nodeCost: 3, cost: 3, mastery: 4, level: 6, order: 2 },
+  master: { key: 'master', label: 'Master', nodeCost: 4, cost: 4, mastery: 6, level: 10, order: 3 },
+  ultimate: { key: 'ultimate', label: 'Ultimate', nodeCost: 5, cost: 5, mastery: 8, level: 14, order: 4 },
+  transformation: { key: 'transformation', label: 'Transformation', nodeCost: 6, cost: 6, mastery: 9, level: 18, order: 5 },
 };
 
 export const NODE_TYPES = {
