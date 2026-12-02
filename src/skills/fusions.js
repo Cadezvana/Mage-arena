@@ -143,14 +143,14 @@ export const FUSIONS = [
     { name: 'Soul Burn', desc: 'Set the target essence alight; every hit you land feeds you.', dmg: 64, range: 26, cd: 9, mana: 20, status: 'lifesteal 30% · curse' },
     { name: 'Infernal Gate', desc: 'Open a gate; something reaches out and drags enemies toward it.', dmg: 92, range: 30, cd: 16, mana: 30, aoe: 6, dur: 4, status: 'pull · burn · fear' },
     { name: 'Pact of Ash', passive: { damage: 1.3, lifesteal: 0.08 }, desc: 'Your damage rises as your health falls: up to +30% at 25% health.' },
-    { name: 'Ashen Dominion', desc: 'Burn the field to ash and rule what is left.', dmg: 205, range: 36, cd: 32, mana: 50, aoe: 13, dur: 6, status: 'burn · fear · lifesteal' },
+    { name: 'Ashen Empire', desc: 'Burn the field to ash and rule what is left.', dmg: 205, range: 36, cd: 32, mana: 50, aoe: 13, dur: 6, status: 'burn · fear · lifesteal' },
   ]),
 
   // ------------------------------------------------------- Water + Light ----
   pair('water+light', 'Holy Water', ['water', 'light'], 'Mercy, in a shape that can be thrown.', [
     { name: 'Blessed Tide', desc: 'A wave that heals you and damages enemies it passes.', dmg: 36, range: 24, cd: 5, mana: 14, aoe: 5, status: 'heal 20 · cleanse' },
     { name: 'Sanctuary Spring', desc: 'A pool that heals continuously and purifies curses each second.', dmg: 10, range: 16, cd: 16, mana: 26, aoe: 5, dur: 8, status: 'regen · cleanse' },
-    { name: 'Holy Lance', desc: 'A pressurised lance of blessed water that pierces and heals you.', dmg: 88, range: 42, cd: 11, mana: 26, status: 'pierce · heal 25' },
+    { name: 'Blessed Lance', desc: 'A pressurised lance of blessed water that pierces and heals you.', dmg: 88, range: 42, cd: 11, mana: 26, status: 'pierce · heal 25' },
     { name: 'Font of Grace', passive: { healPower: 1.4, manaRegen: 1.2 }, desc: 'Every heal also shields for 25 and restores 6 mana.' },
     { name: 'Deluge of Mercy', desc: 'Flood the arena with blessed water: heal fully, freeze the rest.', dmg: 150, range: 40, cd: 33, mana: 46, aoe: 12, dur: 6, status: 'heal · cleanse · freeze' },
   ]),

@@ -280,6 +280,35 @@ body.playing #vitals {
   transition: width 0.35s cubic-bezier(0.22, 1, 0.36, 1), background 0.4s ease;
 }
 
+/*
+ * "sealed · 3.2s" under the mana bar.
+ *
+ * An ultimate stops regeneration for four seconds. Without a word saying so the
+ * bar just sits still, which is indistinguishable from a bug — so the reason is
+ * printed, the remaining time counts down, and the bar itself dims to a sealed
+ * grey while it lasts.
+ */
+.vit-lockout {
+  display: block;
+  margin-top: 3px;
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(198, 168, 255, 0.85);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+}
+
+.vit-lockout[hidden] {
+  display: none;
+}
+
+/* A sealed bar reads as inert rather than nearly-full. */
+.vit-mana.is-sealed #mana-fill {
+  background: linear-gradient(90deg, rgba(120, 104, 160, 0.5), rgba(150, 128, 200, 0.65));
+  filter: saturate(0.4);
+}
+
 #health-fill {
   background: linear-gradient(90deg, #8e2f2a, #d1503f);
 }

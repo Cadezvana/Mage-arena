@@ -64,6 +64,7 @@ export function createHud() {
     manaRow: $('.vit-mana'),
     manaFill: $('#mana-fill'),
     manaText: $('#mana-text'),
+    manaLockout: $('#mana-lockout'),
     chipGlyph: $('#chip-glyph'),
     chipTitle: $('#chip-title'),
     chipMeta: $('#chip-meta'),
@@ -404,6 +405,22 @@ export function createHud() {
         vitals.health = Math.min(vitals.maxHealth, vitals.health + add);
         renderVitals();
       }
+    },
+
+    /**
+     * Show or hide the "sealed" note beside the mana bar.
+     *
+     * Passed the remaining lockout in seconds; anything at or below zero hides
+     * it. The HUD does not decide when to seal — it only reports what the mana
+     * module has already decided.
+     */
+    setManaLockout(seconds) {
+      const note = el.manaLockout;
+      if (!note) return;
+      const live = seconds > 0;
+      note.hidden = !live;
+      el.manaRow?.classList.toggle('is-sealed', live);
+      if (live) note.textContent = `sealed · ${seconds.toFixed(1)}s`;
     },
 
     get maxHealth() {

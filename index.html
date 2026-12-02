@@ -40,6 +40,9 @@
                 <span class="vit-val" id="mana-text">100 / 100</span>
               </div>
               <div class="vit-track"><div class="vit-fill" id="mana-fill"></div></div>
+              <!-- An ultimate stops regeneration; without this the bar simply
+                   looks stuck, which reads as a bug rather than a rule. -->
+              <span class="vit-lockout" id="mana-lockout" hidden>sealed · 0.0s</span>
             </div>
           </div>
         </div>

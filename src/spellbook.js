@@ -19,7 +19,7 @@
  *
  * Nothing here mutates the tree. It is a read-only view of it plus some maths.
  */
-import { ELEMENT_INFO } from './magic.js';
+import { ELEMENT_INFO, editDistance, typoBudget } from './magic.js';
 import { substanceOf } from './substance.js';
 
 /** Every attribute the spell system knows how to draw. */
@@ -285,26 +285,206 @@ export function boundSpells(progression, { index } = {}) {
 }
 
 /**
+ * Find the name of a tree node the chant is naming that cannot be cast.
+ *
+ * The tree is not only spells. Forty-four of its nodes are passives — stat
+ * nodes whose entire payload is a multiplier — and a handful of people will
+ * reasonably try to cast one, because from the skill tree a passive looks
+ * exactly like every other circle. "Dawnfire" is the example that came up: a
+ * real, listed, unlockable node whose name the matcher could never find,
+ * because it was filtered out of the castable list before matching began.
+ *
+ * The honest answer to "why did nothing happen" is to say what the node is, so
+ * this returns it rather than letting the chant fall through to a generic
+ * "no element found" complaint.
+ *
+ * @returns {{node: object, matched: string} | null}
+ */
+export function passiveNamedIn(text, progression) {
+  const nodes = progression?.index?.nodes;
+  if (!nodes) return null;
+  const flat = ` ${String(text || '').toLowerCase().replace(/[^a-z\s]/g, ' ').replace(/\s+/g, ' ').trim()} `;
+  if (!flat.trim()) return null;
+  const squashed = squash(text);
+
+  let best = null;
+  for (const [, node] of nodes) {
+    if (node.type !== 'passive') continue;
+    // Only nodes the player actually holds can be named — an unmet node is a
+    // different complaint ("you have not learned that"), not this one.
+    if (!progression.isUnlocked?.(node.id)) continue;
+    for (const term of matcherFor({ id: node.id, name: node.name })) {
+      const score = termScore(flat, squashed, term);
+      if (score > 0 && (!best || score > best.score)) best = { node, matched: term.term, score };
+    }
+  }
+  return best ? { node: best.node, matched: best.matched } : null;
+}
+
+/**
  * Build a matcher for one spell name.
  *
  * Word-boundary matching over a normalised string, longest alias first, so
- * "wind cutter" cannot be shadowed by a shorter entry. Returns the matched
- * phrase or null.
+ * "wind cutter" cannot be shadowed by a shorter entry.
+ *
+ * Each term is stored as its own word list as well as a regex, because the
+ * fuzzy pass below has to compare word to word — a regex can say "this exact
+ * phrase appears", but it cannot say "the player meant this and mistyped it".
  */
 const matcherCache = new Map();
 function matcherFor(spell) {
   const cached = matcherCache.get(spell.id);
   if (cached) return cached;
-  const terms = new Set([spell.name.toLowerCase()]);
-  for (const alias of ALIASES[spell.id] || []) terms.add(alias);
+  const raw = new Set([spell.name.toLowerCase()]);
+  for (const alias of ALIASES[spell.id] || []) raw.add(alias);
   // A caller may hand us entries that carry their own aliases (the five basics
   // do, from `words`). Accept them so one matcher serves both.
-  for (const alias of spell.aliases || []) terms.add(alias.toLowerCase());
+  for (const alias of spell.aliases || []) raw.add(alias.toLowerCase());
+
+  /*
+   * A leading article is not part of the name.
+   *
+   * "The Hollow Crown" is a spell called Hollow Crown with a definite article
+   * in front of it, and nobody types the article: "hollow crown" was the
+   * natural chant and it matched nothing, because the only registered phrase
+   * was the full title. Each term is therefore also registered without its
+   * leading "the"/"a"/"an", and with a medial "of" squeezed out, so the
+   * short form is a first-class name rather than a tolerated miss.
+   */
+  const terms = new Set();
+  for (const term of raw) {
+    /*
+     * Normalise the punctuation a spell title carries but a chant will not.
+     *
+     * "Judgement & Curse" is typed "judgement and curse" by anyone speaking
+     * normally, and the literal `&` is not a letter, so the spaced form has to
+     * expand it. The squashed form then drops it entirely, which is what makes
+     * both habits reach the same node.
+     */
+    const spoken = term.replace(/\s*&\s*/g, ' and ').replace(/\s+/g, ' ').trim();
+    terms.add(spoken);
+    const short = spoken
+      .replace(/^(the|a|an)\s+/, '')
+      .replace(/\s+of\s+/g, ' ');
+    if (short && short !== spoken) terms.add(short);
+  }
   const compiled = [...terms]
     .sort((a, b) => b.length - a.length)
-    .map((term) => ({ term, re: new RegExp(`(^|[^a-z])${term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+')}([^a-z]|$)`) }));
+    .map((term) => ({
+      term,
+      words: term.split(/\s+/).filter(Boolean),
+      re: new RegExp(`(^|[^a-z])${term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+')}([^a-z]|$)`),
+    }));
   matcherCache.set(spell.id, compiled);
   return compiled;
+}
+
+/**
+ * Lowercase, strip punctuation, collapse whitespace, and drop spaces entirely.
+ *
+ * The squashed form is what makes "Dawnfire" and "dawn fire" the same word:
+ * players hear a spell name and type it the way it sounds, and which of those
+ * two they pick is nothing to do with which spell they mean.
+ */
+function squash(text) {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/[^a-z]/g, '');
+}
+
+/** Words of a chunk of text, punctuation removed. */
+function wordList(text) {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/[^a-z\s]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+/*
+ * How badly a typed word may miss a name word and still count.
+ *
+ * Reuses the chant analyser's own budget so a typo in a spell name is forgiven
+ * exactly as generously as a typo in a chant keyword, rather than the spellbook
+ * inventing a second, quieter standard.
+ */
+const FUZZY_MIN_LENGTH = 6;
+
+/**
+ * One typed word against one name word.
+ *
+ * Short words must match exactly: "fire" and "fore" are two real words and
+ * one edit apart, and guessing there would hijack spells whose names share a
+ * prefix. From six letters up a single typo is forgiven, because "sancturay"
+ * and "sanctuary" cannot plausibly mean different spells.
+ */
+function wordMatches(typed, want) {
+  if (typed === want) return true;
+  if (typed.length < FUZZY_MIN_LENGTH || want.length < FUZZY_MIN_LENGTH) return false;
+  const budget = Math.min(typoBudget(want), 1);
+  return editDistance(typed, want, budget) <= budget;
+}
+
+/**
+ * Score how well a whole chant names one spell term.
+ *
+ * Returns 0 when the term is not in the chant, and a number that grows with
+ * how completely and how cleanly it was named. Used by `namedSpellIn`, which
+ * takes the best score across every spell and every term.
+ *
+ * Three ways a term can be named, best first:
+ *
+ *   1. **Exactly**, on word boundaries — "second sun" in "cast second sun".
+ *   2. **Joined**, ignoring spaces — "dawnfire" against the name "Dawn Fire".
+ *      This is the case that made a real spell uncastable: the player typed the
+ *      compound spelling of a two-word name and the matcher only ever compared
+ *      spaced words.
+ *   3. **Fuzzily**, one typo per word, on the squashed form.
+ */
+function termScore(flat, squashed, term) {
+  if (term.re.test(flat)) {
+    // Exact phrase. Length in characters is the tie-breaker, so the longest
+    // name a chant contains wins over a shorter one inside it.
+    return 1000 + term.term.length * 10;
+  }
+
+  const termSquashed = squash(term.term);
+  if (!termSquashed) return 0;
+
+  /*
+   * Joined match. The chant is squashed and the term is searched inside it, so
+   * a player who typed "dawnfire" reaches "Dawn Fire" and one who typed
+   * "heavensgate" reaches "Heaven's Gate".
+   *
+   * Scored below an exact phrase because it is the coarser reading, but well
+   * above a fuzzy one because every letter is right.
+   */
+  if (termSquashed.length >= 5 && squashed.includes(termSquashed)) {
+    return 700 + termSquashed.length * 8;
+  }
+
+  /*
+   * Fuzzy match, word for word. Every word of the term must be accounted for,
+   * in order, against the chant's own words — a name is only recognised when
+   * the player has typed something for each of its words.
+   */
+  const typed = wordList(flat);
+  if (!typed.length) return 0;
+  const want = term.words;
+  let score = 0;
+  let cursor = 0;
+  for (const need of want) {
+    let found = -1;
+    for (let i = cursor; i < typed.length; i++) {
+      if (wordMatches(typed[i], need)) { found = i; break; }
+    }
+    if (found < 0) return 0;
+    // A forgiving match is worth less than a clean one, so "sanctuary" beats
+    // "sancturay" when both could reach the same spell.
+    score += typed[found] === need ? 4 : 2;
+    cursor = found + 1;
+  }
+  return 300 + score * 10 + termSquashed.length * 2;
 }
 
 /**
@@ -315,15 +495,36 @@ function matcherFor(spell) {
  * typed the words of an ultimate meant the ultimate.
  */
 export function namedSpellIn(text, spells) {
-  const flat = ` ${String(text || '').toLowerCase().replace(/[^a-z\s]/g, ' ').replace(/\s+/g, ' ').trim()} `;
+  const raw = String(text || '');
+  const flat = ` ${raw.toLowerCase().replace(/[^a-z\s]/g, ' ').replace(/\s+/g, ' ').trim()} `;
   if (!flat.trim() || !Array.isArray(spells)) return null;
+  const squashed = squash(raw);
 
   let best = null;
   for (const spell of spells) {
-    for (const { term, re } of matcherFor(spell)) {
-      if (!re.test(flat)) continue;
-      const score = term.length * 10 + (spell.tier === 'ultimate' ? 3 : 0);
-      if (!best || score > best.score) best = { spell, term, score };
+    for (const term of matcherFor(spell)) {
+      const base = termScore(flat, squashed, term);
+      if (base <= 0) continue;
+      /*
+       * A named ultimate wins a tie.
+       *
+       * The tier nudge is worth far less than a single character of name length
+       * — it only decides between two spells the chant names equally well, and
+       * there it should favour the one a player would be more excited to have
+       * recognised.
+       */
+      /*
+       * A spell answering to its own name beats one answering to an alias.
+       *
+       * Two spells in the tree share a name — "Ashen Dominion" exists as both
+       * a fire/dark node and a fire+dark fusion — and both must resolve to
+       * themselves when typed in full. The canonical name is the only signal
+       * that separates them, and it is a fair one: a chant that spells out a
+       * spell's own name means that spell.
+       */
+      const canonical = term.term === String(spell.name || '').toLowerCase() ? 5 : 0;
+      const score = base + canonical + (spell.tier === 'ultimate' ? 3 : 0);
+      if (!best || score > best.score) best = { spell, term: term.term, score };
     }
   }
   return best ? { spell: best.spell, matched: best.term } : null;
@@ -711,11 +912,24 @@ export function partialSpellName(text, spells) {
   const word = m[1].toLowerCase();
   if (word.length < 2) return null;
 
+  /*
+   * Compare on the squashed form as well as the spaced one.
+   *
+   * Someone typing the compound spelling of a two-word name — `dawnfire` for
+   * "Dawn Fire" — is still typing that name, but the first spaced word of the
+   * term is `dawn` and the typed word is `dawnfire`, which does not start with
+   * it the other way round. Matching the squashed prefix catches both habits
+   * with one comparison.
+   */
+  const squashedWord = squash(word);
   let best = null;
   for (const spell of spells) {
     for (const { term } of matcherFor(spell)) {
       const first = term.split(' ')[0];
-      if (!first.startsWith(word)) continue;
+      const squashedFirst = squash(first);
+      const spaced = first.startsWith(word);
+      const joined = squashedWord.length >= 2 && squashedFirst.startsWith(squashedWord);
+      if (!spaced && !joined) continue;
       // Prefer the longest term still in play, so `fireb` hunts "fireball"
       // rather than stopping on a shorter alias that happens to share it.
       if (!best || term.length > best.term.length) {

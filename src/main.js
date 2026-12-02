@@ -41,7 +41,8 @@ import { buildCharacter } from './character.js';
 import { analyzeChant, ELEMENT_INFO } from './magic.js';
 import { chantStrength } from './chant-power.js';
 import { createSlots, slotForKey } from './slots.js';
-import { boundSpells, namedSpellIn, recommendSpells, DELIVERY_LABEL } from './spellbook.js';
+import { boundSpells, namedSpellIn, passiveNamedIn, recommendSpells, DELIVERY_LABEL } from './spellbook.js';
+import { manaCostFor, manaRegenStep, beginLockout, BASE_REGEN, ULTIMATE_LOCKOUT } from './mana.js';
 import { substanceOf } from './substance.js';
 import { createShield, damageMultiplier } from './shield.js';
 import {
@@ -682,6 +683,9 @@ chat = createChat({
   },
 });
 
+// One live lockout record, shared by every path that can spend mana.
+const manaState = state.mana;
+
 const magicCircle = createMagicCircle(camera);
 const shield = createShield(camera);
 const wand = createWand(camera);
@@ -714,6 +718,8 @@ const state = {
   // be attributed to the chant that armed it.
   lastFiredAnalysis: null,
   paused: false,
+  // Seconds of mana lockout remaining. Owned by `mana.js`, ticked in the loop.
+  mana: { lockout: 0 },
   chanting: false, // Shift held
   composing: true, // composer overlays unlocked
   heldSpell: null, // analysis recalled from the belt, ready to fire
@@ -951,6 +957,35 @@ function submitChant(text) {
    * matched a tree node that happened to share the word — typing "ward" filed
    * Light Flicker instead. There is nothing to store, so this is the whole cast.
    */
+  /*
+   * A named passive is answered, not ignored.
+   *
+   * Passives are stat nodes with no cast payload, so they are filtered out of
+   * the castable list before matching. That left a player who chanted one — and
+   * "Dawnfire" is exactly the case that was reported — with a spell that
+   * "never appeared nor worked": the name was real and held, but every path
+   * that could have answered it had already discarded it. Saying what it is
+   * turns a silent nothing into an answer.
+   */
+  if (!named && !ability) {
+    const passive = passiveNamedIn(raw, progression);
+    if (passive) {
+      hud.toast(
+        `${passive.node.name} is a passive — it is always on, not a spell you cast.`,
+        'info',
+        3000,
+      );
+      chat?.add({
+        kind: 'system',
+        text: `${passive.node.name} — ${passive.node.combat || passive.node.desc || 'a passive node.'}`,
+      });
+      audio.deny?.();
+      hud.resetChant?.();
+      document.exitPointerLock?.();
+      return { passive: passive.node.id, title: passive.node.name };
+    }
+  }
+
   const selfBuff = buffsFor({ title: raw.trim(), element: null });
   if (selfBuff.length && !named && !ability) {
     const first = BUFFS[selfBuff[0]];
@@ -1504,15 +1539,28 @@ function fireAbility(analysis) {
   }
 
   const damage = Math.round(analysis.damage * bonuses.damage * playerBuffs.powerScale());
-  const manaCost = Math.max(
-    1,
-    Math.round(spell.mana * bonuses.manaCost * (1 + playerStatus.manaTax())),
-  );
+  /*
+   * Ultimate cost is pinned, not discounted.
+   *
+   * Every other spell still gets the passive `manaCost` multiplier — that is a
+   * reward for building into it. An ultimate does not: the flat 99 is the point
+   * of an ultimate, and a cheap one would undo the lockout that comes with it.
+   * `manaCostFor` refuses to apply the multiplier, so the tree cannot erode it.
+   */
+  const isUltimate = spell.tier === 'ultimate';
+  const manaCost = isUltimate
+    ? manaCostFor(spell.mana, 'ultimate')
+    : Math.max(1, Math.round(spell.mana * bonuses.manaCost * (1 + playerStatus.manaTax())));
   if (!hud.vitals.spendMana(manaCost)) {
     hud.toast('Not enough mana — let it recover', 'warn', 1300);
     audio.deny();
     state.castCooldown = 0.3;
     return false;
+  }
+  // An ultimate costs the mage the next few seconds of mana as well as the bar.
+  if (isUltimate) {
+    beginLockout(manaState, ULTIMATE_LOCKOUT);
+    hud.toast(`Ultimate · no mana recovery for ${ULTIMATE_LOCKOUT}s`, 'warn', 2000);
   }
 
   state.abilityCooldowns[spell.id] = now + spell.cooldown;
@@ -2733,14 +2781,19 @@ function animate() {
    * The regeneration from the Heal spell is separate and much faster.
    */
   /*
-   * Mana comes back at 10.5 per second, down from 14.
-   *
-   * The buff asked for 0.75x. It is applied here rather than by editing the 14
-   * so the original rate stays legible next to the reason it was changed — a
-   * bare 10.5 in a call site is a number nobody can later tell was deliberate.
+   * Mana comes back at `BASE_REGEN` per second, and not at all while an
+   * ultimate has the mage locked out. The rule itself lives in `mana.js` so it
+   * can be stepped directly by a test; this loop only feeds it the clock.
    */
-  const MANA_REGEN = 14 * 0.75;
-  hud.vitals.restoreMana(MANA_REGEN * dt);
+  const restored = manaRegenStep(manaState, dt, {
+    rate: BASE_REGEN,
+    max: hud.vitals.maxMana,
+    current: hud.vitals.mana,
+  });
+  if (restored > 0) hud.vitals.restoreMana(restored);
+  // A lockout is worth showing: the bar ticks down on its own, but the reason
+  // it is *not* moving is invisible unless the HUD says so.
+  hud.setManaLockout?.(manaState.lockout);
   hud.vitals.tick(dt);
 
   renderer.render(scene, camera);
