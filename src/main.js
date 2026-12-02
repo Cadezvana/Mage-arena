@@ -21,6 +21,8 @@ import { createHud } from './hud.js';
 import { createSettings, QUALITY_PRESETS } from './settings.js';
 import { createSettingsUi } from './settings-ui.js';
 import { createCosmeticsUi } from './cosmetics-ui.js';
+import { createSummonUi } from './summon-ui.js';
+import { createWardrobe, LEVEL_REWARD } from './wardrobe.js';
 import { resolveLook } from './cosmetics.js';
 import { createProgression, TREE } from './skills/index.js';
 import { createSkillTreeUi } from './skills/tree-screen.js';
@@ -67,10 +69,6 @@ const hud = createHud();
 const audio = createAudio();
 const settings = createSettings();
 const settingsUi = createSettingsUi(settings);
-// The wardrobe. Cosmetic picks are applied by `applyLook`, which the settings
-// listener below already calls, so the UI has nothing to wire up itself.
-const cosmeticsUi = createCosmeticsUi(settings);
-
 // Progression persists to localStorage; the tree UI is opened from the title
 // page and from the pause menu.
 const storage = (() => {
@@ -83,6 +81,19 @@ const storage = (() => {
     return null;
   }
 })();
+
+// Astral Fragments and the skin collection. Declared after `storage` because the
+// wardrobe reads it at construction — building it earlier put it in the temporal
+// dead zone and took the whole module down on load.
+const wardrobe = createWardrobe({ storage });
+const summonUi = createSummonUi();
+
+// Wearing something pushes the look through settings, and the listener further
+// down repaints the character, so the UI needs no direct wiring.
+const cosmeticsUi = createCosmeticsUi(settings, {
+  wardrobe,
+  onSummon: (result) => summonUi.play(result),
+});
 
 const progression = createProgression({ tree: TREE, storage });
 
@@ -105,6 +116,23 @@ const skillTree = createSkillTreeUi({
     hud.toast('Node bound', 'info', 1200);
     syncSkillCounters();
   },
+});
+
+/**
+ * Levels are the only source of Astral Fragments, so the reward is bound to the
+ * level itself rather than to the cast that happened to cause it. Every route to
+ * XP pays out, and no caller can cross a threshold without the player seeing it.
+ */
+progression.onLevelUp(({ levels, points, level }) => {
+  const fragments = LEVEL_REWARD * levels;
+  wardrobe.addFragments(fragments);
+  cosmeticsUi?.refreshPurse?.();
+  hud.toast(
+    `Level ${level} · +${points} skill point${points === 1 ? '' : 's'} · +${fragments} ✧`,
+    'info',
+    3400,
+  );
+  audio.rhyme();
 });
 
 /**
@@ -492,17 +520,8 @@ function fireHeldSpell() {
   // Mastery is earned by casting, not bought.
   const beforeLevel = progression.masteryOf(element);
   const gain = progression.recordCast(element, power);
-  // Character level is the account-wide track; a level is a burst of points and
-  // a reason to go back to the tree, so it is announced on its own line.
-  const charGain = gain.character;
-  if (charGain && charGain.levels > 0) {
-    hud.toast(
-      `Level ${charGain.level} · +${charGain.points} skill point${charGain.points === 1 ? '' : 's'}`,
-      'info',
-      3200,
-    );
-    audio.rhyme();
-  }
+  // Character level is the account-wide track; `progression.onLevelUp` announces
+  // it and pays the Astral Fragments, so there is nothing to do here.
   if (gain.levels > 0) {
     hud.toast(
       `${ELEMENT_INFO[element].name} mastery ${gain.level} · +${gain.points} skill point${gain.points === 1 ? '' : 's'}`,
@@ -630,14 +649,6 @@ function castBasic(spell, { quiet = false } = {}) {
   // the school you actually play, whether you got there by chanting or not.
   const beforeLevel = progression.masteryOf(spell.element);
   const gain = progression.recordCast(spell.element, spell.power);
-  if (gain.character && gain.character.levels > 0) {
-    hud.toast(
-      `Level ${gain.character.level} · +${gain.character.points} skill point${gain.character.points === 1 ? '' : 's'}`,
-      'info',
-      3200,
-    );
-    audio.rhyme();
-  }
   if (gain.levels > 0) {
     hud.toast(
       `${info.name} mastery ${gain.level} · +${gain.points} skill point${gain.points === 1 ? '' : 's'}`,
@@ -1219,13 +1230,15 @@ function animate() {
   if (state.castCooldown > 0) state.castCooldown -= dt;
 
   /*
-   * Vitals trickle back on their own, but slowly. Health recovers at 0.6/s
-   * rather than 2.5/s: at the old rate a full heal took forty seconds and the
-   * Heal spell was nearly pointless, since natural regeneration outpaced it.
-   * Regeneration from Heal is a separate, much faster effect on top of this.
+   * Vitals. Mana trickles back constantly; health only recovers out of combat,
+   * after REGEN_DELAY seconds without taking damage, at REGEN_PER_SECOND. That
+   * delay is what makes a fight feel like it has an end, and what stops the
+   * player out-sustaining a dummy by simply standing there.
+   *
+   * The regeneration from the Heal spell is separate and much faster.
    */
   hud.vitals.restoreMana(14 * dt);
-  if (hud.vitals.health < 100) hud.vitals.heal(0.6 * dt);
+  hud.vitals.tick(dt);
 
   renderer.render(scene, camera);
 
@@ -1259,6 +1272,9 @@ window.__mageArena = {
   hud,
   shield,
   cosmeticsUi,
+  wardrobe,
+  summonUi,
+  character,
   slots,
   castBasic,
   BASIC_SPELLS,

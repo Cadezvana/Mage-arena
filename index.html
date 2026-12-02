@@ -299,6 +299,32 @@
               </div>
 
 
+              <!-- ============================= SUMMON =========================== -->
+              <!--
+                The reveal. A rift, a column of light, a rarity, a card. Every
+                beat is a class on this one overlay, so the sequence can be
+                skipped at any point without leaving a half-drawn state behind.
+              -->
+              <div id="summon-overlay" aria-hidden="true" data-rarity="common">
+                <div class="summon-sky"></div>
+                <div class="summon-rift">
+                  <div class="summon-rift-core"></div>
+                  <div class="summon-rift-ring summon-rift-ring-a"></div>
+                  <div class="summon-rift-ring summon-rift-ring-b"></div>
+                </div>
+                <div class="summon-column"></div>
+                <div class="summon-motes"></div>
+                <div class="summon-stage">
+                  <p class="sum-slot"></p>
+                  <p class="sum-stars"></p>
+                  <h2 class="sum-name"></h2>
+                  <p class="sum-rarity"></p>
+                  <p class="sum-dup"></p>
+                </div>
+                <div class="summon-flash"></div>
+                <button type="button" class="summon-skip">Click to skip</button>
+              </div>
+
               <!-- ============================ COSMETICS ========================= -->
               <!--
                 A drawer rather than a screen: it slides in over whatever menu is
@@ -314,12 +340,25 @@
                       <p class="cos-eyebrow">Wardrobe</p>
                       <h2>Cosmetics</h2>
                     </div>
+                    <div class="cos-purse" title="Earned by gaining levels">
+                      <span class="cos-purse-glyph">✧</span>
+                      <span class="cos-purse-count" id="fragments-count">0</span>
+                      <span class="cos-purse-label">Astral Fragments</span>
+                    </div>
                     <button type="button" id="cosmetics-close" class="cos-close" aria-label="Close cosmetics">×</button>
                   </header>
+
+                  <!-- Two tabs: the gamble, and what the gamble has won. -->
+                  <div class="cos-tabs" role="tablist" aria-label="Wardrobe sections">
+                    <button type="button" class="cos-tab active" data-cos-tab="summon" role="tab" aria-selected="true">Summon</button>
+                    <button type="button" class="cos-tab" data-cos-tab="inventory" role="tab" aria-selected="false">Inventory</button>
+                  </div>
+
                   <div id="cosmetics-body" class="cos-body"></div>
+
                   <footer class="cos-foot">
-                    <p>Cosmetics change how you look and nothing else. No damage, no mana, no advantage.</p>
-                    <button type="button" id="cosmetics-reset" class="link-button">Reset to defaults</button>
+                    <p>Cosmetics change how you look and <b>nothing else</b>. No damage, mana, health or cooldown is affected, ever.</p>
+                    <button type="button" id="cosmetics-reset" class="link-button">Reset wardrobe</button>
                   </footer>
                 </div>
               </div>

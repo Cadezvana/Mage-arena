@@ -9,98 +9,179 @@
  * twenty options across three groups, and hand-writing them would guarantee the
  * day one of them disagreed with src/cosmetics.js.
  */
-import {
-  COSMETIC_GROUPS,
-  COSMETICS,
-  DEFAULT_LOOK,
-  cosmeticSwatch,
-} from './cosmetics.js';
+import { COSMETIC_GROUPS, COSMETICS, cosmeticSwatch } from './cosmetics.js';
+import { SUMMON_COST, RARITY, ownedKey } from './wardrobe.js';
 
 const $ = (sel) => document.querySelector(sel);
 
-export function createCosmeticsUi(settings, { onChange } = {}) {
+export function createCosmeticsUi(settings, { wardrobe, onSummon } = {}) {
   const panel = $('#cosmetics-panel');
   const body = $('#cosmetics-body');
   const closeBtn = $('#cosmetics-close');
   const resetBtn = $('#cosmetics-reset');
+  const purseCount = $('#fragments-count');
 
-  const buttons = new Map(); // `${group}:${id}` -> button element
   let open = false;
+  let tab = 'summon';
+  let busy = false;
 
-  // ------------------------------------------------------------- rendering
-  function build() {
-    if (!body || body.dataset.built === '1') return;
-    body.dataset.built = '1';
+  // ------------------------------------------------------------ fragments
+  function paintPurse() {
+    if (purseCount) purseCount.textContent = String(wardrobe.fragments);
+  }
 
+  // --------------------------------------------------------------- summon
+  function summonSection() {
+    const el = document.createElement('section');
+    el.className = 'cos-summon';
+
+    const pick = document.createElement('div');
+    pick.className = 'cos-pick';
+    pick.setAttribute('role', 'tablist');
     for (const group of COSMETIC_GROUPS) {
-      const list = COSMETICS[group.id] || [];
-      const section = document.createElement('section');
-      section.className = 'cos-group';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `cos-pickbtn${group.id === tab ? ' active' : ''}`;
+      btn.dataset.summonSlot = group.id;
+      btn.innerHTML = `<span class="cos-pick-name">${group.name}</span>
+        <span class="cos-pick-count">${wardrobe.ownedIn(group.id).length} / ${wardrobe.totalIn(group.id)}</span>`;
+      pick.appendChild(btn);
+    }
+    el.appendChild(pick);
 
-      const head = document.createElement('div');
-      head.className = 'cos-head';
-      head.innerHTML =
-        `<h3>${group.name}</h3><p>${group.hint}</p>`;
-      section.appendChild(head);
+    // The three odds, so nothing about the currency is hidden from the player.
+    const odds = document.createElement('div');
+    odds.className = 'cos-odds';
+    odds.innerHTML = ['common', 'rare', 'epic', 'legendary']
+      .map((r) => `<span style="--r:${RARITY[r].color}">${RARITY[r].name} <b>${RARITY[r].weight}%</b></span>`)
+      .join('');
+    el.appendChild(odds);
 
-      const row = document.createElement('div');
-      row.className = 'cos-row';
-      row.setAttribute('role', 'radiogroup');
-      row.setAttribute('aria-label', group.name);
+    const go = document.createElement('button');
+    go.type = 'button';
+    go.className = 'cos-summon-btn';
+    go.id = 'summon-button';
+    go.disabled = busy || wardrobe.fragments < SUMMON_COST;
+    go.innerHTML = `<span class="csb-glyph">✧</span>
+      <span class="csb-label">Summon <b>${SUMMON_COST}</b> Astral Fragments</span>`;
+    go.addEventListener('click', doSummon);
+    el.appendChild(go);
 
-      for (const item of list) {
-        const swatch = cosmeticSwatch(group.id, item.id);
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'cos-swatch';
-        btn.dataset.group = group.id;
-        btn.dataset.id = item.id;
-        btn.setAttribute('role', 'radio');
-        btn.setAttribute('aria-checked', 'false');
-        btn.title = `${item.name} — ${item.blurb}`;
-        btn.innerHTML = `
-          <span class="cos-chip" style="--chip-a:${swatch.primary};--chip-b:${swatch.secondary}"></span>
-          <span class="cos-name">${item.name}</span>
-        `;
-        btn.addEventListener('click', () => {
-          settings.setCosmetic(group.id, item.id);
-          apply();
-          if (onChange) onChange(group.id, item.id);
-        });
-        row.appendChild(btn);
-        buttons.set(`${group.id}:${item.id}`, btn);
-      }
+    const pity = document.createElement('p');
+    pity.className = 'cos-pity';
+    pity.textContent =
+      wardrobe.fragments < SUMMON_COST
+        ? `Not enough fragments. Gain a level to earn more.`
+        : `Guaranteed legendary in ${Math.max(0, 30 - wardrobe.pity)} summons.`;
+    el.appendChild(pity);
 
-      section.appendChild(row);
+    const note = document.createElement('p');
+    note.className = 'cos-note-block';
+    note.innerHTML =
+      'Every summon is a look, never a stat. A skin you already own pays its fragments back.';
+    el.appendChild(note);
 
-      // Names the current choice, so reading what you wear does not depend on
-      // spotting which of eight swatches is highlighted.
-      const note = document.createElement('p');
-      note.className = 'cos-note';
-      note.id = `cos-note-${group.id}`;
-      section.appendChild(note);
+    return el;
+  }
 
-      body.appendChild(section);
+  async function doSummon() {
+    if (busy) return;
+    const slot = document.querySelector('.cos-pickbtn.active')?.dataset.summonSlot || 'hat';
+    const result = wardrobe.summon(slot);
+    if (!result.ok) {
+      repaint();
+      return;
+    }
+    busy = true;
+    paintPurse();
+    try {
+      if (onSummon) await onSummon(result);
+    } finally {
+      busy = false;
+      paintPurse();
+      repaint();
     }
   }
 
-  /** Repaint the selection state and the blurb for whatever is chosen. */
-  function apply() {
-    const look = settings.get('look') || DEFAULT_LOOK;
-    for (const [key, btn] of buttons) {
-      const [group, id] = key.split(':');
-      const on = look[group] === id;
-      btn.classList.toggle('active', on);
-      btn.setAttribute('aria-checked', on ? 'true' : 'false');
-    }
+  // ------------------------------------------------------------ inventory
+  function inventorySection() {
+    const el = document.createElement('section');
+    el.className = 'cos-inv';
 
-    // The caption under the swatches names the current choice, so the player
-    // can read what they are wearing without parsing highlight states.
     for (const group of COSMETIC_GROUPS) {
-      const chosen = (COSMETICS[group.id] || []).find((c) => c.id === look[group.id]);
-      const note = document.querySelector(`#cos-note-${group.id}`);
-      if (note) note.textContent = chosen ? chosen.blurb : '';
+      const owned = wardrobe.ownedIn(group.id);
+      const wrapping = wardrobe.wearing[group.id];
+
+      const block = document.createElement('div');
+      block.className = 'cos-inv-group';
+
+      const head = document.createElement('div');
+      head.className = 'cos-inv-head';
+      head.innerHTML = `<h3>${group.name}</h3><span>${owned.length} / ${wardrobe.totalIn(group.id)}</span>`;
+      block.appendChild(head);
+
+      if (!owned.length) {
+        const empty = document.createElement('p');
+        empty.className = 'cos-inv-empty';
+        empty.textContent = 'Nothing summoned yet.';
+        block.appendChild(empty);
+      }
+
+      const row = document.createElement('div');
+      row.className = 'cos-inv-row';
+      for (const item of owned) {
+        const swatch = cosmeticSwatch(group.id, item.id);
+        const worn = wrapping === item.id;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `cos-inv-item${worn ? ' active' : ''}`;
+        btn.title = `${item.name} — ${item.blurb}`;
+        btn.innerHTML = `
+          <span class="cos-chip" style="--chip-a:${swatch.primary};--chip-b:${swatch.secondary}"></span>
+          <span class="cos-inv-name">${item.name}</span>
+          <span class="cos-inv-rarity" style="--r:${RARITY[item.rarity]?.color || '#ccc'}">${RARITY[item.rarity]?.name || ''}</span>
+          ${worn ? '<span class="cos-inv-worn">worn</span>' : ''}
+        `;
+        btn.addEventListener('click', () => {
+          wardrobe.wear(group.id, item.id);
+          applyLook();
+          repaint();
+        });
+        row.appendChild(btn);
+      }
+      block.appendChild(row);
+      el.appendChild(block);
     }
+    return el;
+  }
+
+  // ---------------------------------------------------------------- paint
+  function repaint() {
+    if (!body) return;
+    body.innerHTML = '';
+    body.appendChild(tab === 'summon' ? summonSection() : inventorySection());
+    paintPurse();
+    applyLook();
+  }
+
+  function applyLook() {
+    const look = wardrobe.wearing;
+    settings.set('look', {
+      hat: look.hat,
+      robe: look.robe,
+      wand: look.wand,
+      sigil: look.sigil || 'common',
+    });
+  }
+
+  function setTab(next) {
+    tab = next;
+    for (const btn of document.querySelectorAll('.cos-tab')) {
+      const on = btn.dataset.cosTab === next;
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-selected', on ? 'true' : 'false');
+    }
+    repaint();
   }
 
   function setOpen(next) {
@@ -110,48 +191,55 @@ export function createCosmeticsUi(settings, { onChange } = {}) {
     panel.setAttribute('aria-hidden', open ? 'false' : 'true');
     document.body.classList.toggle('cosmetics-open', open);
     if (open) {
-      build();
-      apply();
-      // Focus the first swatch so the drawer is usable from the keyboard.
-      const first = body && body.querySelector('.cos-swatch');
+      repaint();
+      const first = body && body.querySelector('button');
       if (first) first.focus({ preventScroll: true });
     }
   }
 
-  // ---------------------------------------------------------------- events
+  // --------------------------------------------------------------- events
   for (const btn of document.querySelectorAll('[data-cosmetics-open]')) {
-    btn.addEventListener('click', () => {
-      setOpen(!open);
-    });
+    btn.addEventListener('click', () => setOpen(!open));
   }
   closeBtn?.addEventListener('click', () => setOpen(false));
 
+  for (const btn of document.querySelectorAll('.cos-tab')) {
+    btn.addEventListener('click', () => setTab(btn.dataset.cosTab));
+  }
+
   resetBtn?.addEventListener('click', () => {
-    settings.set('look', { ...DEFAULT_LOOK });
-    apply();
-    if (onChange) onChange(null, null);
+    wardrobe.reset();
+    setTab('summon');
+    repaint();
   });
 
-  // Escape closes the drawer before it reaches the pause handler, so Escape
-  // never does two things at once.
   window.addEventListener(
     'keydown',
     (e) => {
       if (e.key !== 'Escape' || !open) return;
+      /*
+       * Escape also skips the summon reveal, and both listeners are on `window`,
+       * so the drawer has to stand down while one is playing — otherwise the
+       * first Escape after a summon dismisses the animation *and* the wardrobe
+       * behind it, which reads as the whole menu falling over.
+       */
+      if (document.body.classList.contains('summoning')) return;
       e.stopPropagation();
       setOpen(false);
     },
     true,
   );
 
-  build();
-  apply();
+  applyLook();
 
   return {
     open: () => setOpen(true),
     close: () => setOpen(false),
     toggle: () => setOpen(!open),
     isOpen: () => open,
-    refresh: apply,
+    refresh: repaint,
+    setTab,
+    /** Called by the game when a level is gained, to note the new purse. */
+    refreshPurse: paintPurse,
   };
 }

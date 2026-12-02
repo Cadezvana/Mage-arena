@@ -12,6 +12,29 @@ import { ELEMENT_INFO, analyzeChant } from './magic.js';
 
 const $ = (sel) => document.querySelector(sel);
 
+/** Health restored per second once out of combat. */
+export const REGEN_PER_SECOND = 2;
+/** Seconds without taking damage before regeneration starts. */
+export const REGEN_DELAY = 5;
+/** The mage's maximum health. */
+export const MAX_HEALTH = 200;
+
+/**
+ * The out-of-combat health regeneration, as a pure stepper.
+ *
+ * Kept independent of the HUD so "2 health per second after 5 seconds without
+ * damage" is a fact a test can prove rather than a behaviour that has to be
+ * watched in a browser. `state` is `{ sinceHurt, health }`.
+ *
+ * Returns the health to add this step.
+ */
+export function regenStep(state, dt, { maxHealth = MAX_HEALTH } = {}) {
+  state.sinceHurt = Math.min(state.sinceHurt + dt, 1e9);
+  if (state.sinceHurt < REGEN_DELAY) return 0;
+  if (state.health >= maxHealth) return 0;
+  return Math.min(maxHealth - state.health, REGEN_PER_SECOND * dt);
+}
+
 function escapeHtml(s) {
   return s
     .replace(/&/g, '&amp;')
@@ -179,7 +202,11 @@ export function createHud() {
   }
 
   // ------------------------------------------------------------------ vitals
-  let vitals = { health: 100, maxHealth: 100, mana: 100, maxMana: 100 };
+    // 200 health, so a fight is a resource to manage rather than two hits.
+  let vitals = { health: MAX_HEALTH, maxHealth: MAX_HEALTH, mana: 100, maxMana: 100 };
+  // Seconds since the last damage taken. Drives the out-of-combat regeneration,
+  // which only starts after a quiet spell.
+  let sinceHurt = Infinity;
 
   function pulseRow(row) {
     if (!row) return;
@@ -231,8 +258,38 @@ export function createHud() {
     },
 
     damage(amount) {
+      if (!(amount > 0)) return;
       vitals.health = Math.max(0, vitals.health - amount);
+      // Any damage restarts the quiet timer, so regeneration is genuinely
+      // "out of combat" rather than a trickle that outlasts a beating.
+      sinceHurt = 0;
       renderVitals(true, false);
+    },
+
+    /** Seconds since the last damage. Infinity before the first hit. */
+    get sinceHurt() {
+      return sinceHurt;
+    },
+
+    /**
+     * Tick the out-of-combat regeneration.
+     *
+     * Called once per frame with the elapsed time. Health returns at
+     * `REGEN_PER_SECOND` once `REGEN_DELAY` seconds have passed with no damage,
+     * and stops the moment anything lands.
+     */
+    tick(dt) {
+      const probe = { sinceHurt, health: vitals.health };
+      const add = regenStep(probe, dt, { maxHealth: vitals.maxHealth });
+      sinceHurt = probe.sinceHurt;
+      if (add > 0) {
+        vitals.health = Math.min(vitals.maxHealth, vitals.health + add);
+        renderVitals();
+      }
+    },
+
+    get maxHealth() {
+      return vitals.maxHealth;
     },
 
     heal(amount) {

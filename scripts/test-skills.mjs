@@ -303,6 +303,55 @@ const index = TREE.__index;
 const nodes = [...index.nodes.values()];
 const fresh = (opts) => createProgression({ tree: TREE, startingPoints: 9999, ...opts });
 
+/*
+ * Levels pay Astral Fragments, and the payout is bound to the level rather than
+ * to the cast that caused it. That binding is the thing worth testing: any route
+ * to XP must fire it, or a player could level without being paid.
+ */
+test('crossing a level announces it through onLevelUp', () => {
+  const p = fresh();
+  const seen = [];
+  p.onLevelUp((e) => seen.push(e));
+
+  // Grant enough XP to cross at least one threshold.
+  let guard = 0;
+  while (!seen.length && guard++ < 500) p.grantCharacterXp(25);
+
+  assert.ok(seen.length >= 1, 'onLevelUp never fired');
+  const first = seen[0];
+  assert.ok(first.levels >= 1, 'a level must report how many were crossed');
+  assert.ok(first.level > first.fromLevel, 'the level must actually have risen');
+  assert.equal(first.level - first.fromLevel, first.levels);
+});
+
+test('a level listener that throws cannot break the level-up', () => {
+  const p = fresh();
+  p.onLevelUp(() => {
+    throw new Error('listener blew up');
+  });
+  let guard = 0;
+  let crossed = 0;
+  while (!crossed && guard++ < 500) crossed = p.grantCharacterXp(25).levels;
+  assert.ok(crossed >= 1, 'the level-up still happened despite the listener throwing');
+});
+
+test('onLevelUp can be replaced and cleared', () => {
+  const p = fresh();
+  const a = [];
+  const b = [];
+  p.onLevelUp((e) => a.push(e));
+  p.onLevelUp((e) => b.push(e));
+  let guard = 0;
+  while (!b.length && guard++ < 500) p.grantCharacterXp(25);
+  assert.equal(a.length, 0, 'the replaced listener must stop receiving events');
+  assert.ok(b.length >= 1, 'the new listener must receive them');
+  p.onLevelUp(null);
+  const count = b.length;
+  guard = 0;
+  while (guard++ < 500) p.grantCharacterXp(25);
+  assert.equal(b.length, count, 'a cleared listener must receive nothing');
+});
+
 // ---------------------------------------------------------------------------
 // Structure
 // ---------------------------------------------------------------------------

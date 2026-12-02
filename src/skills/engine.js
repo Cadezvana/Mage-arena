@@ -284,6 +284,12 @@ export function createProgression({
 } = {}) {
   const index = tree.__index || indexTree(tree);
   const state = blankProgression();
+  // Level listeners live outside `state` because `state` is what gets saved;
+  // a function parked on it would be dropped by the round-trip through JSON.
+  let onLevel = null;
+  function onLevelUp(fn) {
+    onLevel = typeof fn === 'function' ? fn : null;
+  }
   state.points = startingPoints;
 
   // ------------------------------------------------------------------ load
@@ -459,6 +465,7 @@ export function createProgression({
     state.xp += amount;
     let levels = 0;
     let points = 0;
+    let fromLevel = state.level;
     while (state.level < MAX_LEVEL && state.xp >= levelTotalCost(state.level + 1)) {
       state.level += 1;
       levels += 1;
@@ -466,7 +473,22 @@ export function createProgression({
       points += p;
       state.points += p;
     }
-    if (levels) persist();
+    if (levels) {
+      persist();
+      /*
+       * Levels are the source of the cosmetic currency, so the payout belongs
+       * here rather than in the cast handler. Bound to the level itself, no
+       * caller can cross a level threshold and quietly skip the reward — which
+       * any other route to XP (a future quest, a debug grant) otherwise would.
+       */
+      if (onLevel) {
+        try {
+          onLevel({ levels, points, level: state.level, fromLevel });
+        } catch {
+          /* A listener must never be able to break the level-up itself. */
+        }
+      }
+    }
     return { levels, points, level: state.level };
   }
 
@@ -720,6 +742,7 @@ export function createProgression({
     },
     levelProgress,
     grantCharacterXp,
+    onLevelUp,
 
     /** Save without changing anything (after external tweaks). */
     save: persist,

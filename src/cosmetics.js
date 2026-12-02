@@ -23,11 +23,70 @@
 
 /** @type {Record<string, Cosmetic[]>} */
 export const COSMETICS = {
+  hat: [
+    {
+      id: 'hood',
+      name: 'Scholar Hood',
+      blurb: 'The plain hood every student is issued, and most keep for life.',
+      starter: true,
+      rarity: 'common',
+      robe: 0x2f4a63, robeDark: 0x22374a, trim: 0xc9a86a,
+      wood: 0x5b3a26, binding: 0x2e1d14, sigil: 0x9a7cff,
+      hat: 'hood', hatColor: 0x22374a, hatAccent: 0xc9a86a,
+    },
+    {
+      id: 'brim',
+      name: 'Wide Brim',
+      blurb: 'A traveller\'s brim, good for sun and for hiding a face.',
+      rarity: 'common',
+      robe: 0x2f4a63, robeDark: 0x22374a, trim: 0xc9a86a,
+      wood: 0x5b3a26, binding: 0x2e1d14, sigil: 0x9a7cff,
+      hat: 'brim', hatColor: 0x3b3020, hatAccent: 0xc9a86a,
+    },
+    {
+      id: 'circlet',
+      name: 'Silver Circlet',
+      blurb: 'Thin silver, one stone, no ceremony.',
+      rarity: 'rare',
+      robe: 0x2f4a63, robeDark: 0x22374a, trim: 0xc9a86a,
+      wood: 0x5b3a26, binding: 0x2e1d14, sigil: 0x9a7cff,
+      hat: 'circlet', hatColor: 0xc9d4de, hatAccent: 0x6fd4ff,
+    },
+    {
+      id: 'horned',
+      name: 'Horned Cowl',
+      blurb: 'Two curved horns rising from a dark cowl. Honest about its intentions.',
+      rarity: 'rare',
+      robe: 0x2f4a63, robeDark: 0x22374a, trim: 0xc9a86a,
+      wood: 0x5b3a26, binding: 0x2e1d14, sigil: 0x9a7cff,
+      hat: 'horned', hatColor: 0x2a2230, hatAccent: 0x8f5ce0,
+    },
+    {
+      id: 'crown',
+      name: 'Gilded Crown',
+      blurb: 'Seven points, all of them gold, none of them earned.',
+      rarity: 'epic',
+      robe: 0x2f4a63, robeDark: 0x22374a, trim: 0xc9a86a,
+      wood: 0x5b3a26, binding: 0x2e1d14, sigil: 0x9a7cff,
+      hat: 'crown', hatColor: 0xffd984, hatAccent: 0xff9a1e,
+    },
+    {
+      id: 'stellar',
+      name: 'Stellar Coronet',
+      blurb: 'A ring of small stars, each one a fragment that stopped falling.',
+      rarity: 'legendary',
+      robe: 0x2f4a63, robeDark: 0x22374a, trim: 0xc9a86a,
+      wood: 0x5b3a26, binding: 0x2e1d14, sigil: 0x9a7cff,
+      hat: 'stellar', hatColor: 0x2a3a6b, hatAccent: 0x9fe8ff,
+    },
+  ],
   robe: [
     {
       id: 'scholar',
       name: 'Arena Scholar',
       blurb: 'The blue of a student who has not yet chosen a school.',
+      rarity: 'common',
+      starter: true,
       robe: 0x2f4a63,
       robeDark: 0x22374a,
       trim: 0xc9a86a,
@@ -39,6 +98,7 @@ export const COSMETICS = {
       id: 'ember',
       name: 'Ember Ward',
       blurb: 'Dyed in the ash of a fire that never quite went out.',
+      rarity: 'rare',
       robe: 0x6b2a22,
       robeDark: 0x4a1c17,
       trim: 0xffb066,
@@ -50,6 +110,7 @@ export const COSMETICS = {
       id: 'tide',
       name: 'Tidecaller',
       blurb: 'Deep water held in cloth. It never dries.',
+      rarity: 'rare',
       robe: 0x1f4a63,
       robeDark: 0x14303f,
       trim: 0x8fe4ff,
@@ -61,6 +122,7 @@ export const COSMETICS = {
       id: 'moss',
       name: 'Stonewright',
       blurb: 'Moss, clay and patience.',
+      rarity: 'common',
       robe: 0x3f5230,
       robeDark: 0x2c3a22,
       trim: 0xd7b87a,
@@ -72,6 +134,7 @@ export const COSMETICS = {
       id: 'gale',
       name: 'Skywalker',
       blurb: 'Pale as the underside of a cloud.',
+      rarity: 'rare',
       robe: 0x9fb8c9,
       robeDark: 0x76899a,
       trim: 0xffffff,
@@ -83,6 +146,7 @@ export const COSMETICS = {
       id: 'vigil',
       name: 'Vigil',
       blurb: 'A white robe kept for ceremonies and for grief.',
+      rarity: 'epic',
       robe: 0xd8d2c4,
       robeDark: 0xb0a99a,
       trim: 0xe8cd94,
@@ -94,6 +158,7 @@ export const COSMETICS = {
       id: 'hollow',
       name: 'Hollow',
       blurb: 'Black cloth that swallows the light of its own trim.',
+      rarity: 'epic',
       robe: 0x1c1a22,
       robeDark: 0x121016,
       trim: 0x8f5ce0,
@@ -105,6 +170,7 @@ export const COSMETICS = {
       id: 'gilded',
       name: 'Gilded',
       blurb: 'Absurd, expensive, and entirely impractical.',
+      rarity: 'legendary',
       robe: 0x5c4420,
       robeDark: 0x3f2e15,
       trim: 0xffd984,
@@ -118,6 +184,8 @@ export const COSMETICS = {
       id: 'oak',
       name: 'Oaken',
       blurb: 'Dark oak and plain leather.',
+      rarity: 'common',
+      starter: true,
       robe: 0x2f4a63,
       robeDark: 0x22374a,
       trim: 0xc9a86a,
@@ -129,6 +197,7 @@ export const COSMETICS = {
       id: 'pale',
       name: 'Pale Ash',
       blurb: 'Bleached ash with a linen wrap.',
+      rarity: 'common',
       robe: 0x2f4a63,
       robeDark: 0x22374a,
       trim: 0xc9a86a,
@@ -140,6 +209,7 @@ export const COSMETICS = {
       id: 'thorn',
       name: 'Blackthorn',
       blurb: 'Almost black, and it never warms in the hand.',
+      rarity: 'rare',
       robe: 0x2f4a63,
       robeDark: 0x22374a,
       trim: 0xc9a86a,
@@ -151,6 +221,7 @@ export const COSMETICS = {
       id: 'coral',
       name: 'Coralwood',
       blurb: 'Grown in salt water, bound in blue cord.',
+      rarity: 'rare',
       robe: 0x2f4a63,
       robeDark: 0x22374a,
       trim: 0xc9a86a,
@@ -162,6 +233,7 @@ export const COSMETICS = {
       id: 'brass',
       name: 'Brassbound',
       blurb: 'A plain shaft in a great deal of brass.',
+      rarity: 'epic',
       robe: 0x2f4a63,
       robeDark: 0x22374a,
       trim: 0xc9a86a,
@@ -173,6 +245,7 @@ export const COSMETICS = {
       id: 'frost',
       name: 'Frostwork',
       blurb: 'Cold enough to leave a mark on the palm.',
+      rarity: 'legendary',
       robe: 0x2f4a63,
       robeDark: 0x22374a,
       trim: 0xc9a86a,
@@ -186,6 +259,8 @@ export const COSMETICS = {
       id: 'common',
       name: 'Common Arcana',
       blurb: 'The violet every mage learns first.',
+      rarity: 'common',
+      starter: true,
       robe: 0x2f4a63,
       robeDark: 0x22374a,
       trim: 0xc9a86a,
@@ -197,6 +272,7 @@ export const COSMETICS = {
       id: 'emberlight',
       name: 'Ember Light',
       blurb: 'A circle that burns at the edges.',
+      rarity: 'rare',
       robe: 0x2f4a63,
       robeDark: 0x22374a,
       trim: 0xc9a86a,
@@ -208,6 +284,7 @@ export const COSMETICS = {
       id: 'tideglass',
       name: 'Tideglass',
       blurb: 'Blue as a lantern under water.',
+      rarity: 'rare',
       robe: 0x2f4a63,
       robeDark: 0x22374a,
       trim: 0xc9a86a,
@@ -219,6 +296,7 @@ export const COSMETICS = {
       id: 'verdant',
       name: 'Verdant',
       blurb: 'The green of new growth in old stone.',
+      rarity: 'epic',
       robe: 0x2f4a63,
       robeDark: 0x22374a,
       trim: 0xc9a86a,
@@ -230,6 +308,7 @@ export const COSMETICS = {
       id: 'dawn',
       name: 'Dawn',
       blurb: 'Warm gold, as if cast at first light.',
+      rarity: 'epic',
       robe: 0x2f4a63,
       robeDark: 0x22374a,
       trim: 0xc9a86a,
@@ -241,6 +320,7 @@ export const COSMETICS = {
       id: 'hollowlight',
       name: 'Hollowlight',
       blurb: 'A colour that is more an absence than a light.',
+      rarity: 'legendary',
       robe: 0x2f4a63,
       robeDark: 0x22374a,
       trim: 0xc9a86a,
@@ -251,13 +331,22 @@ export const COSMETICS = {
   ],
 };
 
+/**
+ * The three summonable surfaces.
+ *
+ * A hat is a shape as well as a colour — `hat` names which piece of headwear is
+ * built, so a coronet and a wide brim are genuinely different models rather
+ * than the same hood in two paints.
+ */
 export const COSMETIC_GROUPS = [
+  { id: 'hat', name: 'Hat', hint: 'What sits on the head. Hood, brim, circlet or crown.' },
   { id: 'robe', name: 'Robe', hint: 'The cloth, and the colour it throws when you look down.' },
   { id: 'wand', name: 'Wand', hint: 'What you are holding. Nobody else will notice, and you will.' },
-  { id: 'sigil', name: 'Sigil', hint: 'The accent your circle takes before a chant colours it.' },
 ];
 
+/** Kept for the wardrobe default; sigils ride along with the robe now. */
 export const DEFAULT_LOOK = {
+  hat: 'hood',
   robe: 'scholar',
   wand: 'oak',
   sigil: 'common',
@@ -283,16 +372,22 @@ function hexToCss(n) {
  * half-written save can never leave the mage invisible or uncoloured.
  */
 export function resolveLook(look = {}) {
+  const hat = findCosmetic('hat', look.hat) || findCosmetic('hat', DEFAULT_LOOK.hat);
   const robe = findCosmetic('robe', look.robe) || findCosmetic('robe', DEFAULT_LOOK.robe);
   const wand = findCosmetic('wand', look.wand) || findCosmetic('wand', DEFAULT_LOOK.wand);
-  const sigil = findCosmetic('sigil', look.sigil) || findCosmetic('sigil', DEFAULT_LOOK.sigil);
   return {
+    // Which model to build for the head, and its two colours.
+    hat: hat.hat || 'hood',
+    hatColor: hat.hatColor ?? hat.robe,
+    hatAccent: hat.hatAccent ?? hat.trim,
     robe: robe.robe,
     robeDark: robe.robeDark,
     trim: robe.trim,
     wood: wand.wood,
     binding: wand.binding,
-    sigil: sigil.sigil,
+    // The sigil is not a summonable surface; it follows the robe's trim so the
+    // circle always agrees with the cloth rather than needing its own economy.
+    sigil: robe.trim,
   };
 }
 
@@ -300,6 +395,7 @@ export function resolveLook(look = {}) {
 export function cosmeticSwatch(group, id) {
   const c = findCosmetic(group, id);
   if (!c) return { primary: '#888', secondary: '#555' };
+  if (group === 'hat') return { primary: hexToCss(c.hatColor ?? c.robe), secondary: hexToCss(c.hatAccent ?? c.trim) };
   if (group === 'robe') return { primary: hexToCss(c.robe), secondary: hexToCss(c.trim) };
   if (group === 'wand') return { primary: hexToCss(c.wood), secondary: hexToCss(c.binding) };
   return { primary: hexToCss(c.sigil), secondary: hexToCss(c.trim) };

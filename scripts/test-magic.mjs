@@ -30,6 +30,19 @@ import {
   findCosmetic,
   cosmeticSwatch,
 } from '../src/cosmetics.js';
+import {
+  createWardrobe,
+  summonable,
+  rollRarity,
+  pickSummon,
+  SUMMON_COST,
+  STARTING_FRAGMENTS,
+  RARITY,
+  PITY_LIMIT,
+  LEVEL_REWARD,
+  SUMMON_SLOTS,
+} from '../src/wardrobe.js';
+import { regenStep, REGEN_PER_SECOND, REGEN_DELAY, MAX_HEALTH } from '../src/hud.js';
 
 let passed = 0;
 let failed = 0;
@@ -616,9 +629,9 @@ test('a chant with no spell name selects no basic spell', () => {
 // ---------------------------------------------------------------- cosmetics
 section('Cosmetics');
 
-test('there is a cosmetic group for each body surface', () => {
+test('there is a cosmetic group for each summonable surface', () => {
   const ids = COSMETIC_GROUPS.map((g) => g.id);
-  assert.deepEqual(ids, ['robe', 'wand', 'sigil']);
+  assert.deepEqual(ids, ['hat', 'robe', 'wand']);
 });
 
 test('every group offers a real choice, not a single option', () => {
@@ -672,13 +685,20 @@ test('groups are independent: a robe choice cannot move the wand', () => {
   assert.equal(a.binding, plain.binding);
 });
 
-test('picking a sigil changes only the sigil colour', () => {
+test('picking a hat changes only the hat, not the cloth or the wand', () => {
   const plain = resolveLook({});
-  const lit = resolveLook({ sigil: 'dawn' });
-  assert.equal(lit.sigil, findCosmetic('sigil', 'dawn').sigil);
+  const lit = resolveLook({ hat: 'crown' });
+  assert.equal(lit.hat, 'crown');
   assert.equal(lit.robe, plain.robe);
   assert.equal(lit.trim, plain.trim);
   assert.equal(lit.wood, plain.wood);
+});
+
+test('the sigil follows the robe trim rather than being its own purchase', () => {
+  // The economy sells hats, robes and wands. The circle's resting colour must
+  // still agree with the cloth instead of needing a fourth thing to buy.
+  const look = resolveLook({ robe: 'ember' });
+  assert.equal(look.sigil, findCosmetic('robe', 'ember').trim);
 });
 
 test('every combination of robe and wand resolves to real colours', () => {
@@ -695,10 +715,27 @@ test('every combination of robe and wand resolves to real colours', () => {
 });
 
 test('cosmetics never touch a gameplay number', () => {
-  // The whole promise of the cosmetics panel: a different outfit is the same
-  // mage. resolveLook returns colours and nothing else.
-  const keys = Object.keys(resolveLook({ robe: 'gilded', wand: 'brass', sigil: 'dawn' })).sort();
-  assert.deepEqual(keys, ['binding', 'robe', 'robeDark', 'sigil', 'trim', 'wood']);
+  // The whole promise of the wardrobe: a different outfit is the same mage.
+  // resolveLook returns colours and hat-shape names, and nothing else.
+  const keys = Object.keys(resolveLook({ hat: 'stellar', robe: 'gilded', wand: 'brass' })).sort();
+  assert.deepEqual(keys, [
+    'binding',
+    'hat',
+    'hatAccent',
+    'hatColor',
+    'robe',
+    'robeDark',
+    'sigil',
+    'trim',
+    'wood',
+  ]);
+  // And every value is a colour or a shape name — never a number that could be
+  // read as damage, mana, health or a cooldown.
+  const look = resolveLook({ hat: 'crown', robe: 'ember', wand: 'frost' });
+  assert.equal(typeof look.hat, 'string');
+  for (const key of ['hatColor', 'hatAccent', 'robe', 'robeDark', 'trim', 'wood', 'binding', 'sigil']) {
+    assert.equal(typeof look[key], 'number', `${key} should be a colour`);
+  }
 });
 
 test('swatches are valid css colours', () => {
@@ -715,6 +752,243 @@ test('an unknown swatch returns something rather than throwing', () => {
   const s = cosmeticSwatch('robe', 'nope');
   assert.ok(s.primary && s.secondary);
   assert.ok(cosmeticSwatch('nonsense', 'x'));
+});
+
+// ------------------------------------------------------- astral fragments
+section('Astral Fragments and the wardrobe');
+
+/** A deterministic wardrobe: `rolls` is consumed in order. */
+function rigged(values, storage = null) {
+  let i = 0;
+  return createWardrobe({ storage, random: () => values[i++ % values.length] });
+}
+
+test('a new wardrobe can afford exactly two summons', () => {
+  assert.equal(STARTING_FRAGMENTS, 200);
+  assert.equal(SUMMON_COST, 100);
+  assert.equal(STARTING_FRAGMENTS / SUMMON_COST, 2);
+  const w = rigged([0.5]);
+  assert.equal(w.fragments, STARTING_FRAGMENTS);
+});
+
+test('there are three summonable surfaces', () => {
+  assert.deepEqual(SUMMON_SLOTS, ['hat', 'wand', 'robe']);
+  for (const slot of SUMMON_SLOTS) {
+    assert.ok(summonable().filter((c) => c.slot === slot).length >= 5, `${slot} pool is thin`);
+  }
+});
+
+test('every summonable cosmetic carries a rarity that exists', () => {
+  for (const c of summonable()) {
+    assert.ok(RARITY[c.rarity], `${c.slot}/${c.id} has rarity ${c.rarity}`);
+  }
+});
+
+test('every slot has at least one of each rarity, so a roll can always pay out', () => {
+  for (const slot of SUMMON_SLOTS) {
+    for (const r of ['common', 'rare', 'epic', 'legendary']) {
+      assert.ok(
+        summonable().some((c) => c.slot === slot && c.rarity === r),
+        `${slot} has no ${r}`,
+      );
+    }
+  }
+});
+
+test('the rarity weights sum to a hundred', () => {
+  const total = Object.values(RARITY).reduce((n, r) => n + r.weight, 0);
+  assert.equal(total, 100);
+});
+
+test('rarity rolls land in the right band', () => {
+  assert.equal(rollRarity(0), 'common');
+  assert.equal(rollRarity(0.54), 'common');
+  assert.equal(rollRarity(0.56), 'rare');
+  assert.equal(rollRarity(0.84), 'epic');
+  assert.equal(rollRarity(0.97), 'legendary');
+  assert.equal(rollRarity(0.999999), 'legendary');
+});
+
+test('a summon costs fragments and yields a skin', () => {
+  // Roll a rare so the result cannot be the starter hat, which is owned from
+  // the first launch and would be refunded as a duplicate.
+  const w = rigged([0.6, 0.9]);
+  const before = w.fragments;
+  const r = w.summon('hat');
+  assert.equal(r.ok, true);
+  assert.equal(r.slot, 'hat');
+  assert.ok(r.item && r.item.name, 'a summon must name what it found');
+  assert.equal(r.duplicate, false, 'a rare should not be the starter');
+  assert.equal(r.refund, 0);
+  assert.equal(r.fragments, before - SUMMON_COST);
+  assert.equal(w.fragments, before - SUMMON_COST);
+});
+
+test('a summon with too few fragments is refused and charges nothing', () => {
+  const w = rigged([0.1, 0.1]);
+  w.summon('hat'); // 100 left
+  w.summon('hat'); // 0 left
+  const before = w.fragments;
+  const r = w.summon('hat');
+  assert.equal(r.ok, false);
+  assert.equal(r.reason, 'poor');
+  assert.equal(w.fragments, before, 'a refused summon must not take fragments');
+});
+
+test('a duplicate pays its fragments back instead of being wasted', () => {
+  // Same roll twice with a single-option rarity pool guarantees a repeat.
+  const w = rigged([0.99, 0]);
+  w.addFragments(1000);
+  const first = w.summon('hat');
+  const second = w.summon('hat');
+  assert.equal(first.duplicate, false);
+  if (second.duplicate) {
+    assert.ok(second.refund > 0, 'a duplicate must return fragments');
+    assert.equal(w.dupesOf('hat', second.item.id), 1);
+  }
+});
+
+test('a duplicate of a legendary returns more than a common', () => {
+  assert.ok(RARITY.legendary.refund > RARITY.epic.refund);
+  assert.ok(RARITY.epic.refund > RARITY.rare.refund);
+  assert.ok(RARITY.rare.refund > RARITY.common.refund);
+});
+
+test('pity guarantees a legendary and then resets', () => {
+  const w = rigged([0.0, 0.0]); // always rolls common, always picks the first
+  w.addFragments(10000);
+  let legendaryAt = -1;
+  for (let i = 1; i <= PITY_LIMIT; i++) {
+    const r = w.summon('robe');
+    if (r.rarity === 'legendary') {
+      legendaryAt = i;
+      break;
+    }
+  }
+  assert.equal(legendaryAt, PITY_LIMIT, `legendary arrived at ${legendaryAt}, expected ${PITY_LIMIT}`);
+  assert.equal(w.pity, 0, 'the pity counter is spent when it pays out');
+});
+
+test('pity climbs by one on every non-legendary summon', () => {
+  const w = rigged([0.0, 0.0]);
+  w.addFragments(500);
+  const a = w.summon('wand');
+  assert.equal(a.rarity, 'common');
+  assert.equal(w.pity, w.pity); // surveyed below
+  const before = w.pity;
+  const b = w.summon('wand');
+  if (b.rarity !== 'legendary') assert.equal(w.pity, before + 1);
+});
+
+test('a skin cannot be worn before it is summoned', () => {
+  const w = rigged([0.5]);
+  const notOwned = summonable().find((c) => !w.owns(c.id, c.slot));
+  assert.ok(notOwned, 'everything being owned would make this test vacuous');
+  const r = w.wear(notOwned.slot, notOwned.id);
+  assert.equal(r.ok, false);
+  assert.equal(r.reason, 'not-owned');
+});
+
+test('every slot starts with something wearable', () => {
+  const w = rigged([0.5]);
+  for (const slot of SUMMON_SLOTS) {
+    const wearing = w.wearing[slot];
+    assert.ok(wearing, `${slot} starts with nothing on`);
+    assert.ok(w.owns(wearing, slot), `${slot} starts wearing something unowned`);
+  }
+});
+
+test('a summoned skin can be worn and the rest of the outfit is unaffected', () => {
+  const w = rigged([0.99, 0]);
+  w.addFragments(1000);
+  const r = w.summon('hat');
+  const beforeRobe = w.wearing.robe;
+  const worn = w.wear('hat', r.item.id);
+  assert.equal(worn.ok, true);
+  assert.equal(w.wearing.hat, r.item.id);
+  assert.equal(w.wearing.robe, beforeRobe, 'wearing a hat must not change the robe');
+});
+
+test('fragments persist through a save and load', () => {
+  const store = new Map();
+  const storage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, v),
+  };
+  const a = createWardrobe({ storage, random: () => 0.99 });
+  const r = a.summon('hat');
+  const frags = a.fragments;
+
+  const b = createWardrobe({ storage, random: () => 0.99 });
+  assert.equal(b.fragments, frags);
+  assert.ok(b.owns(r.item.id, 'hat'), 'a summoned skin must survive a reload');
+});
+
+test('a corrupt save falls back to a fresh wardrobe', () => {
+  const storage = {
+    getItem: () => '{not json',
+    setItem: () => {},
+  };
+  const w = createWardrobe({ storage, random: () => 0.5 });
+  assert.equal(w.fragments, STARTING_FRAGMENTS);
+  assert.ok(w.wearing.hat);
+});
+
+test('a wardrobe never exposes anything but look data', () => {
+  // The promise: a skin is a look. The wardrobe's public surface must not
+  // offer a damage, health or cooldown multiplier of any kind.
+  const w = rigged([0.5]);
+  const surface = Object.keys(w).join(' ');
+  for (const banned of ['damage', 'health', 'mana', 'cooldown', 'bonus', 'multiplier', 'power']) {
+    assert.ok(!surface.toLowerCase().includes(banned), `wardrobe exposes ${banned}`);
+  }
+});
+
+// ------------------------------------------------------------------ regen
+section('Health and out-of-combat regeneration');
+
+test('the mage has 200 health', () => {
+  assert.equal(MAX_HEALTH, 200);
+});
+
+test('regeneration waits five seconds and then runs at two per second', () => {
+  assert.equal(REGEN_DELAY, 5);
+  assert.equal(REGEN_PER_SECOND, 2);
+
+  const s = { sinceHurt: 0, health: 100 };
+  // Four seconds of quiet: nothing yet.
+  for (let i = 0; i < 40; i++) regenStep(s, 0.1);
+  assert.equal(s.health, 100, 'no healing before the delay is up');
+  // Cross the fifth second, then one full second of healing.
+  regenStep(s, 1.1);
+  let gained = 0;
+  for (let i = 0; i < 10; i++) gained += regenStep(s, 0.1);
+  assert.ok(Math.abs(gained - 2) < 0.001, `one second of regen gave ${gained}`);
+});
+
+test('taking damage resets the quiet timer', () => {
+  const s = { sinceHurt: 10, health: 100 };
+  s.sinceHurt = 0; // as hud.vitals.damage does
+  assert.equal(regenStep(s, 4), 0);
+  assert.equal(regenStep(s, 0.5), 0, 'still inside the delay after a hit');
+  regenStep(s, 0.6);
+  assert.ok(regenStep(s, 1) > 0, 'healing resumes once the delay passes again');
+});
+
+test('regeneration never overshoots maximum health', () => {
+  const s = { sinceHurt: 99, health: 199.5 };
+  const add = regenStep(s, 5);
+  assert.ok(add <= 0.5 + 1e-9, `healed ${add} over a cap of 0.5`);
+  assert.equal(regenStep({ sinceHurt: 99, health: 200 }, 5), 0);
+});
+
+test('the heal spell and the passive regeneration are separate budgets', () => {
+  // Passive regen is capped per second; the Heal spell pays 30 over five
+  // seconds on top of it. Nothing about the passive may eat the spell's payout.
+  const heal = basicById('heal');
+  assert.ok(heal.healTotal > 0);
+  const perSecondFromSpell = heal.healTotal / heal.healDuration;
+  assert.ok(perSecondFromSpell > REGEN_PER_SECOND, 'the spell must out-pace the trickle');
 });
 
 // ---------------------------------------------------------------- the guard

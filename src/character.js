@@ -79,22 +79,138 @@ export function buildCharacter() {
   skull.castShadow = true;
   head.add(skull);
 
-  // A hood, open at the front: a sphere shell pushed back off the face.
-  const hoodMat = new THREE.MeshStandardMaterial({
-    color: ROBE_DARK,
-    roughness: 0.9,
-    side: THREE.DoubleSide,
-  });
-  const hood = new THREE.Mesh(new THREE.SphereGeometry(0.2, 14, 12, 0, Math.PI * 2, 0, Math.PI * 0.62), hoodMat);
-  hood.position.set(0, 0.015, -0.015);
-  hood.rotation.x = -0.16;
-  head.add(hood);
+  /*
+   * ------------------------------------------------------------- headwear
+   *
+   * One group, rebuilt when the hat changes. Every shape is built from the same
+   * primitives so a new one is a few lines, and every material is created here
+   * so applyLook can recolour it without touching geometry.
+   */
+  const hatGroup = new THREE.Group();
+  head.add(hatGroup);
 
-  // Hood brim.
-  const brim = new THREE.Mesh(new THREE.TorusGeometry(0.175, 0.022, 6, 16, Math.PI * 1.25), hoodMat);
-  brim.position.set(0, 0.03, -0.02);
-  brim.rotation.set(1.45, 0, Math.PI * 0.38);
-  head.add(brim);
+  let hatMats = [];
+  function clearHat() {
+    while (hatGroup.children.length) {
+      const child = hatGroup.children.pop();
+      child.geometry?.dispose?.();
+      // Materials are shared within one build, so dispose once per material.
+      const mat = child.material;
+      if (mat && !hatMats.includes(mat)) mat.dispose?.();
+    }
+    hatMats = [];
+  }
+
+  function hatMaterial(hex, rough = 0.9, side = THREE.FrontSide) {
+    const m = new THREE.MeshStandardMaterial({ color: hex, roughness: rough, side });
+    hatMats.push(m);
+    return m;
+  }
+
+  /** Build one of the six headwear shapes. */
+  function buildHat(kind, color, accent) {
+    clearHat();
+    const cloth = hatMaterial(color, 0.92, THREE.DoubleSide);
+    const metal = hatMaterial(accent, 0.3);
+
+    if (kind === 'hood') {
+      // A hood, open at the front: a sphere shell pushed back off the face.
+      const hood = new THREE.Mesh(
+        new THREE.SphereGeometry(0.2, 14, 12, 0, Math.PI * 2, 0, Math.PI * 0.62),
+        cloth,
+      );
+      hood.position.set(0, 0.015, -0.015);
+      hood.rotation.x = -0.16;
+      hatGroup.add(hood);
+
+      const brim = new THREE.Mesh(new THREE.TorusGeometry(0.175, 0.022, 6, 16, Math.PI * 1.25), cloth);
+      brim.position.set(0, 0.03, -0.02);
+      brim.rotation.set(1.45, 0, Math.PI * 0.38);
+      hatGroup.add(brim);
+      return;
+    }
+
+    if (kind === 'brim') {
+      // A low crown under a wide traveller's brim.
+      const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.135, 0.155, 0.14, 14), cloth);
+      crown.position.y = 0.135;
+      hatGroup.add(crown);
+
+      const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.018, 20), cloth);
+      brim.position.y = 0.07;
+      hatGroup.add(brim);
+
+      const band = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.014, 5, 16), metal);
+      band.position.y = 0.085;
+      band.rotation.x = Math.PI / 2;
+      hatGroup.add(band);
+      return;
+    }
+
+    if (kind === 'circlet') {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.158, 0.012, 6, 22), metal);
+      ring.position.y = 0.06;
+      ring.rotation.x = Math.PI / 2;
+      hatGroup.add(ring);
+
+      const stone = new THREE.Mesh(new THREE.OctahedronGeometry(0.032, 0), metal);
+      stone.position.set(0, 0.062, 0.152);
+      hatGroup.add(stone);
+      return;
+    }
+
+    if (kind === 'horned') {
+      // A dark cowl with two horns sweeping up and out.
+      const cowl = new THREE.Mesh(
+        new THREE.SphereGeometry(0.205, 14, 12, 0, Math.PI * 2, 0, Math.PI * 0.58),
+        cloth,
+      );
+      cowl.position.set(0, 0.012, -0.012);
+      cowl.rotation.x = -0.14;
+      hatGroup.add(cowl);
+
+      for (const side of [-1, 1]) {
+        const horn = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.26, 8), cloth);
+        horn.position.set(side * 0.13, 0.19, -0.01);
+        horn.rotation.set(-0.22, 0, side * -0.55);
+        hatGroup.add(horn);
+      }
+      return;
+    }
+
+    if (kind === 'crown') {
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.152, 0.152, 0.06, 14, 1, true), metal);
+      band.position.y = 0.075;
+      hatGroup.add(band);
+
+      // Seven points around the rim.
+      for (let i = 0; i < 7; i++) {
+        const a = (i / 7) * Math.PI * 2;
+        const point = new THREE.Mesh(new THREE.ConeGeometry(0.028, 0.085, 4), metal);
+        point.position.set(Math.cos(a) * 0.148, 0.135, Math.sin(a) * 0.148);
+        hatGroup.add(point);
+      }
+      return;
+    }
+
+    // stellar: a ring of small floating stars above the head.
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.008, 6, 24), metal);
+    ring.position.y = 0.1;
+    ring.rotation.x = Math.PI / 2;
+    hatGroup.add(ring);
+
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.026, 0), metal);
+      star.position.set(Math.cos(a) * 0.17, 0.1 + Math.sin(i * 1.7) * 0.016, Math.sin(a) * 0.17);
+      star.scale.set(1, 1.7, 1);
+      hatGroup.add(star);
+    }
+  }
+
+  let currentHat = null;
+  buildHat('hood', ROBE_DARK, TRIM);
+  currentHat = 'hood';
 
   // --------------------------------------------------------------- arms
   const arms = {};
@@ -148,6 +264,26 @@ export function buildCharacter() {
       if (typeof look.robe === 'number') robeMat.color.setHex(look.robe);
       if (typeof look.robeDark === 'number') robeDarkMat.color.setHex(look.robeDark);
       if (typeof look.trim === 'number') trimMat.color.setHex(look.trim);
+
+      /*
+       * The hat is a shape as well as a colour. Rebuilding only when the shape
+       * actually changes keeps a colour-only swap from tearing down geometry,
+       * which would be a stall on every robe click.
+       */
+      const kind = look.hat || 'hood';
+      if (kind !== currentHat) {
+        buildHat(kind, look.hatColor ?? look.robeDark, look.hatAccent ?? look.trim);
+        currentHat = kind;
+      } else {
+        const [cloth, metal] = hatMats;
+        if (cloth && typeof look.hatColor === 'number') cloth.color.setHex(look.hatColor);
+        if (metal && typeof look.hatAccent === 'number') metal.color.setHex(look.hatAccent);
+      }
+    },
+
+    /** The shape currently on the head, for tests and for the wardrobe. */
+    get hat() {
+      return currentHat;
     },
   };
 }
