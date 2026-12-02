@@ -2373,6 +2373,78 @@ body.chanting-words .chant-breakdown {
   color: rgba(196, 172, 122, 0.45);
 }
 
+/* Panel dismiss: clears the selection so the map regains the sheet's space. */
+.dt-head {
+  position: relative;
+}
+
+.dt-close {
+  position: absolute;
+  top: -2px;
+  right: -4px;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: rgba(196, 172, 122, 0.5);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 0.16s ease;
+}
+
+.dt-close:hover {
+  color: var(--gold, #e8cd94);
+}
+
+/* ------------------------------------------------ compact sheet (narrow) */
+/*
+ * The sheet carries the same content as the side panel on a third of the height,
+ * so it tightens the typography rather than truncating anything: the point of the
+ * panel is that a tapped circle tells you everything and lets you spend.
+ */
+@media (max-width: 1080px) {
+  .tree-detail .dt-desc {
+    margin-bottom: 9px;
+    font-size: 10px;
+    line-height: 1.5;
+  }
+  .tree-detail .dt-stats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 16px;
+    margin-bottom: 9px;
+    padding: 7px 9px;
+  }
+  .tree-detail .dt-stats dt {
+    flex: 0 0 auto;
+  }
+  .tree-detail .dt-stats dd {
+    flex: 0 0 auto;
+    margin-right: 4px;
+  }
+  .tree-detail .dt-req {
+    margin-bottom: 9px;
+  }
+  .tree-detail .tree-bind {
+    padding: 9px;
+  }
+  /*
+   * Keep the action reachable without hunting for it. The sheet's own padding is
+   * cancelled into the sticky offset so the button never floats over the text
+   * above it; a matching bottom padding leaves it air to sit in.
+   */
+  .tree-detail .tree-bind {
+    position: sticky;
+    bottom: -14px;
+    margin-top: 4px;
+    background: #16120d;
+  }
+}
+
 .tf-progress {
   font-family: var(--font-mono);
   font-size: 8px;
@@ -2390,11 +2462,32 @@ body.chanting-words .chant-breakdown {
  * is no rail or lane grid any more: those rules belonged to the round-seven
  * layout and were leaving a phantom 176px column that squashed the map.
  */
+/*
+ * Below this width there is no room for a side panel, but the panel is the only
+ * way to read an ability or spend a point, so it cannot simply be hidden — that
+ * made the tree read-only on any laptop. It becomes a sheet pinned to the bottom
+ * of the map, in normal flow so the grid row actually gives it height, and it
+ * only takes space once something is selected.
+ */
 @media (max-width: 1080px) {
   .map-body {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
   }
   .tree-detail {
+    position: relative;
+    z-index: 3;
+    border-left: 0;
+    border-top: 1px solid rgba(196, 172, 122, 0.2);
+    background: linear-gradient(180deg, rgba(18, 15, 11, 0.99), rgba(11, 9, 7, 1));
+    box-shadow: 0 -18px 34px rgba(0, 0, 0, 0.55);
+    /* Deliberately short: the sheet must never starve the map it sits on. */
+    max-height: min(34vh, 240px);
+    padding: 12px 16px 14px;
+    scrollbar-width: thin;
+  }
+  /* Nothing selected: no sheet, and the map keeps the whole body. */
+  .tree-detail:empty {
     display: none;
   }
 }
@@ -3380,8 +3473,9 @@ body.chanting-words .chant-breakdown {
   .map-body {
     grid-template-columns: minmax(0, 1fr);
   }
+  /* The sheet keeps working here; it just gets the whole width. */
   .tree-detail {
-    display: none;
+    max-height: min(38vh, 250px);
   }
   .map-legend {
     max-width: 100%;

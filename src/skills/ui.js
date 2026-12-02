@@ -214,6 +214,8 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
 
   function renderDetail() {
     detail.replaceChildren();
+    // The sheet scrolls, so a new selection must start at its head.
+    detail.scrollTop = 0;
     if (!selectedId) {
       detail.append(
         el('p', 'dt-empty', 'Select a circle to see its full contract, prerequisites and cost.'),
@@ -235,6 +237,17 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
 
     const head = el('div', 'dt-head');
     head.style.setProperty('--el', colorOf(node));
+    // Dismiss the sheet. On wide screens the panel is a fixture and this reads
+    // as "clear selection"; on narrow screens it is how you get the map back.
+    const shut = el('button', 'dt-close', '✕');
+    shut.type = 'button';
+    shut.setAttribute('aria-label', 'Clear selection');
+    shut.addEventListener('click', () => {
+      selectedId = null;
+      renderDetail();
+      paintMap();
+    });
+    head.append(shut);
     head.append(el('span', 'dt-type', `${node.type} · ${TIER_LABEL[node.tier] || node.tier}`));
     head.append(el('h3', null, node.name));
     const owners =
