@@ -10,14 +10,18 @@
     "preview": "vite preview --host 0.0.0.0 --port 4173",
     "test:magic": "node scripts/test-magic.mjs",
     "test:skills": "node scripts/test-skills.mjs",
-    "test": "npm run test:magic && npm run test:skills",
-    "docs": "node scripts/build-codex.mjs"
+    "test": "npm run test:magic && npm run test:skills && npm run test:net",
+    "docs": "node scripts/build-codex.mjs",
+    "server": "node server/room-server.mjs",
+    "server:build": "npm run build && node server/room-server.mjs",
+    "test:net": "node scripts/test-net.mjs"
   },
   "dependencies": {
     "@fontsource/cinzel": "^5.3.0",
     "@fontsource/inter": "^5.3.0",
     "@fontsource/jetbrains-mono": "^5.3.0",
-    "three": "^0.187.0"
+    "three": "^0.187.0",
+    "ws": "^8.18.0"
   },
   "devDependencies": {
     "vite": "^7.0.0"

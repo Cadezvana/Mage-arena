@@ -3,6 +3,7 @@
  * Bright blue sky, green grass, an ancient stone circle arena and rolling hills.
  */
 import * as THREE from 'three';
+import { PILLARS } from './cover.js';
 
 function hash(x, y) {
   const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
@@ -193,16 +194,18 @@ export function createWorld(scene) {
 
 
   // ------------------------------------------------------- stone circle ruins
+  /*
+   * The stone circle is placed from `cover.js`'s PILLARS table, which is also
+   * what the collision system reads. Placing stone from one set of numbers and
+   * testing it with another is how a player ends up walking through a column
+   * that is plainly in front of them; sharing the table makes that impossible.
+   */
   const pillarGeo = new THREE.CylinderGeometry(0.62, 0.78, 5.2, 10);
   const stoneMat = new THREE.MeshStandardMaterial({ color: 0xb9b2a2, roughness: 0.9 });
   const stoneMatDark = new THREE.MeshStandardMaterial({ color: 0x9a9486, roughness: 0.95 });
-  const PILLARS = 12;
-  for (let i = 0; i < PILLARS; i++) {
-    const a = (i / PILLARS) * Math.PI * 2;
-    const r = ARENA_RADIUS - 1.2;
-    const x = Math.cos(a) * r;
-    const z = Math.sin(a) * r;
-    const broken = i % 4 === 2;
+  PILLARS.forEach((pil, i) => {
+    const { x, z, broken } = pil;
+    const a = Math.atan2(z, x);
     const p = new THREE.Mesh(pillarGeo, i % 2 ? stoneMat : stoneMatDark);
     const scale = broken ? 0.42 : 0.94 + hash(i, 3) * 0.16;
     p.scale.set(1 - hash(i, 1) * 0.12, scale, 1 - hash(i, 2) * 0.12);
@@ -212,7 +215,8 @@ export function createWorld(scene) {
     p.receiveShadow = true;
     scene.add(p);
 
-    // Capital block on tall pillars.
+    // Capital block on tall pillars. It overhangs the shaft, which is why the
+    // collider takes the cap's radius at head height as well as the shaft's.
     if (!broken) {
       const cap = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.42, 1.7), stoneMat);
       cap.position.set(x, 5.2 * scale - 0.1, z);
@@ -220,7 +224,8 @@ export function createWorld(scene) {
       cap.castShadow = true;
       scene.add(cap);
     }
-    // Broken rubble at the base.
+    // Broken rubble at the base: decoration only, deliberately smaller than the
+    // pillar collider so nobody catches an invisible edge on a pebble.
     const rubble = new THREE.Mesh(
       new THREE.DodecahedronGeometry(0.55 + hash(i, 7) * 0.4, 0),
       stoneMatDark,
@@ -234,7 +239,7 @@ export function createWorld(scene) {
     rubble.castShadow = true;
     rubble.receiveShadow = true;
     scene.add(rubble);
-  }
+  });
 
   // A faint rune circle sits on the grass at the centre of the arena.
   const innerRing = makeRuneRing(2.6, 0xffe9a8, 0.22);

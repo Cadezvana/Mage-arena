@@ -45,6 +45,19 @@
         </div>
 
         <!-- ============================== HUD ============================== -->
+        <!--
+          The duel strip: the other mage's health, the round clock and the
+          current round-trip time. Hidden unless a duel is actually running, so
+          a training session is untouched by any of it.
+        -->
+        <div id="duel-hud" aria-live="polite">
+          <span class="dh-vs">duel</span>
+          <span class="dh-name" id="dh-name">—</span>
+          <span class="dh-bar"><i id="dh-bar"></i></span>
+          <span class="dh-clock" id="dh-clock">3:00</span>
+          <span class="dh-ping" id="dh-ping"></span>
+        </div>
+
         <div id="hud">
           <div id="crosshair">
             <span class="ch-dot"></span>
@@ -326,6 +339,7 @@
                     <button id="pause-tree-button" class="quiet-button">Skill Tree · <b id="pause-points">0</b> pts · Lv <b id="pause-level">1</b></button>
                     <button id="pause-cosmetics-button" class="quiet-button" data-cosmetics-open>Cosmetics</button>
                     <button id="pause-settings-button" class="quiet-button" data-settings-open>Settings</button>
+                    <button id="pause-duel-button" class="quiet-button" data-duel-open>Multiplayer · duel</button>
                   </div>
                 </div>
               </div>
@@ -461,6 +475,73 @@
                   <footer class="set-foot">
                     <span><b>Esc</b> closes this panel</span>
                   </footer>
+                </div>
+              </div>
+
+              <!-- ========================= multipayer_placeholder ============ -->
+              <!--
+                The duel lobby.
+
+                A duel needs two things from this screen and nothing else: a code
+                to read out, and a button that says everyone is ready. Everything
+                here is driven by the room server's own messages, so what this
+                shows is the server's view, not a local guess.
+              -->
+              <div id="duel-panel" aria-hidden="true" aria-label="Multiplayer duel">
+                <div class="set-shell duel-shell">
+                  <header class="cos-top">
+                    <div>
+                      <p class="cos-eyebrow">Two mages</p>
+                      <h2>Duel</h2>
+                    </div>
+                    <button type="button" id="duel-close" class="cos-close" aria-label="Close duel">×</button>
+                  </header>
+
+                  <div class="set-body">
+                    <section class="set-group">
+                      <h3>Your name</h3>
+                      <label class="duel-field">
+                        <span>Seen by the other mage</span>
+                        <input id="duel-name" type="text" maxlength="16" autocomplete="off" spellcheck="false" placeholder="Mage" />
+                      </label>
+                    </section>
+
+                    <section class="set-group" id="duel-connect-group">
+                      <h3>Connect</h3>
+                      <p class="setting-note" id="duel-status">Not connected.</p>
+                      <div class="duel-row">
+                        <button type="button" id="duel-host" class="cast-button">Host a duel</button>
+                        <button type="button" id="duel-refresh" class="quiet-button">Reconnect</button>
+                      </div>
+                      <p class="setting-note">
+                        Both players need the game open from the room server's
+                        address — the one it prints when you run
+                        <b>npm run server</b>.
+                      </p>
+                    </section>
+
+                    <section class="set-group" id="duel-join-group">
+                      <h3>Join a duel</h3>
+                      <label class="duel-field">
+                        <span>Room code</span>
+                        <input id="duel-code" type="text" maxlength="5" autocomplete="off" spellcheck="false" placeholder="ABC12" class="duel-code" />
+                      </label>
+                      <button type="button" id="duel-join" class="cast-button">Join</button>
+                    </section>
+
+                    <section class="set-group" id="duel-room-group" hidden>
+                      <h3>Room <b id="duel-room-code">—</b></h3>
+                      <ul class="duel-members" id="duel-members"></ul>
+                      <p class="setting-note" id="duel-hint">Waiting for a second mage.</p>
+                      <button type="button" id="duel-ready" class="cast-button" disabled>Ready</button>
+                      <button type="button" id="duel-leave" class="quiet-button">Leave</button>
+                    </section>
+
+                    <section class="set-group" id="duel-error-group" hidden>
+                      <h3>Connection</h3>
+                      <p class="setting-note duel-error" id="duel-error"></p>
+                    </section>
+                  </div>
                 </div>
               </div>
 

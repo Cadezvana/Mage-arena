@@ -58,6 +58,50 @@ export const COVER = [
 ];
 
 /**
+ * Round colliders: the stone circle's pillars and the rubble at their feet.
+ *
+ * These were drawn by `world.js` and had no collision at all, so a player could
+ * walk clean through a five-metre column and every bolt flew through it. A
+ * pillar is not a box, so it gets its own shape rather than being faked with a
+ * rotated rectangle whose corners would block air the player can see.
+ *
+ * `world.js` imports this table to place the meshes, so the stone you see and
+ * the stone that stops you are the same numbers.
+ */
+export const PILLARS = (() => {
+  const out = [];
+  const COUNT = 12;
+  const RING = 28.8; // ARENA_RADIUS - 1.2, mirrored from world.js
+  // Deterministic hash, identical to the one world.js uses, so the visual pillar
+  // and its collider cannot drift apart.
+  const hash = (i, k) => {
+    const x = Math.sin(i * 127.1 + k * 311.7) * 43758.5453;
+    return x - Math.floor(x);
+  };
+  for (let i = 0; i < COUNT; i++) {
+    const a = (i / COUNT) * Math.PI * 2;
+    const x = Math.cos(a) * RING;
+    const z = Math.sin(a) * RING;
+    const broken = i % 4 === 2;
+    const scale = broken ? 0.42 : 0.94 + hash(i, 3) * 0.16;
+    const height = 5.2 * scale - 0.1;
+    // Radius of the tapered cylinder at its widest (the base).
+    const radius = (0.78 * (1 - hash(i, 1) * 0.12)) + 0.06;
+    out.push({
+      kind: 'pillar',
+      x, z,
+      radius,
+      // The capital block is wider than the shaft and is what you actually
+      // walk into at head height, so the collider takes the larger of the two.
+      capRadius: broken ? 0 : 0.92,
+      height,
+      broken,
+    });
+  }
+  return out;
+})();
+
+/**
  * Is a point inside (or within `pad` of) any piece of cover?
  *
  * Rotates the point into each wall's own space, which is cheaper and clearer
@@ -73,18 +117,181 @@ export function blockedAt(x, z, pad = 0) {
     const lz = dx * s + dz * c;
     if (Math.abs(lx) <= wall.w / 2 + pad && Math.abs(lz) <= wall.d / 2 + pad) return wall;
   }
+  for (const pillar of PILLARS) {
+    const reach = Math.max(pillar.radius, pillar.capRadius) + pad;
+    if (Math.hypot(x - pillar.x, z - pillar.z) <= reach) return pillar;
+  }
   return null;
+}
+
+/**
+ * Exact swept collision for a circle of `radius` moving a→b against the walls.
+ *
+ * The old test was "am I standing in stone this frame?", and the player
+ * controller answered it by teleporting back to the last position that was not.
+ * That is why brushing a wall at an angle stopped you dead, why walking into a
+ * corner could trap you, and why a fast strafe could tunnel through a 0.7 m
+ * wall entirely: the check looked at *where you arrived*, never at the line you
+ * crossed to get there.
+ *
+ * This instead walks the movement segment against every wall in its own local
+ * space, finds the earliest entry, and returns the normal of the face that was
+ * hit. With that normal the caller can do two things the old code could not:
+ * slide along the wall, and stop at the surface rather than at the previous
+ * frame's position.
+ *
+ * @returns {{ t, nx, nz, wall } | null} earliest contact, or null if clear
+ */
+export function circleCast(x, z, dx, dz, radius) {
+  let best = null;
+
+  const consider = (t, nx, nz, wall) => {
+    if (t < 0 || t > 1) return;
+    if (!best || t < best.t) best = { t, nx, nz, wall };
+  };
+
+  // ---- boxes
+  for (const wall of COVER) {
+    // Work in the wall's local frame: its faces become axis-aligned.
+    const c = Math.cos(-wall.rot);
+    const s = Math.sin(-wall.rot);
+    const px = (x - wall.x) * c - (z - wall.z) * s;
+    const pz = (x - wall.x) * s + (z - wall.z) * c;
+    const mx = dx * c - dz * s;
+    const mz = dx * s + dz * c;
+
+    const hw = wall.w / 2 + radius;
+    const hd = wall.d / 2 + radius;
+
+    // Slab test. Start inside → no entry time; the caller is already stuck and
+    // will be pushed out by `depenetrate` instead.
+    const axis = (dist, delta, half) => {
+      if (Math.abs(delta) < 1e-9) return Math.abs(dist) <= half ? [-Infinity, Infinity] : null;
+      const t1 = (-half - dist) / delta;
+      const t2 = (half - dist) / delta;
+      return [Math.min(t1, t2), Math.max(t1, t2)];
+    };
+    const tx = axis(px, mx, hw);
+    const tz = axis(pz, mz, hd);
+    if (!tx || !tz) continue;
+    const tIn = Math.max(tx[0], tz[0]);
+    const tOut = Math.min(tx[1], tz[1]);
+    if (tIn > tOut || tIn > 1 || tOut < 0) continue;
+
+    if (tIn < 0) {
+      /*
+       * Already overlapping when the move began — the player was pushed into
+       * the wall by a spawn, a shove or a frame hitch. Report a zero-time hit
+       * so the caller resolves the overlap instead of sliding along inside it.
+       */
+      consider(0, 0, 0, wall);
+      continue;
+    }
+
+    // Which face was crossed first tells us the normal.
+    let nx = 0;
+    let nz = 0;
+    if (tx[0] > tz[0]) nx = mx > 0 ? -1 : 1;
+    else nz = mz > 0 ? -1 : 1;
+
+    // Rotate the normal back out of local space.
+    const cw = Math.cos(wall.rot);
+    const sw = Math.sin(wall.rot);
+    consider(tIn, nx * cw - nz * sw, nx * sw + nz * cw, wall);
+  }
+
+  // ---- pillars (circles)
+  for (const pillar of PILLARS) {
+    const reach = Math.max(pillar.radius, pillar.capRadius) + radius;
+    const ox = x - pillar.x;
+    const oz = z - pillar.z;
+    // Solve |o + m t| = reach for the smallest t in [0,1].
+    const a = dx * dx + dz * dz;
+    const b = 2 * (ox * dx + oz * dz);
+    const cc = ox * ox + oz * oz - reach * reach;
+    if (a < 1e-12) {
+      if (cc <= 0) consider(0, 0, 0, pillar);
+      continue;
+    }
+    const disc = b * b - 4 * a * cc;
+    if (disc < 0) continue;
+    const sq = Math.sqrt(disc);
+    const t0 = (-b - sq) / (2 * a);
+    const t1 = (-b + sq) / (2 * a);
+    if (t0 > 1 || t1 < 0) continue;
+    if (t0 < 0) {
+      consider(0, 0, 0, pillar);
+      continue;
+    }
+    // Outward normal at the contact point.
+    const hx = ox + dx * t0;
+    const hz = oz + dz * t0;
+    const len = Math.hypot(hx, hz) || 1;
+    consider(t0, hx / len, hz / len, pillar);
+  }
+
+  return best;
+}
+
+/**
+ * Push a circle out of anything it is already inside.
+ *
+ * `circleCast` only handles movement; a player can still begin a frame
+ * overlapping stone (a wall authored on top of a spawn, a shove, a teleport).
+ * Without this the sliding response would happily keep them embedded, because
+ * the normal at time zero is undefined.
+ *
+ * @returns {{x, z}} a corrected position, or the input if nothing overlapped
+ */
+export function depenetrate(x, z, radius) {
+  let ca = PILLARS[0];
+  for (const wall of COVER) {
+    const c = Math.cos(-wall.rot);
+    const s = Math.sin(-wall.rot);
+    const lx = (x - wall.x) * c - (z - wall.z) * s;
+    const lz = (x - wall.x) * s + (z - wall.z) * c;
+    const hw = wall.w / 2 + radius;
+    const hd = wall.d / 2 + radius;
+    const ox = hw - Math.abs(lx);
+    const oz = hd - Math.abs(lz);
+    if (ox <= 0 || oz <= 0) continue;
+    // Push out along the shallower axis — the shortest way back to open air.
+    if (ox < oz) {
+      const push = ox * Math.sign(lx || 1);
+      x += push * Math.cos(wall.rot);
+      z += push * Math.sin(wall.rot);
+    } else {
+      const push = oz * Math.sign(lz || 1);
+      x += -push * Math.sin(wall.rot);
+      z += push * Math.cos(wall.rot);
+    }
+  }
+  for (const pillar of PILLARS) {
+    const reach = Math.max(pillar.radius, pillar.capRadius) + radius;
+    const dx = x - pillar.x;
+    const dz = z - pillar.z;
+    const d = Math.hypot(dx, dz);
+    if (d >= reach) continue;
+    if (d < 1e-6) {
+      // Dead centre: pick any direction rather than dividing by zero.
+      x = pillar.x + reach;
+      continue;
+    }
+    x = pillar.x + (dx / d) * reach;
+    z = pillar.z + (dz / d) * reach;
+  }
+  return { x, z };
 }
 
 /**
  * Does the segment a→b pass through cover?
  *
  * Sampled rather than solved exactly: at the speeds and distances in the arena
- * a 0.35 m step cannot tunnel through the thinnest wall (0.7 m). Sampling keeps
+ * a 0.25 m step cannot tunnel through the thinnest wall (0.7 m). Sampling keeps
  * this a handful of arithmetic per projectile per frame, which matters when an
  * ultimate has thirty bolts in the air.
  */
-export function segmentHit(from, to, step = 0.35) {
+export function segmentHit(from, to, step = 0.25) {
   const dx = to.x - from.x;
   const dz = to.z - from.z;
   const dist = Math.hypot(dx, dz);
@@ -108,8 +315,12 @@ export function blockedAtHeight(x, y, z) {
    * makes the low slices cover you can shoot over and the tall pillars cover you
    * have to walk around — without it every wall would be an invisible wall, and
    * the arena would have no verticality at all.
+   *
+   * A pillar stores an absolute `height`; a wall stores `h`. Both are measured
+   * from the ground under them, which `groundHeight` gives.
    */
-  return y < ground + wall.h ? wall : null;
+  const top = ground + (wall.kind === 'pillar' ? wall.height : wall.h);
+  return y < top ? wall : null;
 }
 
 /** Build the visible walls and return a handle with an update hook. */
@@ -180,5 +391,9 @@ export function createCover(scene) {
     blockedAt,
     segmentHit,
     blockedAtHeight,
+    circleCast,
+    depenetrate,
+    /** The pillar colliders, for anything that needs to draw or debug them. */
+    pillars: PILLARS,
   };
 }

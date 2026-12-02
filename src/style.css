@@ -1790,7 +1790,8 @@ body.summoning {
  * than shared classes, because the two are siblings that can be open at the
  * same time and a shared `.panel` would let one close the other by accident.
  */
-#settings-panel {
+#settings-panel,
+#duel-panel {
   position: fixed;
   inset: 0;
   z-index: 62;
@@ -1803,7 +1804,8 @@ body.summoning {
     visibility 0s linear 0.36s;
 }
 
-#settings-panel.open {
+#settings-panel.open,
+#duel-panel.open {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
@@ -6287,4 +6289,222 @@ body.chanting-words .chant-breakdown {
 
 .ab-card button {
   pointer-events: auto;
+}
+
+/* =========================================================================
+   DUEL LOBBY
+   =========================================================================
+   Built from the settings drawer's own shell so it reads as the same game:
+   same column, same header, same controls. Only the duel-specific bits —
+   the name and code fields, the member list — are new.
+   ========================================================================= */
+
+.duel-shell .set-body {
+  padding-bottom: 40px;
+}
+
+.duel-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 4px 0 14px;
+}
+
+.duel-field > span {
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(239, 230, 212, 0.55);
+}
+
+.duel-field input {
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(239, 230, 212, 0.18);
+  background: rgba(0, 0, 0, 0.28);
+  color: var(--ink, #efe6d4);
+  font: inherit;
+  font-size: 15px;
+  outline: none;
+  transition: border-color 0.18s ease, background 0.18s ease;
+}
+
+.duel-field input:focus {
+  border-color: rgba(255, 214, 132, 0.6);
+  background: rgba(0, 0, 0, 0.4);
+}
+
+/* A code is read aloud and typed on a phone: big, spaced, monospaced. */
+.duel-field input.duel-code {
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 22px;
+  letter-spacing: 0.34em;
+  text-transform: uppercase;
+  text-align: center;
+  padding: 14px 10px 14px 22px;
+}
+
+.duel-row {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 10px 0 6px;
+}
+
+.duel-row > .cast-button {
+  flex: 1 1 160px;
+}
+
+#duel-status[data-status="error"],
+#duel-status[data-status="offline"] {
+  color: #ffb4a2;
+}
+
+#duel-status[data-status="lobby"],
+#duel-status[data-status="fighting"] {
+  color: #a8e6a0;
+}
+
+.duel-members {
+  list-style: none;
+  margin: 8px 0 14px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.duel-member {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(239, 230, 212, 0.12);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.duel-member.you {
+  border-color: rgba(255, 214, 132, 0.42);
+  background: rgba(255, 214, 132, 0.07);
+}
+
+.duel-member.down {
+  opacity: 0.5;
+}
+
+.duel-member-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.duel-member-tag {
+  flex: 0 0 auto;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: rgba(239, 230, 212, 0.55);
+}
+
+.duel-member.you .duel-member-tag {
+  color: rgba(255, 214, 132, 0.85);
+}
+
+.duel-error {
+  color: #ffb4a2;
+  line-height: 1.5;
+}
+
+#duel-room-group .cast-button {
+  width: 100%;
+  margin-bottom: 8px;
+}
+
+#duel-room-group .cast-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* The pause-menu entry is a new button in a list of quiet ones; keep it in
+   step with the rest rather than inventing a second style. */
+#pause-duel-button {
+  color: #ffd684;
+}
+
+/* =========================================================================
+   DUEL HUD
+   =========================================================================
+   A slim strip along the top centre: the other mage's health and the clock.
+   Deliberately not a full scoreboard — during a duel the useful information is
+   "how close is this to over", and nothing else.
+   ========================================================================= */
+
+#duel-hud {
+  position: fixed;
+  top: 66px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 24;
+  display: none;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: rgba(10, 14, 22, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+  font-size: 13px;
+  color: #eaf4ff;
+}
+
+#duel-hud.visible {
+  display: flex;
+}
+
+#duel-hud .dh-vs {
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(234, 244, 255, 0.5);
+}
+
+#duel-hud .dh-name {
+  font-weight: 600;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#duel-hud .dh-bar {
+  position: relative;
+  width: 96px;
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+#duel-hud .dh-bar > i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 100%;
+  background: linear-gradient(90deg, #ff8a6b, #ffd684);
+  transition: width 0.18s ease;
+}
+
+#duel-hud .dh-clock {
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 12px;
+  color: rgba(234, 244, 255, 0.75);
+}
+
+#duel-hud .dh-ping {
+  font-size: 11px;
+  color: rgba(234, 244, 255, 0.4);
 }

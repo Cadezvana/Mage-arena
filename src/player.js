@@ -185,19 +185,93 @@ export function createPlayer(camera, domElement) {
     }
 
     /*
-     * Cover is solid. Resolving it by pushing back along the last safe position
-     * rather than by sliding keeps this a dozen lines; walking into a wall stops
-     * you, and the arena is open enough that you are never trapped by it.
+     * Cover is solid, and it is *swept*.
+     *
+     * The previous version asked "am I inside stone now?" after moving, and if
+     * so teleported back to the last position that was clear. Three things were
+     * wrong with that, all of them felt in play:
+     *
+     *   - walking into a wall at any angle stopped you dead, because the whole
+     *     move was undone rather than the part pointing into the wall;
+     *   - a corner could trap you, since every direction out of it was still
+     *     inside stone and so every direction was rejected;
+     *   - a fast strafe could step straight over a 0.7 m wall, because only the
+     *     arrival point was tested and never the line crossed to reach it.
+     *
+     * Now the movement segment is cast against the walls, the player is placed
+     * at the contact point, and the remaining distance is re-projected along the
+     * wall's face. That is ordinary slide collision: you keep your footing along
+     * a wall, you cannot pass through one at speed, and a corner simply lets you
+     * out at the nearest free surface.
      */
     if (player.collider) {
-      const hit = player.collider.blockedAt(player.position.x, player.position.z, PLAYER_RADIUS);
-      if (hit) {
-        player.position.x = lastSafe.x;
-        player.position.z = lastSafe.z;
-      } else {
-        lastSafe.x = player.position.x;
-        lastSafe.z = player.position.z;
+      // Start from open air: a spawn or a shove can leave us already embedded.
+      const fixed = player.collider.depenetrate(
+        player.position.x, player.position.z, PLAYER_RADIUS,
+      );
+      player.position.x = fixed.x;
+      player.position.z = fixed.z;
+
+      /*
+       * Cast the horizontal part of this frame's movement. The vertical part is
+       * untouched — jumping over a low wall works because the wall's own height
+       * test lives in `blockedAtHeight`, not here.
+       */
+      const mx = player.position.x - lastSafe.x;
+      const mz = player.position.z - lastSafe.z;
+      if (mx * mx + mz * mz > 1e-8) {
+        const hit = player.collider.circleCast(
+          lastSafe.x, lastSafe.z, mx, mz, PLAYER_RADIUS,
+        );
+        if (hit && hit.t < 1) {
+          // Stop just shy of the surface so we are never exactly on it.
+          const skin = 1 - Math.min(1, 0.0015 / Math.max(1e-6, Math.hypot(mx, mz)));
+          const t = Math.max(0, hit.t * skin);
+          let nx2 = lastSafe.x + mx * t;
+          let nz2 = lastSafe.z + mz * t;
+
+          if (hit.nx || hit.nz) {
+            /*
+             * Slide: remove the component of the *remaining* movement that
+             * points into the face, then move along what is left.
+             *
+             * The body is first lifted a hair off the surface along the normal.
+             * Without that nudge the next cast starts exactly on the boundary,
+             * `circleCast` reports an immediate overlap at t = 0, and every
+             * slide is cancelled — the player sticks to the wall instead of
+             * running along it, which is the very complaint this rewrite is
+             * meant to fix.
+             */
+            const SKIN = 0.004;
+            nx2 += hit.nx * SKIN;
+            nz2 += hit.nz * SKIN;
+
+            const remX = mx * (1 - t);
+            const remZ = mz * (1 - t);
+            const into = remX * hit.nx + remZ * hit.nz;
+            if (into < 0) {
+              const slideX = remX - hit.nx * into;
+              const slideZ = remZ - hit.nz * into;
+              // A second cast catches a wall met while sliding around a corner.
+              const again = player.collider.circleCast(nx2, nz2, slideX, slideZ, PLAYER_RADIUS);
+              /*
+               * A hit at t = 0 from a standing start means we are still touching;
+               * treat it as "no progress along that axis" rather than as a wall
+               * in front of us, and let the next frame try again from the nudged
+               * position.
+               */
+              const k = again && again.t < 1 ? Math.max(0, again.t) : 1;
+              nx2 += slideX * k;
+              nz2 += slideZ * k;
+            }
+          }
+          player.position.x = nx2;
+          player.position.z = nz2;
+        }
       }
+
+      lastSafe.x = player.position.x;
+      lastSafe.z = player.position.z;
     }
 
     const floor = player.getHeight(player.position.x, player.position.z);

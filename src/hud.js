@@ -408,6 +408,16 @@ export function createHud() {
       return vitals.maxHealth;
     },
 
+    /*
+     * The mana cap needs a getter for the same reason health's does: callers
+     * refill by writing `mana: hud.vitals.maxMana`, and a missing getter makes
+     * that `undefined` — which is how the bar came to read "NaN / 100" the first
+     * time a duel started and reset the vitals.
+     */
+    get maxMana() {
+      return vitals.maxMana;
+    },
+
     heal(amount) {
       vitals.health = Math.min(vitals.maxHealth, vitals.health + amount);
       renderVitals();
