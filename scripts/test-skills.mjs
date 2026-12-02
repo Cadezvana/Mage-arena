@@ -595,6 +595,58 @@ test('capstones hang off their own branch master', () => {
 });
 
 // ---------------------------------------------------------------------------
+// The ability panel
+// ---------------------------------------------------------------------------
+//
+// The panel itself is DOM, but the two things that decide whether it is useful
+// are pure: which numbers it prints, and whether it offers an unlock.
+
+test('the stat block lists damage and mana for an active ability', async () => {
+  const { statRows } = await import('../src/skills/tree-panel.js');
+  const node = {
+    effect: { damage: 18, mana: 3, cooldown: 0.6, range: 26, radius: 0, duration: 0, status: 'burn 2s' },
+  };
+  const rows = Object.fromEntries(statRows(node));
+  assert.equal(rows['Base damage'], '18');
+  assert.equal(rows['Mana cost'], '3');
+  assert.equal(rows['Cooldown'], '0.6s');
+  assert.equal(rows['Range'], '26 m');
+  assert.equal(rows['Effect'], 'burn 2s');
+  // Fields the ability does not use are omitted, never printed as zero.
+  assert.ok(!('Area' in rows), 'a zero area must not be shown');
+  assert.ok(!('Duration' in rows), 'a zero duration must not be shown');
+});
+
+test('every ability in the tree yields a readable stat block', async () => {
+  const { statRows } = await import('../src/skills/tree-panel.js');
+  let withStats = 0;
+  for (const node of TREE.__index.nodes.values()) {
+    const rows = statRows(node);
+    if (rows.length) withStats++;
+    for (const [k, v] of rows) {
+      assert.ok(typeof k === 'string' && k.length, `${node.id} has a blank stat label`);
+      assert.ok(v != null && String(v).length, `${node.id} has a blank value for ${k}`);
+      assert.ok(!/NaN|undefined|null/.test(String(v)), `${node.id} prints ${v} for ${k}`);
+    }
+  }
+  // The overwhelming majority of abilities are cast, so they must have numbers.
+  assert.ok(withStats > 200, `expected most abilities to have stats, got ${withStats}`);
+});
+
+test('clicking a basic ability offers an unlock with one point', () => {
+  const prog = createProgression({ tree: TREE });
+  const basic = [...TREE.__index.nodes.values()].find((n) => n.tier === 'basic' && !n.hybrid);
+  assert.ok(basic, 'need a basic ability to test');
+  const check = prog.checkUnlock(basic.id);
+  assert.equal(check.ok, true, `a fresh level-1 character should afford ${basic.name}`);
+  assert.equal(check.cost, 1);
+  const before = prog.points;
+  const res = prog.unlock(basic.id);
+  assert.equal(res.ok, true);
+  assert.equal(prog.points, before - 1, 'unlocking must spend exactly one point');
+});
+
+// ---------------------------------------------------------------------------
 // Tap vs pan
 // ---------------------------------------------------------------------------
 //

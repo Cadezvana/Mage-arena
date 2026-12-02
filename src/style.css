@@ -2439,29 +2439,10 @@ body.chanting-words .chant-breakdown {
  * clicked circle's map coordinates. Empty means closed, which is why there is no
  * "hidden" class to keep in sync.
  */
-.tree-detail.popup {
-  position: absolute;
-  z-index: 6;
-  width: 300px;
-  max-height: calc(100% - 24px);
-  overflow-y: auto;
-  scrollbar-width: thin;
-  padding: 16px 18px 18px;
-  border: 1px solid rgba(196, 172, 122, 0.28);
-  border-radius: 3px;
-  background: linear-gradient(180deg, rgba(24, 20, 15, 0.985), rgba(13, 11, 8, 0.995));
-  box-shadow:
-    0 22px 48px rgba(0, 0, 0, 0.62),
-    0 0 0 1px rgba(0, 0, 0, 0.5),
-    inset 0 1px 0 rgba(232, 205, 148, 0.12);
-  backdrop-filter: blur(10px);
-  animation: popup-in 0.16s ease-out;
-}
+
 
 /* An empty panel is a closed panel. */
-.tree-detail.popup:empty {
-  display: none;
-}
+
 
 @keyframes popup-in {
   from {
@@ -2475,9 +2456,7 @@ body.chanting-words .chant-breakdown {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .tree-detail.popup {
-    animation: none;
-  }
+
 }
 
 /* ------------------------------------------------------- popup (narrow) */
@@ -2487,48 +2466,18 @@ body.chanting-words .chant-breakdown {
  * stays visible because that is the whole point of opening it.
  */
 @media (max-width: 1080px) {
-  .tree-detail.popup {
-    left: 12px !important;
-    top: auto !important;
-    bottom: 12px;
-    right: 12px;
-    width: auto;
-    max-height: min(46vh, 320px);
-  }
-  .tree-detail .dt-desc {
-    margin-bottom: 9px;
-    font-size: 10px;
-    line-height: 1.5;
-  }
-  .tree-detail .dt-stats {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 2px 16px;
-    margin-bottom: 9px;
-    padding: 7px 9px;
-  }
-  .tree-detail .dt-stats dt,
-  .tree-detail .dt-stats dd {
-    flex: 0 0 auto;
-  }
-  .tree-detail .dt-req {
-    margin-bottom: 9px;
-  }
+
+
+
+
+
   /*
    * Docked to the bottom edge, the card must still let you spend a point. The
    * action is pinned to the bottom of the scroll area so it is always in reach;
    * without this it sat just past the fold and looked missing.
    */
-  .tree-detail .tree-bind {
-    position: sticky;
-    bottom: 0;
-    padding: 11px;
-    background: #16120d;
-    box-shadow: 0 -10px 18px rgba(10, 8, 6, 0.9);
-  }
-  .tree-detail .dt-req {
-    padding-bottom: 2px;
-  }
+
+
 }
 
 .tf-progress {
@@ -3650,4 +3599,232 @@ body.chanting-words .chant-breakdown {
 /* The map should take all the vertical space the toolbar and footer leave. */
 .map-body {
   min-height: 0;
+}
+
+/* ============================ ABILITY POPUP ============================ */
+/*
+ * A native popover: the browser promotes it to the top layer, so no ancestor's
+ * overflow, z-index or pointer-events can clip or swallow it. It is positioned
+ * in JS beside the clicked circle, in viewport coordinates.
+ */
+.ab-card {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  /*
+   * Deliberately compact. A 340px card is a third of a small window and will
+   * cover circles, and a covered circle cannot be clicked — which is exactly the
+   * failure this panel kept producing. Small enough to share the screen with the
+   * map on a 760x520 window.
+   */
+  width: min(272px, calc(100vw - 24px));
+  max-height: min(58vh, 380px);
+  overflow-y: auto;
+  padding: 13px 15px 15px;
+  border: 1px solid rgba(214, 186, 128, 0.42);
+  border-radius: 3px;
+  background: linear-gradient(180deg, rgba(26, 22, 17, 0.995), rgba(14, 12, 9, 1));
+  color: #f2e8d5;
+  box-shadow:
+    0 26px 60px rgba(0, 0, 0, 0.7),
+    0 0 0 1px rgba(0, 0, 0, 0.6),
+    inset 0 1px 0 rgba(232, 205, 148, 0.14);
+  font-family: var(--font-ui);
+  scrollbar-width: thin;
+}
+
+/* The top layer still needs an explicit z-index to sit over modal backdrops. */
+.ab-card:popover-open {
+  z-index: 9999;
+}
+
+.ab-card::backdrop {
+  background: transparent;
+}
+
+.ab-close {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: rgba(214, 186, 128, 0.55);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.ab-close:hover {
+  color: #f2e8d5;
+}
+
+.ab-head {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-bottom: 12px;
+  padding-right: 26px;
+}
+
+.ab-kicker {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: rgba(232, 205, 148, 0.72);
+}
+
+.ab-name {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  color: #fbf3e2;
+}
+
+.ab-owner {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--el, #e8cd94) 78%, #ffffff 22%);
+}
+
+.ab-desc {
+  margin: 0 0 10px;
+  font-size: 10.5px;
+  line-height: 1.55;
+  color: rgba(236, 226, 206, 0.78);
+}
+
+.ab-stats {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 10px;
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border: 1px solid rgba(196, 172, 122, 0.16);
+  border-radius: 2px;
+  background: rgba(255, 250, 240, 0.022);
+}
+
+.ab-stats dt {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: rgba(196, 172, 122, 0.66);
+  align-self: center;
+}
+
+.ab-stats dd {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: #fdf6e6;
+  text-align: right;
+  align-self: center;
+}
+
+.ab-req {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-bottom: 13px;
+}
+
+.ab-gate {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: rgba(232, 205, 148, 0.62);
+}
+
+.ab-gate.met {
+  color: rgba(196, 172, 122, 0.42);
+}
+
+.ab-reqline {
+  font-size: 10.5px;
+  color: rgba(226, 214, 190, 0.5);
+}
+
+.ab-reqline.met {
+  color: rgba(150, 210, 160, 0.75);
+}
+
+.ab-bind {
+  width: 100%;
+  padding: 12px;
+  border: 1px solid rgba(232, 205, 148, 0.62);
+  border-radius: 2px;
+  background: rgba(232, 205, 148, 0.15);
+  font-family: var(--font-display);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #fbf3e2;
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+
+.ab-bind:hover:not(:disabled) {
+  background: rgba(232, 205, 148, 0.26);
+  border-color: rgba(232, 205, 148, 0.9);
+}
+
+.ab-bind:disabled {
+  cursor: default;
+  border-color: rgba(196, 172, 122, 0.2);
+  background: rgba(255, 250, 240, 0.02);
+  color: rgba(226, 214, 190, 0.42);
+  letter-spacing: 0.1em;
+  text-transform: none;
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+}
+
+@media (max-width: 620px) {
+  .ab-card {
+    width: calc(100vw - 20px);
+    max-height: 60vh;
+  }
+}
+
+/*
+ * A popover sits in the top layer, so while it is open it will happily cover the
+ * other circles. Clicking through it has to be possible: the card is a reading
+ * surface, not a modal. The card itself takes the pointer (so its buttons and
+ * scroll work), but a click that lands on a circle underneath closes it first.
+ */
+/* The card is transparent to the pointer; its controls opt in individually so a
+   click aimed at a circle underneath always reaches the circle. */
+.ab-card {
+  pointer-events: none;
+}
+
+
+/*
+ * The ability card is a reading surface. It must never take a click meant for a
+ * circle underneath it, so the whole subtree is pointer-transparent and only the
+ * buttons re-enable it. This is asserted in JS as well; it lives here too so a
+ * later style change cannot silently reintroduce the bug where the card covered
+ * a circle and that circle's click appeared to do nothing.
+ */
+.ab-card,
+.ab-card * {
+  pointer-events: none;
+}
+
+.ab-card button {
+  pointer-events: auto;
 }

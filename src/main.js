@@ -21,7 +21,7 @@ import { createHud } from './hud.js';
 import { createSettings, QUALITY_PRESETS } from './settings.js';
 import { createSettingsUi } from './settings-ui.js';
 import { createProgression, TREE } from './skills/index.js';
-import { createSkillTreeUi } from './skills/ui.js';
+import { createSkillTreeUi } from './skills/tree-screen.js';
 import { createAudio } from './audio.js';
 import { createWand } from './wand.js';
 import { buildCharacter } from './character.js';
