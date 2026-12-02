@@ -90,7 +90,6 @@ export function createHud() {
     rhymeFlash: $('#rhyme-flash'),
     fps: $('#fps'),
     belt: $('#spell-belt'),
-    basicBar: $('#basic-bar'),
   };
 
   let typing = false;
@@ -614,44 +613,6 @@ export function createHud() {
     }
   }
 
-  // ------------------------------------------------------------ basic bar
-  const basicNodes = {};
-  if (el.basicBar) {
-    for (const node of el.basicBar.querySelectorAll('.bs')) {
-      basicNodes[node.dataset.basic] = node;
-    }
-  }
-
-  /**
-   * Paint the basic kit.
-   *
-   * `states` maps a spell id to `{ cooling, ratio }`, `ratio` being the fraction
-   * of the cooldown still to run, and `guard` says whether F is currently held.
-   * The bar is redrawn from this alone, so nothing here needs a game loop.
-   */
-  function renderBasics(states = {}, guard = false) {
-    for (const [id, node] of Object.entries(basicNodes)) {
-      if (id === 'shield') {
-        node.classList.toggle('is-raised', !!guard);
-        continue;
-      }
-      const st = states[id];
-      const cooling = !!(st && st.cooling);
-      node.classList.toggle('is-cooling', cooling);
-      node.style.setProperty('--cool', cooling ? `${Math.round((st.ratio || 0) * 100)}%` : '0%');
-    }
-  }
-
-  /** A short pulse on one card when its spell leaves the hand. */
-  function pulseBasic(id) {
-    const node = basicNodes[id];
-    if (!node) return;
-    node.classList.remove('is-firing');
-    void node.offsetWidth;
-    node.classList.add('is-firing');
-    setTimeout(() => node.classList.remove('is-firing'), 320);
-  }
-
   /** Show or hide the guard readout. */
   function setGuarding(on) {
     document.body.classList.toggle('guarding', !!on);
@@ -748,8 +709,6 @@ export function createHud() {
     /** Redraw the three slot cards. */
     renderBelt,
 
-    renderBasics,
-    pulseBasic,
     setGuarding,
 
     /** Reflect the spell the mage is holding in the preview panel. */
@@ -824,7 +783,6 @@ export function createHud() {
   panelFromAnalysis(null);
   renderVitals();
   renderBelt([null, null, null]);
-  renderBasics({}, false);
 
   return api;
 }

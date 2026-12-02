@@ -330,70 +330,302 @@ export function namedSpellIn(text, spells) {
 }
 
 /**
+ * Words that appear in more than one spell's name and so cannot, on their own,
+ * tell two spells apart.
+ *
+ * Kept at module scope because the suggestion code below and any future caller
+ * should agree on what counts as "generic"; a per-call copy would drift.
+ */
+const GENERIC_NAME_WORDS = new Set([
+  'ball', 'throw', 'cutter', 'heal', 'orb', 'bolt', 'blast', 'strike',
+]);
+
+/**
  * The best few spells to suggest while the player is mid-chant.
  *
- * Ranking is intentionally legible rather than clever:
+ * The column is a coach, not a spellbook: it answers "what are these words
+ * reaching for?". Two things drive that answer, and only two:
  *
- *   1. a spell whose name is already being typed comes first, always
- *   2. then spells of the element the words so far are leaning toward
- *   3. then spells the player has mastery in, which is what "and your mastery"
- *      means — the column should teach you the school you are already good at
- *   4. then whatever is cheapest, so the list is never empty
+ *   1. **The elements the words name.** `analyzeChant` scores every element the
+ *      chant mentions, and all of those scores arrive here as `elementScores`.
+ *      A chant that says "flame and frost" is *both*, and a spell of either
+ *      school is a fair suggestion — that is why this takes the whole spread
+ *      rather than the single winning element. Weak mentions still count, just
+ *      less.
  *
- * `hint` is the element the chant is currently pointing at, which the caller
- * gets from the same analyser the HUD uses.
+ *   2. **The keywords themselves.** If a word of the chant appears in a spell's
+ *      own name ("cutter" → Wind Cutter, "storm" → Firestorm) that is the
+ *      strongest signal there is short of typing the whole name.
+ *
+ * A single `hint` element is still accepted, because that is what the analyser
+ * used to hand over; it is folded into the same weighting so an older caller
+ * behaves like a chant that named one element strongly.
+ *
+ * Ranking, in the order it is applied:
+ *
+ *   1. the spell the chant is already naming is excluded — you do not need to be
+ *      told to cast what you are casting
+ *   2. a spell whose name is being typed, in full or in part, comes first
+ *   3. then spells by how strongly their schools are named in the chant
+ *   4. then mastery, so the column favours the school you already practise
+ *   5. then cost, so the list is never empty and never absurd
+ *
+ * @param {string} text the chant so far
+ * @param {object[]} spells every castable spell known to the player
+ * @param {object} [opts]
+ * @param {string|null} [opts.hint] legacy single-element hint
+ * @param {Record<string, number>} [opts.elementScores] per-element weights from
+ *   the analyser; this is the main signal
+ * @param {string[]} [opts.keywords] the significant words of the chant, so a
+ *   suggestion can say *why* it was offered
+ * @param {(element: string) => number} [opts.masteryOf]
+ * @param {number} [opts.limit]
  */
-export function recommendSpells(text, spells, { hint = null, masteryOf = () => 0, limit = 3 } = {}) {
+export function recommendSpells(
+  text,
+  spells,
+  { hint = null, elementScores = null, keywords = [], masteryOf = () => 0, limit = 3 } = {},
+) {
   if (!Array.isArray(spells) || !spells.length) return [];
   /*
-   * Nothing typed, nothing to advise. The column is a coach, not a spellbook: it
-   * should answer what you are reaching for, never open with three arbitrary
-   * spells that happen to be cheap.
+   * Nothing typed, nothing to advise. The column should answer what you are
+   * reaching for, never open with three arbitrary spells that happen to be
+   * cheap.
    */
-  if (!String(text || '').trim()) return [];
-  const flat = String(text || '').toLowerCase();
+  const raw = String(text || '');
+  if (!raw.trim()) return [];
+
+  const flat = raw.toLowerCase();
   const named = namedSpellIn(text, spells);
+
+  /*
+   * Normalise the element signal.
+   *
+   * `elementScores` from the analyser is unbounded (it is a sum of word
+   * weights), so it is divided by its own maximum. That makes "the chant's
+   * strongest element" worth 1.0 and a passing mention worth its true fraction
+   * of that — a single word of frost in a chant about flame is a weak nudge
+   * rather than a tie.
+   */
+  const scores = { ...(elementScores || {}) };
+  if (hint) {
+    // A legacy hint is treated as a strong mention unless the scores already
+    // say more.
+    scores[hint] = Math.max(scores[hint] || 0, 1);
+  }
+  let topScore = 0;
+  for (const v of Object.values(scores)) if (v > topScore) topScore = v;
+  const elementWeight = (element) => (topScore > 0 ? (scores[element] || 0) / topScore : 0);
+
+  /*
+   * The chant's own words, as a set. A spell name sharing one of these is a
+   * much stronger match than sharing a school, so they score high.
+   */
+  const wordSet = new Set(
+    (keywords && keywords.length ? keywords : flat.split(/[^a-z]+/))
+      .map((w) => String(w).toLowerCase())
+      .filter((w) => w.length > 2),
+  );
 
   const scored = spells.map((spell) => {
     let score = 0;
     const reasons = [];
+    const matchedKeywords = [];
 
-    if (named && named.spell.id === spell.id) {
+    /*
+     * A spell named outright is excluded from the list entirely (see below), but
+     * it must still not leak its keywords into the ranking — "fireball" would
+     * otherwise make every other "*ball" spell look like a match. `isNamed`
+     * records that and the keyword loop skips it.
+     */
+    const isNamed = Boolean(named && named.spell.id === spell.id);
+
+    /*
+     * Generic nouns are not keywords.
+     *
+     * "ball", "throw", "cutter", "heal" — every basic spell carries one, so
+     * matching on them means typing any spell's name suggests all the others.
+     * They are still real signals when the *chant* leads with them ("cutter"
+     * alone → Wind Cutter), which the fallback below handles; they just must not
+     * be what breaks a tie between unrelated spells.
+     */
+    if (isNamed) {
       score += 1000;
       reasons.push('named in your chant');
     }
 
-    // A partial name match ("wind" while typing "wind cutter").
-    const firstWord = spell.name.toLowerCase().split(' ')[0];
-    if (firstWord.length > 3 && flat.includes(firstWord) && !(named && named.spell.id === spell.id)) {
-      score += 260;
-      reasons.push('name matches what you are typing');
+    /*
+     * Keyword overlap with the spell's own name.
+     *
+     * "wind" → Wind Cutter; "cutter" → Wind Cutter; "storm" → Firestorm. Each
+     * shared word of three letters or more counts, and a word that is the whole
+     * first word of the name counts more than one buried later ("Fire" in
+     * "Firestorm" is a better match than "Storm" in "Firestorm" only because it
+     * leads — both are real signals, so the gap is small).
+     */
+    const nameWords = spell.name.toLowerCase().split(/[^a-z]+/).filter((w) => w.length > 2);
+
+    /*
+     * A named spell's own name words are already in the chant, so they would
+     * match trivially and tell us nothing. Its *aliases* are different: a player
+     * who types "cutter" has named Wind Cutter using a word that is nowhere in
+     * its title, and that alias is the reason the spell is castable — so it is
+     * also the reason the column should be able to answer.
+     */
+    const aliasWords = (spell.aliases || [])
+      .flatMap((a) => String(a).toLowerCase().split(/[^a-z]+/))
+      .filter((w) => w.length > 2);
+
+    const ownWords = new Set(isNamed ? aliasWords : [...nameWords, ...aliasWords]);
+
+    for (const nw of ownWords) {
+      if (GENERIC_NAME_WORDS.has(nw)) {
+        /*
+         * A generic word only counts when it is the *whole* chant — that is the
+         * player reaching for the spell by its distinctive half. "cutter" on its
+         * own is a real request for Wind Cutter; "ball" inside a longer chant
+         * about fire is not a request for Water Ball.
+         */
+        /*
+         * Compare against the whole chant, not the keyword set: `wordSet` is the
+         * analyser's significant words, and a lone "cutter" may already be the
+         * named spell (Wind Cutter), so it never reaches here as a keyword.
+         */
+        const bare = flat.replace(/[^a-z]/g, ' ').trim().replace(/\s+/g, ' ');
+        if (bare === nw) {
+          score += 120;
+          matchedKeywords.push(nw);
+        }
+        continue;
+      }
+      if (wordSet.has(nw)) {
+        const lead = nameWords[0] === nw;
+        score += lead ? 150 : 95;
+        matchedKeywords.push(nw);
+      } else if (nw.length > 3 && flat.includes(nw)) {
+        // A partial word being typed: "windcu" still points at Wind Cutter.
+        score += 55;
+        matchedKeywords.push(nw);
+      }
+    }
+    if (matchedKeywords.length && !isNamed) {
+      /*
+       * Say what was matched in the player's terms. "matches 'fire'" is
+       * unhelpful when the spell is called Fireball — of course it does. The
+       * reason is only worth showing when the shared word is *not* the obvious
+       * one, so a name-word match falls back to the school wording instead.
+       */
+      const obvious = nameWords[0] === matchedKeywords[0];
+      if (obvious) {
+        reasons.push('name fits your words');
+      } else {
+        reasons.push(`“${matchedKeywords[0]}” is in its name`);
+      }
     }
 
-    if (hint && spell.schools && spell.schools.includes(hint)) {
-      score += 120;
-      reasons.push(`${(ELEMENT_INFO[hint]?.name || hint).toLowerCase()} school`);
+    /*
+     * School weight, summed across *every* school the spell belongs to, so a
+     * fusion is suggested by either of its halves. This is what makes an
+     * elemental chant surface that element's spells even when no name overlaps.
+     */
+    let schoolWeight = 0;
+    let bestSchool = null;
+    for (const school of spell.schools || []) {
+      const w = elementWeight(school);
+      if (w > 0) {
+        schoolWeight += w;
+        if (!bestSchool || w > elementWeight(bestSchool)) bestSchool = school;
+      }
+    }
+    if (schoolWeight > 0) {
+      score += schoolWeight * 130;
+      if (!matchedKeywords.length) {
+        const label = ELEMENT_INFO[bestSchool]?.name || bestSchool;
+        reasons.push(`${label.toLowerCase()} school`);
+      }
     }
 
     const mastery = Math.max(0, ...(spell.schools || []).map((s) => masteryOf(s) || 0));
     if (mastery > 0) {
       score += mastery * 14;
-      reasons.push(`mastery ${mastery}`);
+      if (!reasons.length) reasons.push(`mastery ${mastery}`);
     }
 
     // Bound but never practised still beats nothing; cheaper spells are more
     // likely to be castable right now, which is the point of a suggestion.
     score += Math.max(0, 30 - spell.mana);
 
-    return { spell, score, reasons };
+    return { spell, score, reasons, matchedKeywords };
   });
 
-  scored.sort((a, b) => b.score - a.score || a.spell.name.localeCompare(b.spell.name));
-  if (named) {
-    // Whatever else happens, never suggest the spell that is already being cast.
-    return scored.filter((r) => r.spell.id !== named.spell.id).slice(0, limit);
-  }
-  return scored.slice(0, limit);
+  /*
+   * Only offer what the typed words actually point at.
+   *
+   * Without this filter the list always contains three spells, and on a blank
+   * or off-topic chant they are just the cheapest ones — which is exactly the
+   * "arbitrary spells dressed as advice" the column is meant to avoid. A spell
+   * qualifies if any keyword overlapped or any of its schools was named.
+   */
+  /*
+   * Exclude the spell being named *before* ranking, not after.
+   *
+   * Doing it the other way round was a real bug: the named spell scored 1000,
+   * sorted to the top, then got filtered out — and because the slice had already
+   * happened, the list came back one short and filled with the cheapest filler.
+   * Typing "burning fireball" offered Water Ball.
+   *
+   * The five *starting* spells are the exception: they are castable from the
+   * very first minute, so naming one is exactly when a player most needs to be
+   * reminded the others exist. The test is an explicit flag rather than
+   * `tier === 'basic'`, because tree nodes use "basic" as an ordinary tier word
+   * and a node called "Air Gust" is not one of the starting kit.
+   */
+  const namedIsStartingKit = Boolean(named && named.spell.startingKit);
+  const candidates = named && !namedIsStartingKit
+    ? scored.filter((r) => r.spell.id !== named.spell.id)
+    : scored;
+
+  let relevant = candidates.filter(
+    (r) => r.matchedKeywords.length > 0 || r.reasons.some((why) => why.endsWith('school')),
+  );
+
+  /*
+   * If the chant already names a spell, offer its neighbours instead of nothing.
+   *
+   * "rock throw" is a complete, castable spell — excluding it is right, but
+   * returning an empty column for someone who has just named a spell reads as
+   * the coach having given up. Anything sharing a school with what they named is
+   * a fair next suggestion.
+   */
+  /*
+   * A chant that names a spell is a complete spell, so the named one is excluded
+   * and the interesting question is what else those words point at. With only
+   * the five basics bound, "rock throw" and "heal me" name the *only* spell of
+   * their school — so there is nothing to say, and an empty column is honest.
+   *
+   * What is not acceptable is the column going blank while the player is still
+   * typing, which reads as the coach having given up. So the last resort is a
+   * single hint rather than a list: if the words point at a school we know of,
+   * say so, and leave the casting to them.
+   */
+  if (!relevant.length) return [];
+
+
+  /*
+   * A named basic is useful to show, but it is the least useful thing to show
+   * *first* — the player can already read the name they typed. It is pushed
+   * behind everything else and only appears if the column would otherwise be
+   * short.
+   */
+  relevant.sort((a, b) => {
+    if (namedIsStartingKit && named) {
+      const aNamed = a.spell.id === named.spell.id;
+      const bNamed = b.spell.id === named.spell.id;
+      if (aNamed !== bNamed) return aNamed ? 1 : -1;
+    }
+    return b.score - a.score || a.spell.name.localeCompare(b.spell.name);
+  });
+  return relevant.slice(0, limit);
 }
 
 export { SCHOOL_ORDER };

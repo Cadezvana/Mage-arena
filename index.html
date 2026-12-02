@@ -95,33 +95,20 @@
               because reading the words is how you learn them. Guard is the one
               exception and keeps its F key, so it is the only card with a key.
             -->
-            <div id="basic-bar" aria-label="Basic spells — chant these by name">
-              <div class="bs" data-basic="fireball" title="Chant: fireball">
-                <span class="bs-glyph">△</span>
-                <span class="bs-name">Fireball</span>
-              </div>
-              <div class="bs" data-basic="waterball" title="Chant: water ball">
-                <span class="bs-glyph">▽</span>
-                <span class="bs-name">Water Ball</span>
-              </div>
-              <div class="bs" data-basic="rockthrow" title="Chant: rock throw">
-                <span class="bs-glyph">◆</span>
-                <span class="bs-name">Rock Throw</span>
-              </div>
-              <div class="bs" data-basic="windcutter" title="Chant: wind cutter">
-                <span class="bs-glyph">≋</span>
-                <span class="bs-name">Wind Cutter</span>
-              </div>
-              <div class="bs" data-basic="heal" title="Chant: heal">
-                <span class="bs-glyph">✚</span>
-                <span class="bs-name">Heal</span>
-              </div>
-              <div class="bs bs-guard" data-basic="shield" title="Hold F to raise the guard">
-                <span class="bs-key">F</span>
-                <span class="bs-glyph">⬡</span>
-                <span class="bs-name">Guard</span>
-              </div>
-            </div>
+            <!--
+              The starting kit used to sit here as a row of six cards.
+
+              It is gone deliberately: a strip of named spells on screen turns a
+              game about *naming* things into one about reading a menu, and it
+              made the composer's suggestions feel redundant. The five basics are
+              still castable exactly as before — by saying them (see
+              `basicForChant` in src/basics.js) — and the composer now offers
+              them while you type. Nothing about them was on the bar that the
+              chant path needs.
+
+              Guard keeps its own readout, because it is the one control that is
+              *held* rather than spoken. See #guard-chip.
+            -->
 
             <div id="spell-belt" aria-label="Spell slots">
               <div class="slot" data-slot="0">

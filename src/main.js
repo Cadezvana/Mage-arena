@@ -158,20 +158,87 @@ hud.setAdvisor(adviseSpells);
 function adviseSpells(text) {
   const raw = String(text || '');
   if (!raw.trim()) return [];
-  const hint = analyzeChant(raw);
-  const list = recommendSpells(raw, spellbook, {
-    hint: hint.element && hint.element !== 'arcane' ? hint.element : null,
+
+  /*
+   * One analysis, three outputs.
+   *
+   * The same `analyzeChant` call that drives the sigil also gives the suggestion
+   * column its elements *and* its keywords, so the advice can never disagree
+   * with what the HUD says the chant is. `elementScores` is every element the
+   * words mention, not just the winner: "flame and frost" is genuinely both, and
+   * offering only fire spells to someone who typed both would be wrong.
+   */
+  const analysis = analyzeChant(raw);
+  const elementScores = analysis.elementScores || {};
+
+  /*
+   * The significant words, deduped, in the order they were typed.
+   *
+   * "Foreign" words are included when they are the alias of a real spell.
+   * `analyzeChant` has no idea what spells exist, so a word like "cutter" — the
+   * alias that makes Wind Cutter castable — is classed as foreign vocabulary.
+   * Dropping it left the column unable to answer the one word a player is most
+   * likely to type first.
+   */
+  const aliases = new Set();
+  for (const sp of BASIC_SPELLS) for (const w of sp.words) aliases.add(w.toLowerCase());
+  for (const sp of spellbook) for (const w of [sp.name.toLowerCase(), ...(sp.aliases || [])]) aliases.add(w.toLowerCase());
+
+  const keywords = [];
+  const seen = new Set();
+  for (const token of analysis.tokens || []) {
+    if (!token.word) continue;
+    const isStop = token.type === 'stop';
+    const isForeign = token.type === 'foreign';
+    // Keep a foreign word only if it names a spell outright.
+    if (isStop || (isForeign && !aliases.has(token.word))) continue;
+    if (token.word.length < 3 || seen.has(token.word)) continue;
+    seen.add(token.word);
+    keywords.push(token.word);
+  }
+
+  const basics = BASIC_SPELLS.map((sp) => ({
+    id: sp.id,
+    name: sp.name,
+    element: sp.element,
+    schools: [sp.element],
+    mana: sp.mana,
+    delivery: sp.kind,
+    tier: 'basic',
+    /*
+     * Marks this as one of the five the player starts with, as opposed to a tree
+     * node that merely happens to use "basic" as its tier word. The suggester
+     * treats the starting kit differently: it will name one back to you.
+     */
+    startingKit: true,
+    aliases: sp.words.filter((w) => w !== sp.name.toLowerCase()),
+  }));
+
+  /*
+   * The basics are always candidates.
+   *
+   * That is the whole point of removing their bar: they are still there, and the
+   * composer is now the only place their names appear — so a player who has
+   * bound nothing yet still sees what they can say. Tree spells are added on top
+   * once they exist.
+   */
+  const list = recommendSpells(raw, [...basics, ...spellbook], {
+    elementScores,
+    keywords,
+    hint: analysis.element && analysis.element !== 'arcane' ? analysis.element : null,
     masteryOf: (el) => progression.masteryOf(el),
     limit: 3,
   });
-  return list.map(({ spell, reasons }) => {
+
+  return list.map(({ spell, reasons, matchedKeywords }) => {
     const info = ELEMENT_INFO[spell.element] || ELEMENT_INFO.arcane;
     return {
       name: spell.name,
       glyph: info.glyph,
       color: info.css,
-      shape: DELIVERY_LABEL[spell.delivery] || '',
+      shape: DELIVERY_LABEL[spell.delivery] || DELIVERY_LABEL[spell.kind] || '',
       why: reasons.length ? reasons[0] : `${spell.mana} mana`,
+      matched: matchedKeywords || [],
     };
   });
 }
@@ -1314,7 +1381,6 @@ function castBasic(spell, { quiet = false, strength = null } = {}) {
   }
 
   state.basicCooldowns[spell.id] = now + spell.cooldown;
-  hud.pulseBasic(spell.id);
 
   // ------------------------------------------------------------ healing
   if (spell.kind === 'regen') {
@@ -1942,17 +2008,13 @@ function animate() {
   // Keep the guard readout in step with the physical key.
   if (hud.setGuarding) hud.setGuarding(shieldUp);
 
-  // Cooldown readouts for the basic kit. Cheap DOM writes only when a value
-  // actually changes, so this is safe at any frame rate.
-  const basicStates = {};
-  for (const spell of BASIC_SPELLS) {
-    const readyAt = state.basicCooldowns[spell.id] || 0;
-    const left = readyAt - state.time;
-    if (left > 0) {
-      basicStates[spell.id] = { cooling: true, ratio: left / spell.cooldown };
-    }
-  }
-  hud.renderBasics(basicStates, shieldUp);
+  /*
+   * There is no basic-spell bar to repaint any more.
+   *
+   * The cooldowns themselves still exist — `state.basicCooldowns` is what the
+   * cast path checks — they simply have nowhere to be drawn. The guard readout
+   * is handled above by `hud.setGuarding`, which drives the docked chip.
+   */
 
   /*
    * Incoming swings. Every hit passes through the guard multiplier, so the

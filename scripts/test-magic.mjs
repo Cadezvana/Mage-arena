@@ -1440,11 +1440,30 @@ test('suggestions lead with the element the chant is leaning toward', () => {
 test('mastery breaks ties toward the school you play', () => {
   const air = spellFromNode(TREE.__index.nodes.get('air-gust'));
   const fire = spellFromNode(TREE.__index.nodes.get('fire-spark'));
-  const picked = recommendSpells('something vague', [air, fire], {
+  /*
+   * The chant has to point somewhere for mastery to break anything.
+   *
+   * This used to pass "something vague" and expect an answer, which only worked
+   * while the column ranked *every* spell and showed the top three regardless of
+   * what was typed. Suggestions are now driven by the elements and keywords of
+   * the chant, so a chant that names neither gets an empty column — the case
+   * below covers that. What this test is really about is the tie-break, and both
+   * of these spells need to be candidates for a tie to exist.
+   */
+  const picked = recommendSpells('a wind of fire', [air, fire], {
     hint: null,
+    elementScores: { air: 1, fire: 1 },
+    keywords: ['wind', 'fire'],
     masteryOf: (el) => (el === 'fire' ? 7 : 0),
   });
-  assert.equal(picked[0].spell.id, 'fire-spark');
+  assert.equal(picked[0].spell.id, 'fire-spark', 'the school you play wins the tie');
+});
+
+test('a chant that names no element and no keyword suggests nothing', () => {
+  const air = spellFromNode(TREE.__index.nodes.get('air-gust'));
+  const fire = spellFromNode(TREE.__index.nodes.get('fire-spark'));
+  const picked = recommendSpells('something vague', [air, fire], { hint: null });
+  assert.equal(picked.length, 0, 'off-topic words must not produce filler suggestions');
 });
 
 test('a named spell is not also suggested back to the player', () => {
@@ -1458,6 +1477,93 @@ test('an empty chant suggests nothing at all', () => {
   const air = spellFromNode(TREE.__index.nodes.get('air-gust'));
   assert.equal(recommendSpells('', [air]).length, 0);
   assert.equal(recommendSpells('   ', [air]).length, 0);
+});
+
+/*
+ * The starting kit, shaped the way main.js hands it to the suggester. These
+ * tests are about what a player with a fresh save actually sees, and five basics
+ * are all they have.
+ */
+const STARTER = BASIC_SPELLS.map((sp) => ({
+  id: sp.id,
+  name: sp.name,
+  element: sp.element,
+  // `schools` is what the ranker iterates; `element` is what schoolsOf() reads.
+  schools: [sp.element],
+  mana: sp.mana,
+  tier: 'basic',
+  startingKit: true,
+  aliases: sp.words.filter((w) => w !== sp.name.toLowerCase()),
+}));
+
+const suggest = (text, spells = STARTER) => {
+  const analysis = analyzeChant(text);
+  const keywords = [];
+  const seen = new Set();
+  for (const t of analysis.tokens || []) {
+    if (!t.word || t.type === 'stop') continue;
+    if (t.word.length < 3 || seen.has(t.word)) continue;
+    seen.add(t.word);
+    keywords.push(t.word);
+  }
+  return recommendSpells(text, spells, {
+    hint: analysis.element !== 'arcane' ? analysis.element : null,
+    elementScores: analysis.elementScores,
+    keywords,
+  });
+};
+
+test('a typed element suggests that school and nothing else', () => {
+  for (const [chant, school] of [
+    ['fire', 'fire'],
+    ['frost', 'water'],
+    ['wind', 'air'],
+  ]) {
+    const picked = suggest(chant);
+    assert.ok(picked.length > 0, `"${chant}" should suggest something`);
+    assert.equal(schoolsOf(picked[0].spell)[0], school, `"${chant}" leads with ${school}`);
+  }
+});
+
+test('a typed keyword finds the spell that word belongs to', () => {
+  // "cutter" appears nowhere in the spell's school words, so only a keyword
+  // match can produce it. It is an alias the player can chant on its own.
+  const picked = suggest('cutter');
+  assert.equal(picked[0].spell.name, 'Wind Cutter', 'the alias names its spell');
+});
+
+test('two elements in one chant are both represented', () => {
+  const names = suggest('fire and ice').map((p) => p.spell.name);
+  assert.ok(names.includes('Fireball'), 'fire half');
+  assert.ok(names.includes('Water Ball'), 'water half');
+});
+
+test('naming a starting spell still leaves the rest of the kit visible', () => {
+  /*
+   * The bar that used to list these is gone, so the column is now the only place
+   * their names appear. Naming one must not empty it — that is exactly when a
+   * player is looking for the others.
+   */
+  for (const chant of ['rock throw', 'heal me', 'burning fireball']) {
+    const picked = suggest(chant);
+    assert.ok(picked.length > 0, `"${chant}" should still offer something`);
+    assert.ok(picked.length <= 3, 'never more than three');
+  }
+});
+
+test('the named starting spell is shown last, not first', () => {
+  // You can already read the name you typed; lead with something new.
+  const picked = suggest('rock throw');
+  assert.equal(picked[picked.length - 1].spell.name, 'Rock Throw', 'named spell sits behind the rest');
+});
+
+test('a chanted basic is castable even though no bar lists it', () => {
+  for (const spell of BASIC_SPELLS) {
+    assert.ok(basicForChant(spell.name.toLowerCase()), `${spell.name} by name`);
+    for (const alias of spell.words) {
+      assert.ok(basicForChant(alias), `${spell.name} by "${alias}"`);
+    }
+  }
 });
 
 test('at most three spells are ever suggested', () => {
