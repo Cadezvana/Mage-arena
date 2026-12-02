@@ -156,6 +156,13 @@ export const SPELL_EFFECTS = {
   // The chant's own wording can add effects on top; see `effectsFor`.
 };
 
+/**
+ * Spells that mend rather than harm, and must never pick up a school's
+ * signature on the way through `effectsFor`. A light-school heal applying `sear`
+ * to the person it just healed would be the sort of bug that reads as a joke.
+ */
+const BENIGN_SPELLS = new Set(['heal', 'mending', 'renewal']);
+
 /** Words in a spell's name that imply an effect, whatever its school. */
 const NAME_EFFECTS = [
   [/bleed|cut|slash|claw|razor|edge|blade/i, 'bleed'],
@@ -168,15 +175,41 @@ const NAME_EFFECTS = [
 ];
 
 /**
+ * The signature effect of each school.
+ *
+ * Used as the *last* resort, when neither the spell id nor the title says
+ * anything. Every one of the 261 abilities in the tree has an element, so this
+ * is what stops a fire ultimate from landing as pure damage with no trace of
+ * fire on it: the school always leaves something behind.
+ *
+ * These are the same seven effects the status system already ships, in the
+ * school whose flavour they match. A fusion takes the effect of its first
+ * element, which keeps a two-school ability from inflicting everything at once.
+ */
+export const SCHOOL_EFFECTS = {
+  fire: 'burn',
+  water: 'chill',
+  earth: 'drag',
+  air: 'bleed',
+  light: 'sear',
+  dark: 'wither',
+};
+
+/**
  * What a given spell should inflict.
  *
- * Three sources, in priority order: an explicit spell id, a word in the title,
- * and finally the school's default. The school default is deliberately *not*
- * "every fire spell burns" — that would make a fire spell's identity purely its
- * element and every fire cast identical. Only a spell that names fire burns;
- * a red bolt from a chant of "heat" does not.
+ * Four sources, in priority order: an explicit spell id, every word in the
+ * title, a cutting delivery, and finally the school's signature effect. The
+ * title wins over the school so a fire spell called "Cinder Choke" still burns
+ * rather than being flattened back to its element.
+ *
+ * The school default used to be omitted on the theory that element-as-identity
+ * made every fire cast identical. In practice it meant 192 of the 261 abilities
+ * inflicted nothing at all — the tree advertises burn, chill and bleed on
+ * almost every entry and most of them could not deliver it. The element is now
+ * the floor, not the ceiling.
  */
-export function effectsFor({ spellId, title, element, delivery } = {}) {
+export function effectsFor({ spellId, title, element, elements, pair, tiers, delivery } = {}) {
   const out = new Set();
   if (spellId && SPELL_EFFECTS[spellId]) {
     for (const id of SPELL_EFFECTS[spellId]) out.add(id);
@@ -187,7 +220,36 @@ export function effectsFor({ spellId, title, element, delivery } = {}) {
   }
   // A cutting delivery implies a wound even when the name is silent.
   if (delivery === 'slash' && (element === 'air' || element === 'dark')) out.add('bleed');
+  /*
+   * The floor: the school's signature, so nothing lands inert.
+   *
+   * A fusion has no single element — it is a pair or a triple — so it takes the
+   * signature of its first school only. Applying all of them would make a
+   * two-element ability inflict four effects at once, which is not what "fire
+   * and water" should feel like.
+   */
+  if (BENIGN_SPELLS.has(spellId)) return [...out];
+  const list = resolveElements({ element, elements, pair, tiers });
+  const school = SCHOOL_EFFECTS[list[0]];
+  if (school) out.add(school);
   return [...out];
+}
+
+/**
+ * Work out which schools an ability belongs to.
+ *
+ * Five shapes exist across the tree and only one of them is called `element`:
+ * a single-school ability has `element`, a fusion has `pair` as "fire+water", a
+ * triple has `tiers` as an array, a bare pair has `elements`, and a caller may
+ * pass any of them. Normalising here means every ability resolves to at least
+ * one school and no caller has to know which shape it is holding.
+ */
+export function resolveElements({ element, elements, pair, tiers } = {}) {
+  if (Array.isArray(elements) && elements.length) return elements.filter(Boolean);
+  if (element) return [element];
+  if (typeof pair === 'string' && pair) return pair.split('+').filter(Boolean);
+  if (Array.isArray(tiers) && tiers.length) return tiers.filter(Boolean);
+  return [];
 }
 
 /**

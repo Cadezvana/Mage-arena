@@ -211,12 +211,51 @@ export function createAccounts({ storage = null, adminName = 'MonochromeButterfl
     /**
      * Is the active profile the admin?
      *
-     * Compared on the normalised name so casing and stray spaces do not lock the
-     * owner out of their own account.
+     * Two ways to be the owner, and both are deliberate:
+     *
+     *   the name   the profile is called `MonochromeButterfly`, which is how the
+     *              owner's own device has always worked
+     *   the code   this profile typed the owner code on the title screen, which
+     *              is the only way to unlock commands while playing under any
+     *              other name
+     *
+     * The flag is stored on the profile, so unlocking survives a reload and the
+     * code only has to be typed once.
      */
     isAdmin() {
       const a = accounts.active;
-      return Boolean(a && normalize(a.name) === normalize(adminName));
+      if (!a) return false;
+      if (a.owner === true) return true;
+      return normalize(a.name) === normalize(adminName);
+    },
+
+    /**
+     * Unlock the owner powers on the active profile.
+     *
+     * Compared case-insensitively and with whitespace trimmed, because a code is
+     * typed by a person: "MonochromeButterfly " with a trailing space is the same
+     * code, and refusing it would read as the code being wrong.
+     *
+     * @returns {{ ok: boolean, reason?: string }}
+     */
+    unlockOwner(code) {
+      const a = accounts.active;
+      if (!a) return { ok: false, reason: 'no-profile' };
+      if (String(code || '').trim().toLowerCase() !== normalize(adminName)) {
+        return { ok: false, reason: 'wrong-code' };
+      }
+      a.owner = true;
+      writeRegistry(storage, registry);
+      return { ok: true };
+    },
+
+    /** Drop the owner flag without touching saves or the name. */
+    revokeOwner() {
+      const a = accounts.active;
+      if (!a) return false;
+      a.owner = false;
+      writeRegistry(storage, registry);
+      return true;
     },
 
     /**

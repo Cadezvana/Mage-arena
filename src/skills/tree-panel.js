@@ -188,8 +188,19 @@ export function createAbilityPanel({ progression, index, colorOf, onChange }) {
       return;
     }
 
-    // ---- description -------------------------------------------------------
+    /*
+     * ---- description ------------------------------------------------------
+     *
+     * Two fields, and the panel used to show only the first. `desc` is flavour —
+     * what the spell looks like — and `combat` is the one that tells you what it
+     * actually does: range, whether it is a bolt or a ground burst, what the
+     * splash does, how the status lands. Showing flavour alone is why every
+     * ability read as a broad one-liner.
+     *
+     * The flavour stays, set quieter, above the mechanical line.
+     */
     if (node.desc) pop.append(el('p', 'ab-desc', node.desc));
+    if (node.combat) pop.append(el('p', 'ab-combat', node.combat));
 
     // ---- base stats --------------------------------------------------------
     const rows = statRows(node);

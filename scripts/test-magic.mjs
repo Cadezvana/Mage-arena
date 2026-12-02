@@ -44,7 +44,7 @@ import {
   SUMMON_SLOTS,
 } from '../src/wardrobe.js';
 import { regenStep, REGEN_PER_SECOND, REGEN_DELAY, MAX_HEALTH } from '../src/hud.js';
-import { chantStrength, keywordMultiplier, countLines, powerWordsIn } from '../src/chant-power.js';
+import { chantStrength, keywordMultiplier, countLines, powerWordsIn, BARE_CHANT } from '../src/chant-power.js';
 import { spellFromNode, namedSpellIn, boundSpells, recommendSpells, deliveryOf, DELIVERY, spellNameMatches, partialSpellName, schoolsOf } from '../src/spellbook.js';
 import { substanceOf, SUBSTANCES } from '../src/substance.js';
 import { blockedAt, blockedAtHeight, segmentHit, COVER } from '../src/cover.js';
@@ -465,7 +465,8 @@ test('a filed heal carries its heal amount, not just a zero damage', () => {
   // showed a blank zero and the amount was lost between chant and recall.
   const heal = BASIC_SPELLS.find((sp) => sp.id === 'heal');
   const bare = slotEntry(basicAnalysis(heal, { strength: chantStrength('heal', { named: true }) }));
-  assert.equal(bare.healTotal, 15, 'bare heal files at half');
+  // A bare heal files at BARE_CHANT of its 30 total, rounded.
+  assert.equal(bare.healTotal, Math.round(30 * BARE_CHANT), 'bare heal files at the bare-chant rate');
   assert.equal(bare.damage, 0, 'and still carries no damage');
 
   const full = slotEntry(
@@ -479,7 +480,7 @@ test('a filed damage spell carries no phantom heal', () => {
   const fireball = BASIC_SPELLS.find((sp) => sp.id === 'fireball');
   const card = slotEntry(basicAnalysis(fireball, { strength: chantStrength('fireball', { named: true }) }));
   assert.equal(card.healTotal, 0);
-  assert.equal(card.damage, 17);
+  assert.equal(card.damage, Math.round(34 * BARE_CHANT), 'a bare fireball files at the bare-chant rate');
 });
 
 test('slotEntry refuses the arcane placeholder', () => {
@@ -805,7 +806,7 @@ section('Chant strength: bare names, lines and words of power');
 test('a bare spell name is exactly half strength', () => {
   for (const name of ['fireball', 'Fireball', 'water ball', 'rock throw', 'wind cutter', 'heal']) {
     const r = chantStrength(name, { named: true });
-    assert.equal(r.multiplier, 0.5, `${name} should be a half-strength bare name`);
+    assert.equal(r.multiplier, BARE_CHANT, `${name} should be a bare-chant name`);
     assert.equal(r.bare, true);
   }
 });
@@ -888,20 +889,24 @@ test('repeating a name does not buy extra strength', () => {
   // and collect the full-line base for saying one word three times.
   const once = chantStrength('flame').multiplier;
   const thrice = chantStrength('flame flame flame').multiplier;
-  assert.equal(once, 0.5, 'one word is half');
+  assert.equal(once, BARE_CHANT, 'one word pays the bare-chant rate');
   assert.ok(thrice < 1, `saying it three times must not reach a full line (${thrice})`);
 });
 
 test('a bare name is exactly half, and a keyword multiplies that half', () => {
   // Items 2 and 4 of the brief: bare name = half base damage, one line = full,
   // and keywords multiply on top of whichever base the chant earned.
-  assert.equal(chantStrength('fireball').multiplier, 0.5);
+  assert.equal(chantStrength('fireball').multiplier, BARE_CHANT);
   assert.equal(chantStrength('I call the fireball forth').multiplier, 1);
 
   const namedWithKeyword = chantStrength('burning fireball');
   assert.equal(namedWithKeyword.bare, true, 'two words is still a name, not a line');
   assert.equal(namedWithKeyword.words, 1);
-  assert.equal(namedWithKeyword.multiplier, 0.6, 'half base, times the keyword');
+  assert.equal(
+    namedWithKeyword.multiplier,
+    Math.round(BARE_CHANT * 1.2 * 1000) / 1000,
+    'bare base, times the keyword',
+  );
 
   const lineWithKeyword = chantStrength('I call the burning fireball forth');
   assert.equal(lineWithKeyword.multiplier, 1.2, 'full base, times the keyword');
@@ -947,7 +952,7 @@ test('a whole line beats a bare name, for every basic spell', () => {
     const name = spell.words[0];
     const bare = chantStrength(name, { named: true });
     const line = chantStrength(`I call the ${name} forth`, { named: true });
-    assert.equal(bare.multiplier, 0.5);
+    assert.equal(bare.multiplier, BARE_CHANT);
     assert.ok(line.multiplier >= 1, `${spell.id}: ${line.multiplier}`);
   }
 });
@@ -973,7 +978,7 @@ test('healing obeys the same curve as damage', () => {
   const heal = basicById('heal');
   const bare = basicAnalysis(heal, { strength: chantStrength('heal', { named: true }) });
   const whole = basicAnalysis(heal, { strength: chantStrength('I call the heal forth', { named: true }) });
-  assert.equal(bare.healTotal, 15, 'a bare heal is half of 30');
+  assert.equal(bare.healTotal, Math.round(30 * BARE_CHANT), 'a bare heal pays the bare-chant rate');
   assert.equal(whole.healTotal, 30);
 });
 

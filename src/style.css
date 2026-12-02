@@ -2104,6 +2104,58 @@ body.summoning {
 
 /* ============================ ACCOUNT GATE ============================ */
 
+/*
+ * The owner code sits below the name field and is deliberately quieter than it:
+ * the name is the thing everyone uses, this is a key only one person has. Same
+ * width, no left accent bar, and a field that masks what is typed so the code
+ * does not sit on screen in plain text.
+ */
+.owner-gate {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 2px 0 10px;
+  padding: 11px 16px;
+  max-width: 380px;
+  border-radius: 2px;
+  border: 1px solid rgba(214, 186, 128, 0.12);
+  background: rgba(6, 12, 20, 0.32);
+}
+
+.owner-gate .acct-label {
+  color: rgba(226, 214, 186, 0.42);
+}
+
+.owner-gate .acct-input {
+  font-size: 13px;
+  padding: 6px 10px;
+  border-color: rgba(214, 186, 128, 0.2);
+}
+
+.owner-gate .acct-button {
+  padding: 6px 12px;
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  background: rgba(232, 205, 148, 0.08);
+  border-color: rgba(214, 186, 128, 0.26);
+  color: rgba(232, 205, 148, 0.8);
+}
+
+.owner-gate .acct-note {
+  font-size: 9px;
+  color: rgba(214, 202, 180, 0.34);
+}
+
+/* Once unlocked the line stops being an invitation and becomes a receipt. */
+.owner-gate.is-owner {
+  border-color: rgba(232, 205, 148, 0.34);
+  background: rgba(232, 205, 148, 0.05);
+}
+
+.owner-gate.is-owner .acct-note {
+  color: rgba(232, 205, 148, 0.7);
+}
+
 .account-gate {
   display: flex;
   flex-direction: column;
@@ -4955,17 +5007,81 @@ body.chanting-words .chant-breakdown {
 }
 
 /* ------------------------------------------------------------------ foot */
+/*
+ * The status bar.
+ *
+ * It had no styling of its own for the hint — the selector was orphaned by an
+ * edit and left the sentence sitting in the browser's default body font, at body
+ * size, in body colour. Against a panel where every other line is small caps in a
+ * mono face, that read as unstyled text someone forgot to delete.
+ */
 .tree-foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding: 9px 24px;
-  border-top: 1px solid rgba(196, 172, 122, 0.12);
-  background: rgba(0, 0, 0, 0.22);
+  gap: 18px;
+  padding: 11px 24px;
+  border-top: 1px solid rgba(196, 172, 122, 0.14);
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0.3));
+  min-height: 44px;
 }
 
-.tf-hint,
+.tf-hint {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 10px;
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: rgba(214, 202, 180, 0.6);
+  line-height: 1.5;
+}
+
+/* The register name and the point count are the two facts that matter here, so
+   they are set apart from the instructional text rather than buried in it. */
+.tf-hint .tf-tier {
+  color: var(--gold, #e8cd94);
+  font-weight: 600;
+  letter-spacing: 0.16em;
+}
+
+.tf-hint .tf-points {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border: 1px solid rgba(196, 172, 122, 0.34);
+  border-radius: 999px;
+  background: rgba(232, 205, 148, 0.07);
+  color: var(--gold, #e8cd94);
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  white-space: nowrap;
+}
+
+.tf-hint .tf-points b {
+  font-weight: 700;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+
+.tf-hint .tf-points.is-empty {
+  border-color: rgba(196, 172, 122, 0.18);
+  background: transparent;
+  color: rgba(214, 202, 180, 0.45);
+}
+
+.tf-hint .tf-sep {
+  color: rgba(196, 172, 122, 0.35);
+}
+
+.tf-hint .tf-action {
+  color: rgba(214, 202, 180, 0.45);
+}
+
 /* ---------------------------------------------------- character level meter */
 .th-level {
   align-items: flex-end;
@@ -5079,20 +5195,15 @@ body.chanting-words .chant-breakdown {
    * action is pinned to the bottom of the scroll area so it is always in reach;
    * without this it sat just past the fold and looked missing.
    */
-
-
 }
 
 .tf-progress {
   font-family: var(--font-mono);
-  font-size: 8px;
-  letter-spacing: 0.12em;
+  font-size: 9px;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: rgba(214, 202, 180, 0.32);
-}
-
-.tf-progress {
-  color: rgba(232, 205, 148, 0.55);
+  color: rgba(232, 205, 148, 0.5);
+  white-space: nowrap;
 }
 
 /*
@@ -5705,16 +5816,19 @@ body.chanting-words .chant-breakdown {
 .me {
   fill: none;
   stroke: rgba(206, 182, 134, 0.34);
-  vector-effect: none;
   stroke-linecap: round;
   /*
-   * Dash lengths are in world units, and world units shrink as you zoom, so the
-   * dash pattern has to be divided by the camera scale to stay a constant size
-   * on screen. The map publishes that reciprocal once per frame as --k on the
-   * plane; every edge multiplies its own base pattern by it here. Doing it in
-   * CSS means a zoom is one custom-property write instead of 288 inline style
-   * writes, which is the difference between a smooth wheel and a stuttering one.
+   * With non-scaling-stroke the browser strokes *after* the transform, on the
+   * device's own pixel grid, so the line is rasterised at its final size instead
+   * of being magnified by the plane transform.
+   *
+   * Both numbers stay in world units and are divided by the camera scale via
+   * --k: `--w` because that is how the widths are authored, and the dash pairs so
+   * the dash rhythm keeps its proportion against the circles as you zoom. The
+   * difference is *when* the conversion happens — in the stroker rather than in
+   * the transform — and that is the whole fix for the blur.
    */
+  vector-effect: non-scaling-stroke;
   stroke-dasharray: calc(var(--on, 3) * var(--k, 1)) calc(var(--off, 6) * var(--k, 1));
   stroke-width: calc(var(--w, 1.6) * var(--k, 1));
   transition: stroke 0.2s ease;
@@ -5725,7 +5839,7 @@ body.chanting-words .chant-breakdown {
   stroke: rgba(234, 208, 158, 0.5);
   --on: 3.2;
   --off: 6.2;
-  --w: 2;
+  --w: 1.9;
 }
 
 /* The chain outward: the stem. */
@@ -5733,7 +5847,7 @@ body.chanting-words .chant-breakdown {
   stroke: rgba(206, 182, 134, 0.34);
   --on: 2.6;
   --off: 6.6;
-  --w: 1.6;
+  --w: 1.45;
 }
 
 /* Capstones: the payoff, so their connector is denser and warmer. */
@@ -5741,7 +5855,7 @@ body.chanting-words .chant-breakdown {
   stroke: rgba(240, 212, 158, 0.44);
   --on: 2.8;
   --off: 5.8;
-  --w: 1.7;
+  --w: 1.6;
 }
 
 /* Element core to hybrid cluster: the "two schools merging" tether. */
@@ -5749,7 +5863,7 @@ body.chanting-words .chant-breakdown {
   stroke: rgba(236, 208, 156, 0.46);
   --on: 3.4;
   --off: 5.4;
-  --w: 1.9;
+  --w: 1.8;
 }
 
 /* Core to a triple: the furthest reach of the tree. */
@@ -5757,13 +5871,14 @@ body.chanting-words .chant-breakdown {
   stroke: rgba(236, 212, 162, 0.26);
   --on: 2.2;
   --off: 7.4;
-  --w: 1.4;
+  --w: 1.3;
 }
 
 /* A grown branch: you already walked this line. */
 .me.live {
-  /* Width is set inline by the map for the current zoom, so leave it alone. */
+  /* A walked branch reads brighter and a little heavier than an open one. */
   stroke: rgba(252, 236, 186, 0.95);
+  --w: 2.4;
   filter: drop-shadow(0 0 3px rgba(252, 238, 196, 0.5));
 }
 
@@ -6415,10 +6530,26 @@ body.chanting-words .chant-breakdown {
 }
 
 .ab-desc {
-  margin: 0 0 10px;
+  margin: 0 0 8px;
   font-size: 10.5px;
   line-height: 1.55;
-  color: rgba(236, 226, 206, 0.78);
+  color: rgba(236, 226, 206, 0.58);
+  font-style: italic;
+}
+
+/*
+ * The mechanical line: what the spell does, as opposed to how it looks.
+ *
+ * Given its own weight and a rule down the left so it reads as the operative
+ * sentence in the card rather than a second flavour paragraph.
+ */
+.ab-combat {
+  margin: 0 0 12px;
+  padding-left: 9px;
+  border-left: 2px solid rgba(196, 172, 122, 0.4);
+  font-size: 10.5px;
+  line-height: 1.6;
+  color: rgba(240, 232, 216, 0.9);
 }
 
 .ab-stats {

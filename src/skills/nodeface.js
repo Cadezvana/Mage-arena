@@ -132,7 +132,15 @@ export function buildEdge(edge, index) {
   // ruler line, but small enough that long branches do not sweep across the
   // map and cross unrelated circles. Capped in absolute terms so distance does
   // not amplify it.
-  const bowAmount = Math.min(len * 0.055, 3.2) * (index % 2 === 0 ? 1 : -1);
+  /*
+   * The cap is much larger than the old 3.2 world units, and that matters
+   * because edges are now stroked in screen pixels: at the opening ~2.9x zoom a
+   * 3.2-unit bow is 9 screen pixels, which is not enough separation for two
+   * edges leaving the same core in nearly the same direction — they overlap and
+   * read as one broken line. Bowing along the whole chord keeps neighbours apart
+   * at every zoom.
+   */
+  const bowAmount = Math.min(len * 0.075, 7.5) * (index % 2 === 0 ? 1 : -1);
   const mx = (from.x + to.x) / 2 - (dy / len) * bowAmount;
   const my = (from.y + to.y) / 2 + (dx / len) * bowAmount;
 

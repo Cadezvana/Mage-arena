@@ -438,6 +438,9 @@ function makeStatusBearer(target, label) {
       spellId: meta.spellId,
       title: meta.title,
       element: meta.element,
+      elements: meta.elements,
+      pair: meta.pair,
+      tiers: meta.tiers,
       delivery: meta.delivery,
     })) {
       status.apply(id, { source: meta.element || null });
@@ -1556,6 +1559,9 @@ function fireAbility(analysis) {
     const before = dummies.list.map((d) => d.hp);
     const hitCount = spells.strike({
       element: spell.element,
+      // Every school the ability belongs to: a fusion is two or three, and the
+      // status system needs all of them to pick the right signature effect.
+      elements: spell.tiers || spell.elements || (spell.element ? [spell.element] : []),
       delivery: spell.delivery,
       damage,
       origin,
@@ -1563,6 +1569,7 @@ function fireAbility(analysis) {
       radius: spell.radius,
       range: spell.range,
       title: spell.name,
+      spellId: spell.id,
       analysis,
       speed: spell.speed || 34,
     });
@@ -1727,6 +1734,8 @@ function castBasic(spell, { quiet = false, strength = null } = {}) {
   state.lastFiredAnalysis = analysis;
   spells.cast({
     element: spell.element,
+    elements: spell.tiers || spell.elements || (spell.element ? [spell.element] : []),
+    delivery: spell.delivery,
     power: spell.power,
     damage: analysis.damage,
     origin,
@@ -2209,6 +2218,38 @@ const accountGo = document.getElementById('account-go');
 const accountNote = document.getElementById('account-note');
 const accountCurrent = document.getElementById('account-current');
 
+const ownerCodeInput = document.getElementById('owner-code');
+const ownerGoButton = document.getElementById('owner-go');
+const ownerNote = document.getElementById('owner-note');
+
+/**
+ * Unlock the owner code.
+ *
+ * This is the title screen's separate line: the name above it decides whose save
+ * you are on, and this decides whether that save has commands. Keeping them apart
+ * means the owner can play as any name and still have /kick and the full set.
+ */
+function submitOwnerCode() {
+  const raw = ownerCodeInput ? ownerCodeInput.value : '';
+  if (!accounts.active) {
+    if (ownerNote) ownerNote.textContent = 'Pick a name first, then unlock.';
+    return false;
+  }
+  const result = accounts.unlockOwner(raw);
+  if (!result.ok) {
+    if (ownerNote) ownerNote.textContent = 'That code is not the owner code.';
+    if (ownerCodeInput) ownerCodeInput.value = '';
+    audio.deny?.();
+    return false;
+  }
+  if (ownerNote) ownerNote.textContent = 'Owner powers unlocked on this profile.';
+  if (ownerCodeInput) ownerCodeInput.value = '';
+  refreshAccountUi();
+  grantAdminPowers();
+  audio.ui?.();
+  return true;
+}
+
 function refreshAccountUi() {
   const active = accounts.active;
   if (accountCurrent) {
@@ -2218,6 +2259,13 @@ function refreshAccountUi() {
     accountCurrent.classList.toggle('hidden', !active);
   }
   if (accountGate) accountGate.classList.toggle('hidden', Boolean(active));
+  const ownerGate = document.getElementById('owner-gate');
+  if (ownerGate) ownerGate.classList.toggle('is-owner', accounts.isAdmin());
+  if (ownerNote) {
+    ownerNote.textContent = accounts.isAdmin()
+      ? 'Owner powers unlocked · /kick and /ban are live in chat.'
+      : 'Only the arena owner needs this.';
+  }
   if (active) grantAdminPowers();
 }
 
@@ -2258,6 +2306,16 @@ accountNameInput?.addEventListener('keydown', (e) => {
   }
 });
 accountNameInput?.addEventListener('keyup', (e) => e.stopPropagation());
+
+ownerGoButton?.addEventListener('click', submitOwnerCode);
+ownerCodeInput?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    submitOwnerCode();
+  }
+});
+ownerCodeInput?.addEventListener('keyup', (e) => e.stopPropagation());
+
 refreshAccountUi();
 
 document.getElementById('start-button').addEventListener('click', () => {

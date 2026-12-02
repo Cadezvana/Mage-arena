@@ -168,6 +168,68 @@ test('an export carries only the active profile', () => {
 });
 
 // ---------------------------------------------------------------------------
+// The owner code
+// ---------------------------------------------------------------------------
+
+test('the owner code unlocks admin on a profile with an ordinary name', () => {
+  /*
+   * The title screen has a separate line for the code, so the owner can play
+   * under any name and still have commands. Renaming the profile to get admin
+   * would mean losing that profile's saves, which is not a trade anyone wants.
+   */
+  const accounts = createAccounts({ storage: memoryStorage() });
+  accounts.create('Amelia');
+  assert.equal(accounts.isAdmin(), false, 'a normal name is not the owner');
+  assert.deepEqual(accounts.unlockOwner('MonochromeButterfly'), { ok: true });
+  assert.equal(accounts.isAdmin(), true);
+});
+
+test('the owner code is case-insensitive and ignores padding', () => {
+  const accounts = createAccounts({ storage: memoryStorage() });
+  accounts.create('Amelia');
+  assert.equal(accounts.unlockOwner('monochromebutterfly').ok, true);
+  accounts.create('Sam');
+  assert.equal(accounts.unlockOwner('  MONOCHROMEBUTTERFLY ').ok, true);
+});
+
+test('a wrong owner code changes nothing', () => {
+  const accounts = createAccounts({ storage: memoryStorage() });
+  accounts.create('Amelia');
+  const bad = accounts.unlockOwner('MonochromeButterfl');
+  assert.equal(bad.ok, false);
+  assert.equal(bad.reason, 'wrong-code');
+  assert.equal(accounts.isAdmin(), false);
+});
+
+test('the owner code needs a profile to unlock', () => {
+  const accounts = createAccounts({ storage: memoryStorage() });
+  const result = accounts.unlockOwner('MonochromeButterfly');
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'no-profile');
+});
+
+test('an unlocked owner stays unlocked across a reload', () => {
+  const storage = memoryStorage();
+  const first = createAccounts({ storage });
+  first.create('Amelia');
+  first.unlockOwner('MonochromeButterfly');
+  const reopened = createAccounts({ storage });
+  assert.equal(reopened.active.name, 'Amelia');
+  assert.equal(reopened.isAdmin(), true, 'the flag is saved with the profile');
+});
+
+test('unlocking is per profile, not per device', () => {
+  const storage = memoryStorage();
+  const accounts = createAccounts({ storage });
+  accounts.create('Amelia');
+  accounts.unlockOwner('MonochromeButterfly');
+  accounts.create('Sam');
+  assert.equal(accounts.isAdmin(), false, 'a second profile does not inherit the flag');
+  accounts.signIn('Amelia');
+  assert.equal(accounts.isAdmin(), true);
+});
+
+// ---------------------------------------------------------------------------
 // Chat input
 // ---------------------------------------------------------------------------
 

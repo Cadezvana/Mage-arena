@@ -1024,7 +1024,7 @@ export function createSpellSystem(scene, { getTargets } = {}) {
    * @param {string} opts.title
    * @returns {object} the projectile
    */
-  function cast({ element, power, damage, origin, direction, speed, title, analysis, spellId }) {
+  function cast({ element, elements, delivery, power, damage, origin, direction, speed, title, analysis, spellId }) {
     const info = ELEMENT_INFO[element] || ELEMENT_INFO.arcane;
     /*
      * A spell may override its element's visual when its name promises a shape
@@ -1074,6 +1074,11 @@ export function createSpellSystem(scene, { getTargets } = {}) {
        */
       halfWidth: visual.halfWidth || 0,
       spellId: spellId || null,
+      // The schools this spell belongs to, which for a fusion is more than one.
+      // Carried on the projectile so the hit can tell the status system exactly
+      // what landed, rather than guessing from a single element.
+      elements: elements || (element ? [element] : []),
+      delivery: delivery || analysis?.delivery || null,
       life: 0,
       maxLife: 4.2,
       alive: true,
@@ -1643,7 +1648,23 @@ export function createSpellSystem(scene, { getTargets } = {}) {
         const falloff = 1 - Math.min(1, dist / radius) * 0.55;
         const dmg = p.damage * falloff;
         totalDamage += dmg;
-        target.damage(dmg, { element: p.element, direction: p.velocity.clone().normalize() });
+        /*
+         * The full spell identity goes with the damage, not just the element.
+         *
+         * This is the seam the status system reads: `effectsFor` keys on
+         * `spellId`, then the title words, then the school. Passing only
+         * `element` left every projectile anonymous, so a spell that names fire
+         * could not reliably burn and the four hardcoded ids were the only
+         * abilities in the game that left anything behind.
+         */
+        target.damage(dmg, {
+          element: p.element,
+          elements: p.elements || [p.element],
+          spellId: p.spellId,
+          title: p.title,
+          delivery: p.delivery,
+          direction: p.velocity.clone().normalize(),
+        });
         hits.push({ target, damage: dmg });
       }
     }
@@ -1922,6 +1943,7 @@ export function createSpellSystem(scene, { getTargets } = {}) {
    */
   function strike({
     element,
+    elements,
     delivery,
     damage,
     origin,
@@ -1957,6 +1979,8 @@ export function createSpellSystem(scene, { getTargets } = {}) {
       if (!target || !target.alive) return;
       const dealt = Math.round(applyHit(target, amount, {
         element,
+        // The schools, so a fusion in a strike still knows both halves.
+        elements: elements || (element ? [element] : []),
         title,
         spellId,
         delivery,

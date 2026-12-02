@@ -73,13 +73,48 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
     map.setFilter(filterFor(tier));
     paintMap();
     const def = TIERS.find((t) => t.id === tier);
+    if (def) paintHint(def, progression.points);
+  }
+
+  /**
+   * Build the status line.
+   *
+   * This used to be one interpolated sentence in the body font, which read as
+   * unstyled text in a panel where every other label is small mono caps. The
+   * register name and the point count are now separate elements so the count can
+   * sit in a pill and the instruction can recede — what you have to spend is the
+   * only thing down here you actually need to notice.
+   */
+  function paintHint(def, points) {
     const hint = $('#tree-hint');
-    if (hint && def) {
-      hint.textContent =
-        progression.points > 0
-          ? `${def.name} · ${progression.points} point${progression.points === 1 ? '' : 's'} to spend · click any circle`
-          : `${def.name} · no points left — cast spells to earn more`;
+    if (!hint) return;
+    hint.textContent = '';
+    const tierName = document.createElement('span');
+    tierName.className = 'tf-tier';
+    tierName.textContent = def.name;
+    hint.append(tierName);
+
+    const sep = document.createElement('span');
+    sep.className = 'tf-sep';
+    sep.textContent = '·';
+    hint.append(sep);
+
+    const pill = document.createElement('span');
+    pill.className = 'tf-points';
+    if (points > 0) {
+      const n = document.createElement('b');
+      n.textContent = String(points);
+      pill.append(n, document.createTextNode(points === 1 ? 'point to spend' : 'points to spend'));
+    } else {
+      pill.classList.add('is-empty');
+      pill.textContent = 'no points left';
     }
+    hint.append(pill);
+
+    const action = document.createElement('span');
+    action.className = 'tf-action';
+    action.textContent = points > 0 ? 'click any circle' : 'cast spells to earn more';
+    hint.append(action);
   }
 
   function colorOf(node) {
@@ -167,13 +202,7 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
 
   function renderFooter() {
     const def = TIERS.find((t) => t.id === tier) || TIERS[0];
-    const hint = $('#tree-hint');
-    if (hint) {
-      hint.textContent =
-        progression.points > 0
-          ? `${def.name} · ${progression.points} point${progression.points === 1 ? '' : 's'} to spend · click any circle`
-          : `${def.name} · no points left — cast spells to earn more`;
-    }
+    paintHint(def, progression.points);
     const stage = $('#tree-stage');
     if (stage) {
       const found = progression.secretsFound().length;

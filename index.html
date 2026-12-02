@@ -316,6 +316,35 @@
 
                     <p id="account-current" class="acct-current hidden"></p>
 
+                    <!--
+                      The owner code.
+
+                      A separate line from the name on purpose: the name is who
+                      you are and is saved, this is a key you type to unlock
+                      commands on the profile you already have. Typing it here
+                      grants /kick, /ban and the full cosmetic and spell set on
+                      the current account without renaming anyone.
+                    -->
+                    <div id="owner-gate" class="owner-gate">
+                      <label class="acct-label" for="owner-code">Owner code</label>
+                      <div class="acct-row">
+                        <input
+                          id="owner-code"
+                          class="acct-input"
+                          type="password"
+                          maxlength="32"
+                          autocomplete="off"
+                          spellcheck="false"
+                          placeholder="optional"
+                          aria-label="Owner code"
+                        />
+                        <button id="owner-go" class="acct-button">Unlock</button>
+                      </div>
+                      <p id="owner-note" class="acct-note">
+                        Only the arena owner needs this.
+                      </p>
+                    </div>
+
                     <div class="tp-actions">
                       <button id="start-button" class="cast-button">ENTER THE ARENA</button>
                       <button id="train-button" class="quiet-button">Training Yard</button>

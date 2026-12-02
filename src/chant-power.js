@@ -232,6 +232,15 @@ export function lineMultiplier(n) {
  */
 // eslint-disable-next-line no-unused-vars -- `named` is kept for callers that know
 // they named a spell; the scoring itself is purely about the words.
+/**
+ * What a bare chant — one name, no verse — is worth.
+ *
+ * Exported because it is a balance number the tests assert against, and because
+ * a value that appears in a comment, a test and a HUD string should have one
+ * definition.
+ */
+export const BARE_CHANT = 0.62;
+
 export function chantStrength(text, { named = false } = {}) {
   const lines = countLines(text);
   const words = powerWordsIn(text);
@@ -275,7 +284,17 @@ export function chantStrength(text, { named = false } = {}) {
   const uses = powerWordUse(text);
   const keywordWeight = uses.reduce((sum, u) => sum + u.weight, 0);
   const keywordMul = keywordMultiplier(keywordWeight);
-  const base = bare ? 0.5 : lineMultiplier(lines);
+  /*
+   * A bare chant is worth more than it used to be.
+   *
+   * At 0.5 a lone "fireball" did exactly half of its listed damage — 17 instead
+   * of 34 — which made the fastest way to play feel like a punishment and pushed
+   * everyone into writing verse just to reach par. 0.62 keeps the shape of the
+   * rule (speaking a name is still cheaper than composing a line, and one line of
+   * verse still beats a bare name) while making the simple chant a real option
+   * rather than a tax.
+   */
+  const base = bare ? BARE_CHANT : lineMultiplier(lines);
 
   /*
    * The power of a chant is the base it earns for how it is *spoken* (bare name,

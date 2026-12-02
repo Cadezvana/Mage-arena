@@ -225,9 +225,17 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
    * that used to touch 288 <path> elements' inline styles on every wheel tick.
    */
   function applyDashPatterns() {
+    /*
+     * Publish the reciprocal of the camera scale for the dash pattern.
+     *
+     * Dash lengths are a rhythm that has to hold against the circles, so they
+     * stay in world units and are divided by the scale here. Stroke *width* no
+     * longer uses this: `.me` is `vector-effect: non-scaling-stroke`, so width is
+     * applied after the transform at the device's pixel grid. That is the half
+     * that used to come out blurry — a world-width stroke was rasterised small
+     * and then stretched by the plane's transform.
+     */
     plane.style.setProperty('--k', String(1 / scale));
-    // The dash pattern is a length calc, so --k needs a unitless-safe type; see
-    // the .me rule. No further per-edge work happens here.
   }
 
   /**

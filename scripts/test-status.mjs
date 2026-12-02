@@ -21,6 +21,8 @@ import {
   buffsFor,
 } from '../src/status.js';
 
+import { indexTree, TREE } from '../src/skills/index.js';
+
 import {
   COVER,
   PILLARS,
@@ -206,31 +208,58 @@ test('a spell whose name says what it does, does it', () => {
   assert.ok(effectsFor({ title: 'Shadow Bite', element: 'dark' }).includes('wither'));
 });
 
-test('an ordinary bolt of an element does not automatically carry its effect', () => {
+test('the school is the floor: a nameless bolt still leaves its element behind', () => {
   /*
-   * This is the design line: effects follow the *spell*, not the element.
-   * Otherwise every fire spell is the same spell and there is no reason to have
-   * more than one of them.
+   * This reverses an earlier rule.
    *
-   * The names here are chosen to name no effect at all — an earlier version of
-   * this test used "Spark", which is a perfectly good word for a lightning spell
-   * and is correctly matched to `shock`. The test was wrong, not the code.
+   * The old design said effects follow the *spell*, never the element, on the
+   * theory that otherwise every fire spell is the same spell. In practice it
+   * meant 192 of the 261 abilities in the tree inflicted nothing at all — the
+   * codex promises burn, chill and bleed on nearly every entry and most could not
+   * deliver it. The element is now the floor: a spell that names nothing still
+   * leaves its school's signature, and a spell that names something specific gets
+   * that instead (see the next tests).
    */
-  assert.deepEqual(effectsFor({ title: 'Blast', element: 'fire', delivery: 'bolt' }), []);
-  assert.deepEqual(effectsFor({ title: 'Splash', element: 'water', delivery: 'bolt' }), []);
-  assert.deepEqual(effectsFor({ title: 'Boulder', element: 'earth', delivery: 'bolt' }), []);
+  assert.deepEqual(effectsFor({ title: 'Blast', element: 'fire', delivery: 'bolt' }), ['burn']);
+  assert.deepEqual(effectsFor({ title: 'Splash', element: 'water', delivery: 'bolt' }), ['chill']);
+  assert.deepEqual(effectsFor({ title: 'Boulder', element: 'earth', delivery: 'bolt' }), ['drag']);
 });
 
-test('a word that names an effect still matches, whatever the test author hoped', () => {
-  // The flip side, stated explicitly so the rule is pinned in both directions.
-  assert.deepEqual(effectsFor({ title: 'Spark', element: 'fire' }), ['shock']);
+test('a word that names an effect adds to the school, and wins when they differ', () => {
+  // "Spark" names shock, so a fire spell called Spark carries both its element
+  // and the word — the title is additive, not a replacement.
+  assert.deepEqual(effectsFor({ title: 'Spark', element: 'fire' }).sort(), ['burn', 'shock']);
+});
+
+test('a fusion takes the signature of its first school, not all of them', () => {
+  // Three elements applied at once would make a hybrid meaningless.
+  assert.deepEqual(effectsFor({ pair: 'fire+water' }), ['burn']);
+  assert.deepEqual(effectsFor({ tiers: ['earth', 'dark'] }), ['drag']);
+});
+
+test('every ability in the tree inflicts something', () => {
+  /*
+   * The regression this whole change exists to prevent: an ability that lands as
+   * pure damage with no status is an ability whose card lies about it.
+   */
+  for (const node of [...indexTree(TREE).nodes.values()]) {
+    const fx = effectsFor({
+      spellId: node.id,
+      title: node.name,
+      element: node.element,
+      elements: node.elements,
+      pair: node.pair,
+      tiers: node.tiers,
+    });
+    assert.ok(fx.length > 0, `${node.id} (${node.name}) inflicts no status`);
+  }
 });
 
 test('a cutting delivery wounds even when the name is silent', () => {
   assert.ok(effectsFor({ title: 'Rend', element: 'air', delivery: 'slash' }).includes('bleed'));
 });
 
-test('Heal leaves no effect behind', () => {
+test('Heal is the one exception: it has no school signature', () => {
   assert.deepEqual(effectsFor({ spellId: 'heal', title: 'Heal', element: 'light' }), []);
 });
 
