@@ -19,17 +19,26 @@
  */
 import { COSMETICS, DEFAULT_LOOK } from './cosmetics.js';
 
-/** Which surfaces can be summoned for. */
-export const SUMMON_SLOTS = ['hat', 'wand', 'robe'];
+/**
+ * Which surfaces can be summoned for.
+ *
+ * Order is the order they appear in the menu. Each is pulled for on its own:
+ * a hat summon can only ever answer with a hat, so a player chasing the last
+ * wand is not paying for robes.
+ */
+export const SUMMON_SLOTS = ['hat', 'robe', 'wand', 'aura'];
 
 /** Rarity of a cosmetic. Only affects drop odds and how the summon reads. */
-export const RARITIES = ['common', 'rare', 'epic', 'legendary'];
+export const RARITIES = ['common', 'rare', 'epic', 'legendary', 'mythic'];
 
 export const RARITY = {
-  common: { name: 'Common', color: '#c8d4e0', weight: 55, refund: 8 },
-  rare: { name: 'Rare', color: '#7fc4ff', weight: 28, refund: 20 },
+  common: { name: 'Common', color: '#c8d4e0', weight: 52, refund: 8 },
+  rare: { name: 'Rare', color: '#7fc4ff', weight: 27, refund: 20 },
   epic: { name: 'Epic', color: '#c084ff', weight: 13, refund: 45 },
-  legendary: { name: 'Legendary', color: '#ffcf5c', weight: 4, refund: 120 },
+  legendary: { name: 'Legendary', color: '#ffcf5c', weight: 6.5, refund: 120 },
+  // Mythic sits above legendary: rarer than anything else in the pool, and worth
+  // more than a legendary back when it turns out to be one you already have.
+  mythic: { name: 'Mythic', color: '#ff7ab8', weight: 1.5, refund: 260 },
 };
 
 /** Cost of one summon, in Astral Fragments. */
@@ -41,8 +50,11 @@ export const LEVEL_REWARD = 40;
 /** Fragments the player starts with, enough for two summons. */
 export const STARTING_FRAGMENTS = 200;
 
-/** Summons without a legendary before one is guaranteed. */
+/** Summons without a legendary-or-better before one is guaranteed. */
 export const PITY_LIMIT = 30;
+
+/** Rarities that count as "top tier" for the pity clock. */
+const PITY_TIERS = ['legendary', 'mythic'];
 
 /** Every cosmetic that can be summoned, flattened with its slot and rarity. */
 export function summonable() {
@@ -96,11 +108,13 @@ export function pickSummon(slot, { roll = Math.random(), choose = Math.random(),
   let rarity = wanted;
   let pool = poolFor(slot, rarity);
   if (!pool.length) {
-    // Walk down the rarity ladder until something exists for this slot.
-    const order = RARITIES.slice().reverse();
-    const start = order.indexOf('legendary');
-    void start;
-    for (const r of ['legendary', 'epic', 'rare', 'common']) {
+    /*
+     * Walk down the rarity ladder until something exists for this slot, so a
+     * thin pool can never fail to produce. Mythic sits above legendary, so a
+     * forced pity pull tries mythic first: it is the better of the two, and
+     * paying out the rarer one honours the promise rather than undercutting it.
+     */
+    for (const r of ['mythic', 'legendary', 'epic', 'rare', 'common']) {
       pool = poolFor(slot, r);
       if (pool.length) {
         rarity = r;
@@ -123,6 +137,8 @@ function blank() {
     // The look is chosen per slot; the three surfaces are independent.
     wearing: { ...DEFAULT_LOOK },
     pity: 0,
+    // Pity per slot: pulling hats must not spend the clock a wand pull built up.
+    pityBy: {},
     summons: 0,
     // Every feather of a specific item, so duplicates can be counted.
     dupes: {},
@@ -155,6 +171,11 @@ export function createWardrobe({ storage = null, random = Math.random } = {}) {
         }
       }
       if (typeof saved.pity === 'number' && saved.pity >= 0) state.pity = Math.floor(saved.pity);
+      if (saved.pityBy && typeof saved.pityBy === 'object') {
+        for (const [k, v] of Object.entries(saved.pityBy)) {
+          if (SUMMON_SLOTS.includes(k) && typeof v === 'number' && v >= 0) state.pityBy[k] = Math.floor(v);
+        }
+      }
       if (typeof saved.summons === 'number' && saved.summons >= 0) state.summons = Math.floor(saved.summons);
       if (saved.dupes && typeof saved.dupes === 'object') {
         for (const [k, v] of Object.entries(saved.dupes)) {
@@ -220,7 +241,7 @@ export function createWardrobe({ storage = null, random = Math.random } = {}) {
       return { ok: false, reason: 'poor', have: state.fragments, need: SUMMON_COST };
     }
 
-    const pity = state.pity;
+    const pity = state.pityBy[slot] || 0;
     const picked = pickSummon(slot, { roll: random(), choose: random(), pity });
     if (!picked) return { ok: false, reason: 'empty-pool' };
 
@@ -240,9 +261,14 @@ export function createWardrobe({ storage = null, random = Math.random } = {}) {
       state.owned.push(key);
     }
 
-    // Pity climbs on every miss and is spent when it pays out.
-    if (picked.rarity === 'legendary') state.pity = 0;
-    else state.pity += 1;
+    // Pity climbs on every miss and is spent when it pays out. A mythic is a
+    // top-tier answer too, so it clears the clock rather than leaving a player
+    // who just pulled the rarest skin in the game one summon from a guaranteed.
+    if (PITY_TIERS.includes(picked.rarity)) state.pityBy[slot] = 0;
+    else state.pityBy[slot] = (state.pityBy[slot] || 0) + 1;
+    // `pity` stays the headline number for the summary line; the slot clocks are
+    // what the summon screen shows and what actually decides the guarantee.
+    state.pity = Math.max(...SUMMON_SLOTS.map((s2) => state.pityBy[s2] || 0));
 
     persist();
 
@@ -255,7 +281,7 @@ export function createWardrobe({ storage = null, random = Math.random } = {}) {
       refund,
       forced: picked.forced,
       fragments: state.fragments,
-      pity: state.pity,
+      pity: state.pityBy[slot] || 0,
     };
   }
 
@@ -286,6 +312,10 @@ export function createWardrobe({ storage = null, random = Math.random } = {}) {
     },
     get pity() {
       return state.pity;
+    },
+    /** The guarantee clock for one slot, which is the one that matters. */
+    pityFor(slot) {
+      return state.pityBy[slot] || 0;
     },
     get summons() {
       return state.summons;

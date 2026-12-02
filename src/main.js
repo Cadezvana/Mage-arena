@@ -681,6 +681,9 @@ function castBasic(spell, { quiet = false } = {}) {
  */
 function applyLook() {
   const look = resolveLook(settings.get('look') || {});
+  // The aura is part of the resolved look: `resolveLook` has already turned the
+  // chosen id into a shape name and two colours, and character.applyLook picks
+  // it up alongside the hat.
   character.applyLook(look);
   wand.applyLook(look);
   // The circle's resting accent is the sigil colour; a chant still overrides it.
@@ -1109,6 +1112,7 @@ function animate() {
   character.arms.left.group.rotation.z = 0.08 + swing * 0.06;
   character.arms.right.group.rotation.z = -0.08 - swing * 0.06;
   character.group.position.y += Math.abs(Math.sin(walkPhase)) * 0.03 * swing;
+  character.updateAura(state.time);
 
   // World ambience
   for (const u of world.updaters) u(state.time);

@@ -38,6 +38,7 @@ import {
   SUMMON_COST,
   STARTING_FRAGMENTS,
   RARITY,
+  RARITIES,
   PITY_LIMIT,
   LEVEL_REWARD,
   SUMMON_SLOTS,
@@ -631,7 +632,7 @@ section('Cosmetics');
 
 test('there is a cosmetic group for each summonable surface', () => {
   const ids = COSMETIC_GROUPS.map((g) => g.id);
-  assert.deepEqual(ids, ['hat', 'robe', 'wand']);
+  assert.deepEqual(ids, ['hat', 'robe', 'wand', 'aura']);
 });
 
 test('every group offers a real choice, not a single option', () => {
@@ -716,9 +717,12 @@ test('every combination of robe and wand resolves to real colours', () => {
 
 test('cosmetics never touch a gameplay number', () => {
   // The whole promise of the wardrobe: a different outfit is the same mage.
-  // resolveLook returns colours and hat-shape names, and nothing else.
-  const keys = Object.keys(resolveLook({ hat: 'stellar', robe: 'gilded', wand: 'brass' })).sort();
+  // resolveLook returns colours and model names, and nothing else.
+  const keys = Object.keys(resolveLook({ hat: 'stellar', robe: 'gilded', wand: 'brass', aura: 'solar' })).sort();
   assert.deepEqual(keys, [
+    'aura',
+    'auraAccent',
+    'auraColor',
     'binding',
     'hat',
     'hatAccent',
@@ -731,9 +735,10 @@ test('cosmetics never touch a gameplay number', () => {
   ]);
   // And every value is a colour or a shape name — never a number that could be
   // read as damage, mana, health or a cooldown.
-  const look = resolveLook({ hat: 'crown', robe: 'ember', wand: 'frost' });
+  const look = resolveLook({ hat: 'crown', robe: 'ember', wand: 'frost', aura: 'voidwake' });
   assert.equal(typeof look.hat, 'string');
-  for (const key of ['hatColor', 'hatAccent', 'robe', 'robeDark', 'trim', 'wood', 'binding', 'sigil']) {
+  assert.equal(typeof look.aura, 'string');
+  for (const key of ['hatColor', 'hatAccent', 'robe', 'robeDark', 'trim', 'wood', 'binding', 'sigil', 'auraColor', 'auraAccent']) {
     assert.equal(typeof look[key], 'number', `${key} should be a colour`);
   }
 });
@@ -771,10 +776,44 @@ test('a new wardrobe can afford exactly two summons', () => {
   assert.equal(w.fragments, STARTING_FRAGMENTS);
 });
 
-test('there are three summonable surfaces', () => {
-  assert.deepEqual(SUMMON_SLOTS, ['hat', 'wand', 'robe']);
+test('there are four summonable surfaces, each pulled for on its own', () => {
+  assert.deepEqual(SUMMON_SLOTS, ['hat', 'robe', 'wand', 'aura']);
   for (const slot of SUMMON_SLOTS) {
-    assert.ok(summonable().filter((c) => c.slot === slot).length >= 5, `${slot} pool is thin`);
+    assert.ok(summonable().filter((c) => c.slot === slot).length >= 8, `${slot} pool is thin`);
+  }
+  // A pull is slot-locked: the rarity walk and the pool filter both key on the
+  // slot, so no summon can ever answer with something from another category.
+  for (const slot of SUMMON_SLOTS) {
+    for (let i = 0; i < 20; i++) {
+      const r = pickSummon(slot, { roll: i / 20, choose: 0.5, pity: 0 });
+      assert.equal(r.item.slot, slot, `a ${slot} pull produced a ${r.item.slot}`);
+    }
+  }
+});
+
+test('every category has at least ten more skins than the original six', () => {
+  // The round's ask, stated as a floor so it cannot quietly regress.
+  for (const slot of SUMMON_SLOTS) {
+    assert.ok(COSMETICS[slot].length >= 10, `${slot} has only ${COSMETICS[slot].length}`);
+  }
+});
+
+test('every category carries exactly two mythics', () => {
+  for (const slot of SUMMON_SLOTS) {
+    const mythics = COSMETICS[slot].filter((c) => c.rarity === 'mythic');
+    assert.equal(mythics.length, 2, `${slot} has ${mythics.length} mythics`);
+  }
+});
+
+test('every hat is a wizard hat, built from a distinct shape', () => {
+  // The round's other ask. Each hat names a model, and the models are not all
+  // the same one recoloured: the point is that a hat is a silhouette.
+  const models = COSMETICS.hat.map((c) => c.hat);
+  assert.ok(models.every((m) => typeof m === 'string' && m.length), 'every hat names a model');
+  const unique = new Set(models);
+  assert.ok(unique.size >= 12, `only ${unique.size} distinct hat shapes`);
+  for (const c of COSMETICS.hat) {
+    assert.ok(c.hatColor != null, `${c.id} has no colour`);
   }
 });
 
@@ -802,11 +841,18 @@ test('the rarity weights sum to a hundred', () => {
 
 test('rarity rolls land in the right band', () => {
   assert.equal(rollRarity(0), 'common');
-  assert.equal(rollRarity(0.54), 'common');
-  assert.equal(rollRarity(0.56), 'rare');
-  assert.equal(rollRarity(0.84), 'epic');
-  assert.equal(rollRarity(0.97), 'legendary');
-  assert.equal(rollRarity(0.999999), 'legendary');
+  assert.equal(rollRarity(0.51), 'common');
+  assert.equal(rollRarity(0.53), 'rare');
+  assert.equal(rollRarity(0.80), 'epic');
+  assert.equal(rollRarity(0.925), 'legendary');
+  assert.equal(rollRarity(0.99), 'mythic');
+  assert.equal(rollRarity(0.999999), 'mythic');
+});
+
+test('mythic is the rarest tier and sits above legendary', () => {
+  assert.ok(RARITY.mythic.weight < RARITY.legendary.weight);
+  assert.ok(RARITY.mythic.refund > RARITY.legendary.refund);
+  assert.equal(RARITIES[RARITIES.length - 1], 'mythic');
 });
 
 test('a summon costs fragments and yields a skin', () => {
@@ -942,6 +988,66 @@ test('a wardrobe never exposes anything but look data', () => {
   for (const banned of ['damage', 'health', 'mana', 'cooldown', 'bonus', 'multiplier', 'power']) {
     assert.ok(!surface.toLowerCase().includes(banned), `wardrobe exposes ${banned}`);
   }
+});
+
+test('pity is kept per slot, so a hat run does not spend a wand clock', () => {
+  // A deterministic miss: always common, so every pull that is not forced adds
+  // one to that slot's clock and nothing else.
+  const w = rigged([0.0, 0.0]);
+  w.addFragments(1000);
+  w.summon('hat');
+  w.summon('hat');
+  w.summon('wand');
+  assert.equal(w.pityFor('hat'), 2);
+  assert.equal(w.pityFor('wand'), 1);
+  assert.equal(w.pityFor('robe'), 0, 'a slot never pulled for has not moved');
+});
+
+test('a mythic clears the pity clock, because it is a top-tier answer', () => {
+  // Roll mythic, then take the first member of that pool.
+  const w = rigged([0.999, 0]);
+  w.addFragments(3000);
+  const r = w.summon('hat');
+  assert.equal(r.rarity, 'mythic');
+  assert.equal(w.pityFor('hat'), 0, 'pulling a mythic must not leave the clock running');
+});
+
+test('the pity guarantee pays out the rarest thing the slot has', () => {
+  // With the clock one short of its limit, a forced pull cannot lose.
+  const r = pickSummon('hat', { roll: 0.0, choose: 0, pity: PITY_LIMIT - 1 });
+  assert.equal(r.forced, true);
+  assert.ok(['legendary', 'mythic'].includes(r.rarity), `forced pull gave ${r.rarity}`);
+});
+
+test('every slot starts with an aura, and none is a buff', () => {
+  const w = rigged([0.5]);
+  assert.ok(w.wearing.aura, 'the mage must have an aura slot on first launch');
+  assert.ok(w.owns(w.wearing.aura, 'aura'));
+  // 'none' is a real, owned aura: a mage may choose to wear nothing.
+  assert.ok(COSMETICS.aura.some((a) => a.id === 'none'));
+});
+
+test('an aura is worn and applied exactly like any other slot', () => {
+  const w = rigged([0.999, 0]);
+  w.addFragments(3000);
+  const r = w.summon('aura');
+  assert.equal(r.ok, true);
+  assert.equal(r.slot, 'aura');
+  const worn = w.wear('aura', r.item.id);
+  assert.equal(worn.ok, true);
+  assert.equal(w.wearing.aura, r.item.id);
+  // And it resolves to a shape name plus two colours, never a number the game
+  // could read as anything but paint.
+  const look = resolveLook({ aura: r.item.id });
+  assert.equal(typeof look.aura, 'string');
+  assert.equal(typeof look.auraColor, 'number');
+  assert.equal(typeof look.auraAccent, 'number');
+});
+
+test('every aura names a distinct ring pattern', () => {
+  const models = COSMETICS.aura.map((a) => a.aura);
+  assert.ok(models.every((m) => typeof m === 'string' && m.length), 'every aura names a shape');
+  assert.ok(new Set(models).size >= models.length - 1, 'auras should not all share one shape');
 });
 
 // ------------------------------------------------------------------ regen

@@ -490,9 +490,9 @@ body.typing #held-chip {
 
 .cos-pick {
   display: flex;
-  gap: 8px;
+  gap: 7px;
   width: 100%;
-  max-width: 640px;
+  max-width: 760px;
 }
 
 .cos-pickbtn {
@@ -543,9 +543,9 @@ body.typing #held-chip {
 /* The odds, as four equal columns so the rarities read as a ladder. */
 .cos-odds {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   width: 100%;
-  max-width: 640px;
+  max-width: 760px;
   border: 1px solid rgba(196, 172, 122, 0.14);
   background: rgba(255, 255, 255, 0.015);
 }
@@ -582,7 +582,7 @@ body.typing #held-chip {
   justify-content: center;
   gap: 12px;
   width: 100%;
-  max-width: 640px;
+  max-width: 760px;
   padding: 20px 18px;
   background: linear-gradient(180deg, rgba(255, 207, 92, 0.16), rgba(255, 207, 92, 0.06));
   border: 1px solid rgba(255, 207, 92, 0.55);
@@ -633,7 +633,7 @@ body.typing #held-chip {
 
 .cos-note-block {
   margin: 0;
-  max-width: 640px;
+  max-width: 760px;
   padding-top: 16px;
   border-top: 1px solid rgba(196, 172, 122, 0.12);
   font-size: 10px;
@@ -651,7 +651,7 @@ body.typing #held-chip {
  */
 .cos-pool {
   width: 100%;
-  max-width: 880px;
+  max-width: 980px;
   margin-top: 8px;
   padding-top: 22px;
   border-top: 1px solid rgba(196, 172, 122, 0.14);
@@ -684,8 +684,8 @@ body.typing #held-chip {
 
 .cos-pool-cols {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 26px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 22px;
 }
 
 .cos-pool-col {
@@ -794,6 +794,148 @@ body.typing #held-chip {
   }
 }
 
+/* ---------------------------------------------------------- character tab */
+/*
+ * The turntable. A tall stage on the left holding the live render, and the
+ * wardrobe tray beside it — the whole point is to change something and see it
+ * change, so the chips have to be reachable without scrolling away from the mage.
+ */
+.cos-char {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 360px);
+  gap: 30px;
+  align-items: stretch;
+  min-height: 100%;
+}
+
+.cos-char-stage {
+  position: relative;
+  /* Fills the column the body is already scrolling, so the mage is the page
+     rather than a picture pinned to the top of it. */
+  min-height: clamp(340px, calc(100vh - 300px), 780px);
+  border: 1px solid rgba(196, 172, 122, 0.16);
+  background:
+    radial-gradient(ellipse at 50% 34%, rgba(255, 214, 140, 0.09) 0%, transparent 62%),
+    radial-gradient(ellipse at 50% 100%, rgba(0, 0, 0, 0.5) 0%, transparent 70%),
+    rgba(0, 0, 0, 0.24);
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+}
+
+.cos-char-stage:active {
+  cursor: grabbing;
+}
+
+.charview-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  /* The canvas is sized in device pixels by the renderer; CSS is what fills the
+     stage, so a resize never leaves a letterboxed strip. */
+  position: absolute;
+  inset: 0;
+}
+
+.cos-char-hint,
+.cos-char-reset {
+  position: absolute;
+  z-index: 2;
+  font-family: var(--font-mono);
+  font-size: 7px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: rgba(214, 202, 180, 0.42);
+  pointer-events: none;
+}
+
+.cos-char-hint {
+  left: 12px;
+  bottom: 11px;
+  margin: 0;
+}
+
+.cos-char-reset {
+  right: 10px;
+  bottom: 9px;
+  padding: 5px 9px;
+  background: none;
+  border: 1px solid rgba(196, 172, 122, 0.22);
+  border-radius: 1px;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: color 0.18s ease, border-color 0.18s ease;
+}
+
+.cos-char-reset:hover {
+  color: #ffe6a3;
+  border-color: rgba(232, 205, 148, 0.6);
+}
+
+.cos-char-tray {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding-top: 2px;
+}
+
+.cos-char-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cos-char-row-label {
+  font-family: var(--font-mono);
+  font-size: 7.5px;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: rgba(232, 205, 148, 0.6);
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(196, 172, 122, 0.12);
+}
+
+.cos-char-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cos-char-chip {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  background: rgba(255, 255, 255, 0.02);
+  border: 1px solid rgba(196, 172, 122, 0.18);
+  border-radius: 1px;
+  cursor: pointer;
+  transition: border-color 0.18s ease, background 0.18s ease, transform 0.14s ease;
+}
+
+.cos-char-chip:hover {
+  border-color: rgba(232, 205, 148, 0.5);
+  background: rgba(232, 205, 148, 0.06);
+  transform: translateY(-1px);
+}
+
+.cos-char-chip.active {
+  border-color: rgba(255, 207, 92, 0.9);
+  background: rgba(255, 207, 92, 0.12);
+  box-shadow: 0 0 18px rgba(255, 207, 92, 0.16);
+}
+
+@media (max-width: 980px) {
+  .cos-char {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 22px;
+  }
+  .cos-char-stage {
+    min-height: clamp(280px, 42vh, 460px);
+  }
+}
+
 /* --------------------------------------------------------- inventory tab */
 /*
  * The inventory as three columns — one per slot — so the whole collection is
@@ -801,7 +943,7 @@ body.typing #held-chip {
  */
 .cos-inv {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 0;
   align-items: start;
 }
@@ -927,10 +1069,39 @@ body.typing #held-chip {
 }
 
 /* Narrow screens: the three shelves stack rather than squeeze. */
+@media (max-width: 1080px) {
+  .cos-inv {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 22px 0;
+  }
+  .cos-inv-group:nth-child(3) {
+    padding-left: 0;
+  }
+  .cos-inv-group:nth-child(3),
+  .cos-inv-group:nth-child(4) {
+    border-left: none;
+    padding-top: 18px;
+    border-top: 1px solid rgba(196, 172, 122, 0.12);
+  }
+  .cos-pool-cols {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px 22px;
+  }
+}
+
 @media (max-width: 780px) {
   .cos-inv {
     grid-template-columns: 1fr;
     gap: 24px;
+  }
+  .cos-inv-group:nth-child(3) {
+    padding-left: 26px;
+  }
+  .cos-inv-group:nth-child(4) {
+    padding-left: 26px;
+  }
+  .cos-pool-cols {
+    grid-template-columns: 1fr;
   }
   .cos-inv-group,
   .cos-inv-group:first-child,
