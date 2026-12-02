@@ -76,32 +76,34 @@
           -->
           <div id="bottom-stack">
             <!--
-              The basic kit: five spells every mage knows from the first second
-              of the game, with no points spent. Keys are shown on the cards so
-              the whole kit is learnable by looking at it once.
+              The starting kit, shown as a reminder of what can be spoken rather
+              than as buttons. There are no hotkeys for these — each one is cast
+              by naming it in a chant. The cards still carry the spell names,
+              because reading the words is how you learn them. Guard is the one
+              exception and keeps its F key, so it is the only card with a key.
             -->
-            <div id="basic-bar" aria-label="Basic spells">
-              <div class="bs" data-basic="fireball">
-                <span class="bs-key">Q</span>
+            <div id="basic-bar" aria-label="Basic spells — chant these by name">
+              <div class="bs" data-basic="fireball" title="Chant: fireball">
                 <span class="bs-glyph">△</span>
                 <span class="bs-name">Fireball</span>
               </div>
-              <div class="bs" data-basic="waterball">
-                <span class="bs-key">E</span>
+              <div class="bs" data-basic="waterball" title="Chant: water ball">
                 <span class="bs-glyph">▽</span>
                 <span class="bs-name">Water Ball</span>
               </div>
-              <div class="bs" data-basic="windcutter">
-                <span class="bs-key">R</span>
+              <div class="bs" data-basic="rockthrow" title="Chant: rock throw">
+                <span class="bs-glyph">◆</span>
+                <span class="bs-name">Rock Throw</span>
+              </div>
+              <div class="bs" data-basic="windcutter" title="Chant: wind cutter">
                 <span class="bs-glyph">≋</span>
                 <span class="bs-name">Wind Cutter</span>
               </div>
-              <div class="bs" data-basic="heal">
-                <span class="bs-key">C</span>
+              <div class="bs" data-basic="heal" title="Chant: heal">
                 <span class="bs-glyph">✚</span>
                 <span class="bs-name">Heal</span>
               </div>
-              <div class="bs bs-guard" data-basic="shield">
+              <div class="bs bs-guard" data-basic="shield" title="Hold F to raise the guard">
                 <span class="bs-key">F</span>
                 <span class="bs-glyph">⬡</span>
                 <span class="bs-name">Guard</span>
@@ -136,13 +138,9 @@
             </div>
 
             <div id="hint-bar">
-              <span class="key">Shift</span> chant
+              <span class="key">Shift</span> chant <span class="dim">· name a spell</span>
               <span class="sep">|</span>
               <span class="key">LMB</span> cast
-              <span class="sep">|</span>
-              <span class="key">Q</span><span class="key">E</span><span class="key">R</span> spells
-              <span class="sep">|</span>
-              <span class="key">C</span> heal
               <span class="sep">|</span>
               <span class="key">F</span> guard
               <span class="sep">|</span>
@@ -196,7 +194,7 @@
                 autocomplete="off"
                 autocapitalize="off"
                 rows="2"
-                placeholder="I call the ancient flame…"
+                placeholder="I call the ancient flame… or simply: fireball"
               ></textarea>
             </div>
 

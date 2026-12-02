@@ -549,6 +549,46 @@ test('a finished regeneration is inert', () => {
   assert.equal(stepRegen(r, 1), 0);
 });
 
+test('every basic spell is reachable by chanting its own name', () => {
+  // This is the only way to cast a basic spell, so the rule that must hold is
+  // that each spell's own name selects exactly that spell.
+  for (const spell of BASIC_SPELLS) {
+    if (spell.id === 'heal') continue; // covered below and by the heal tests
+    const picked = basicForChant(spell.name);
+    assert.ok(picked, `${spell.name} is not chantable by its own name`);
+    assert.equal(picked.id, spell.id, `${spell.name} resolved to ${picked.id}`);
+  }
+});
+
+test('chanting a basic name inside a sentence still selects it', () => {
+  const sentences = [
+    ['I cast fireball at the dummy', 'fireball'],
+    ['let a water ball fly', 'waterball'],
+    ['rock throw, now', 'rockthrow'],
+    ['send a wind cutter across the field', 'windcutter'],
+    ['please heal me', 'heal'],
+  ];
+  for (const [text, id] of sentences) {
+    const picked = basicForChant(text);
+    assert.ok(picked, `"${text}" matched nothing`);
+    assert.equal(picked.id, id, `"${text}" matched ${picked.id}`);
+  }
+});
+
+test('the spell words are cases and punctuation insensitive', () => {
+  assert.equal(basicForChant('FIREBALL!').id, 'fireball');
+  assert.equal(basicForChant('Rock  Throw.').id, 'rockthrow');
+  assert.equal(basicForChant('wind-cutter').id, 'windcutter');
+});
+
+test('a chant with no spell name selects no basic spell', () => {
+  // Free-form chants must fall through to the elemental analyser rather than
+  // being mistaken for a named spell.
+  for (const text of ['I call the ancient flame', 'let the sea rise', 'a storm gathers']) {
+    assert.equal(basicForChant(text), null, text);
+  }
+});
+
 // ---------------------------------------------------------------- the guard
 section('The shield');
 

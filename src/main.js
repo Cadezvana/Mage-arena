@@ -395,7 +395,7 @@ function fireHeldSpell() {
     // Gentle feedback: no spell ready.
     magicCircle.burst(0.4);
     audio.deny();
-    hud.toast('No spell held — hold Shift to chant', 'warn', 1300);
+    hud.toast('Nothing held — hold Shift and name a spell', 'warn', 1400);
     state.castCooldown = 0.3;
     return;
   }
@@ -653,13 +653,6 @@ function castBasic(spell, { quiet = false } = {}) {
   return true;
 }
 
-/** The three bolted basics, on Q / E / R. */
-const BASIC_KEYS = {
-  KeyQ: 'fireball',
-  KeyE: 'waterball',
-  KeyR: 'windcutter',
-};
-
 // ---------------------------------------------------------------------------
 // Settings
 // ---------------------------------------------------------------------------
@@ -770,31 +763,23 @@ window.addEventListener('keydown', (e) => {
   }
 
   /*
-   * The basic kit. Guarded while composing so these letters can still be typed
-   * into a chant ("quiet fire" must contain a q), and guarded while paused.
+   * The guard is the only basic ability on a key.
    *
-   *   F  raise the guard (held, not tapped)
-   *   Q  Fireball   E  Water Ball   R  Wind Cutter
-   *   C  Heal
+   * The five basic spells are deliberately *not* bound to hotkeys: casting one
+   * means speaking its name in a chant, which is the whole premise of the game.
+   * A row of one-press buttons would let a player skip the chant entirely and
+   * never learn the words, so the only way to throw a Fireball is to say
+   * "fireball". Guard stays on F because it is held rather than aimed, and
+   * holding a key to raise a shield is not the same act as casting.
+   *
+   * Guarded while composing and while paused, so the key cannot be stolen from
+   * a chant in progress.
    */
   if (!hud.typing && state.started && !state.paused) {
     if (e.code === 'KeyF') {
       e.preventDefault();
       state.shieldHeld = true;
       return;
-    }
-    if (!e.repeat) {
-      const basicId = BASIC_KEYS[e.code];
-      if (basicId) {
-        e.preventDefault();
-        castBasic(BASIC_SPELLS.find((sp) => sp.id === basicId));
-        return;
-      }
-      if (e.code === 'KeyC') {
-        e.preventDefault();
-        castBasic(BASIC_SPELLS.find((sp) => sp.id === 'heal'));
-        return;
-      }
     }
   }
 
@@ -965,7 +950,7 @@ function startGame() {
   player.reset(new THREE.Vector3(0, 0, 10.5), Math.PI);
   requestLock();
   hud.setLockHint(true, 'Click to look around');
-  hud.toast('Hold Shift and speak your chant', 'info', 3200);
+  hud.toast('Hold Shift, then name a spell — try "fireball"', 'info', 3600);
 }
 
 function togglePause(paused) {
