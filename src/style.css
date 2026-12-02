@@ -1557,10 +1557,13 @@ body.chanting-words .chant-breakdown {
 
 /* ------------------------------------------------------------------ body */
 .map-body {
+  /*
+   * One column: the ability card floats inside the map rather than occupying a
+   * column of its own, so the map always gets the entire body width.
+   */
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 290px;
+  grid-template-columns: minmax(0, 1fr);
   min-height: 0;
-  /* Without this the nowrap lane chips widen the whole grid past the shell. */
   min-width: 0;
   overflow: hidden;
 }
@@ -2189,12 +2192,7 @@ body.chanting-words .chant-breakdown {
 }
 
 /* ---------------------------------------------------------------- detail */
-.tree-detail {
-  border-left: 1px solid rgba(196, 172, 122, 0.12);
-  padding: 18px 18px 22px;
-  overflow-y: auto;
-  scrollbar-width: thin;
-}
+
 
 .dt-empty {
   margin: 0;
@@ -2434,13 +2432,69 @@ body.chanting-words .chant-breakdown {
   color: var(--gold, #e8cd94);
 }
 
-/* ------------------------------------------------ compact sheet (narrow) */
+/* =========================== ABILITY POPUP ============================= */
 /*
- * The sheet carries the same content as the side panel on a third of the height,
- * so it tightens the typography rather than truncating anything: the point of the
- * panel is that a tapped circle tells you everything and lets you spend.
+ * A card that floats over the map, anchored beside the circle you clicked. It is
+ * absolutely positioned inside .tree-map, so its left/top are set in JS from the
+ * clicked circle's map coordinates. Empty means closed, which is why there is no
+ * "hidden" class to keep in sync.
+ */
+.tree-detail.popup {
+  position: absolute;
+  z-index: 6;
+  width: 300px;
+  max-height: calc(100% - 24px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding: 16px 18px 18px;
+  border: 1px solid rgba(196, 172, 122, 0.28);
+  border-radius: 3px;
+  background: linear-gradient(180deg, rgba(24, 20, 15, 0.985), rgba(13, 11, 8, 0.995));
+  box-shadow:
+    0 22px 48px rgba(0, 0, 0, 0.62),
+    0 0 0 1px rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(232, 205, 148, 0.12);
+  backdrop-filter: blur(10px);
+  animation: popup-in 0.16s ease-out;
+}
+
+/* An empty panel is a closed panel. */
+.tree-detail.popup:empty {
+  display: none;
+}
+
+@keyframes popup-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tree-detail.popup {
+    animation: none;
+  }
+}
+
+/* ------------------------------------------------------- popup (narrow) */
+/*
+ * On a small window the popup cannot hug its circle without covering the map, so
+ * it docks to the bottom edge and keeps a compact type scale. The unlock button
+ * stays visible because that is the whole point of opening it.
  */
 @media (max-width: 1080px) {
+  .tree-detail.popup {
+    left: 12px !important;
+    top: auto !important;
+    bottom: 12px;
+    right: 12px;
+    width: auto;
+    max-height: min(46vh, 320px);
+  }
   .tree-detail .dt-desc {
     margin-bottom: 9px;
     font-size: 10px;
@@ -2453,29 +2507,27 @@ body.chanting-words .chant-breakdown {
     margin-bottom: 9px;
     padding: 7px 9px;
   }
-  .tree-detail .dt-stats dt {
-    flex: 0 0 auto;
-  }
+  .tree-detail .dt-stats dt,
   .tree-detail .dt-stats dd {
     flex: 0 0 auto;
-    margin-right: 4px;
   }
   .tree-detail .dt-req {
     margin-bottom: 9px;
   }
-  .tree-detail .tree-bind {
-    padding: 9px;
-  }
   /*
-   * Keep the action reachable without hunting for it. The sheet's own padding is
-   * cancelled into the sticky offset so the button never floats over the text
-   * above it; a matching bottom padding leaves it air to sit in.
+   * Docked to the bottom edge, the card must still let you spend a point. The
+   * action is pinned to the bottom of the scroll area so it is always in reach;
+   * without this it sat just past the fold and looked missing.
    */
   .tree-detail .tree-bind {
     position: sticky;
-    bottom: -14px;
-    margin-top: 4px;
+    bottom: 0;
+    padding: 11px;
     background: #16120d;
+    box-shadow: 0 -10px 18px rgba(10, 8, 6, 0.9);
+  }
+  .tree-detail .dt-req {
+    padding-bottom: 2px;
   }
 }
 
@@ -2506,24 +2558,10 @@ body.chanting-words .chant-breakdown {
 @media (max-width: 1080px) {
   .map-body {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) auto;
   }
-  .tree-detail {
-    position: relative;
-    z-index: 3;
-    border-left: 0;
-    border-top: 1px solid rgba(196, 172, 122, 0.2);
-    background: linear-gradient(180deg, rgba(18, 15, 11, 0.99), rgba(11, 9, 7, 1));
-    box-shadow: 0 -18px 34px rgba(0, 0, 0, 0.55);
-    /* Deliberately short: the sheet must never starve the map it sits on. */
-    max-height: min(34vh, 240px);
-    padding: 12px 16px 14px;
-    scrollbar-width: thin;
-  }
+  
   /* Nothing selected: no sheet, and the map keeps the whole body. */
-  .tree-detail:empty {
-    display: none;
-  }
+  
 }
 
 /* =========================== LOCK HINT ================================ */
@@ -3527,9 +3565,7 @@ body.chanting-words .chant-breakdown {
     grid-template-columns: minmax(0, 1fr);
   }
   /* The sheet keeps working here; it just gets the whole width. */
-  .tree-detail {
-    max-height: min(38vh, 250px);
-  }
+  
   .map-legend {
     max-width: 100%;
   }

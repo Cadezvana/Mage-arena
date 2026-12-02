@@ -75,6 +75,7 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
   const world = layoutWorld(TREE, displayNames);
 
   let selectedId = null;
+  let anchorNode = null;
   let open = false;
 
   const isOpen = () => open;
@@ -117,7 +118,9 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
        * Jumping straight to an arbitrary ability hid the school behind a random
        * spell and made the six cores feel like decoration.
        */
-      selectedId = node.kind === 'core' ? node.id : node.id;
+      selectedId = node.id;
+      // Where the circle is on screen decides where the card sits beside it.
+      anchorNode = node;
       renderDetail();
       paintMap();
     },
@@ -210,6 +213,31 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
       paintMap();
     });
     detail.append(action);
+    placePopup(core);
+  }
+
+  /**
+   * Put the popup beside the circle it describes: to the right when there is
+   * room, otherwise to the left, and always inside the map. Clamping is what
+   * keeps a circle near an edge from pushing the card off-screen.
+   */
+  function placePopup(node) {
+    if (!node || !map?.screenOf) return;
+    const hostRect = host.getBoundingClientRect();
+    const pos = map.screenOf(node);
+    const gap = Math.max(pos.r + 14, 26);
+    const width = detail.offsetWidth || 300;
+    const height = detail.offsetHeight || 260;
+
+    let left = pos.x + gap;
+    if (left + width > hostRect.width - 10) left = pos.x - gap - width;
+    left = Math.max(10, Math.min(left, hostRect.width - width - 10));
+
+    let top = pos.y - height * 0.28;
+    top = Math.max(10, Math.min(top, hostRect.height - height - 10));
+
+    detail.style.left = `${Math.round(left)}px`;
+    detail.style.top = `${Math.round(top)}px`;
   }
 
   function renderDetail() {
@@ -217,9 +245,8 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
     // The sheet scrolls, so a new selection must start at its head.
     detail.scrollTop = 0;
     if (!selectedId) {
-      detail.append(
-        el('p', 'dt-empty', 'Select a circle to see its full contract, prerequisites and cost.'),
-      );
+      // Nothing selected means the card is closed — not an empty card with an
+      // instruction in it. CSS hides an empty popup, so leave it empty.
       return;
     }
     // Cores are layout landmarks, not ability records: they are not in the
@@ -229,6 +256,7 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
 
     if (node.kind === 'core') {
       renderCoreDetail(node);
+      placePopup(node);
       return;
     }
 
@@ -244,6 +272,7 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
     shut.setAttribute('aria-label', 'Clear selection');
     shut.addEventListener('click', () => {
       selectedId = null;
+      anchorNode = null;
       renderDetail();
       paintMap();
     });
@@ -376,23 +405,16 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
     if (xpBarEl) xpBarEl.style.width = `${Math.round(lp.ratio * 100)}%`;
   }
 
-  /** Pick the first affordable node so the panel is never empty on open. */
-  function autoSelect() {
-    if (selectedId) return;
-    for (const n of world.nodes) {
-      if (n.kind === 'core') continue;
-      if (progression.checkUnlock(n.id).ok) {
-        selectedId = n.id;
-        return;
-      }
-    }
-    for (const n of world.nodes) {
-      if (n.kind !== 'core' && progression.isUnlocked(n.id)) {
-        selectedId = n.id;
-        return;
-      }
-    }
-  }
+  /**
+   * Deliberately does nothing.
+   *
+   * There used to be an auto-select here that pre-filled the panel with the first
+   * affordable ability. That made the panel already-open and already-populated
+   * before you touched anything, so clicking a circle only swapped text in a
+   * sidebar you were not looking at — it read as "clicking does nothing". The
+   * popup now opens only from a click, and only for the circle you clicked.
+   */
+  function autoSelect() {}
 
   function render() {
     autoSelect();

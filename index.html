@@ -269,7 +269,12 @@
 
                   <div class="tree-body map-body">
                     <section class="tree-map" id="tree-canvas" aria-label="The elemental skill tree"></section>
-                    <aside class="tree-detail" id="tree-detail"></aside>
+                    <!--
+                      The ability panel is a popup card that floats over the map,
+                      anchored near the circle you clicked. It is empty (and
+                      therefore hidden) until something is selected.
+                    -->
+                    <aside class="tree-detail popup" id="tree-detail"></aside>
                   </div>
 
                   <footer class="tree-foot">

@@ -588,6 +588,10 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
     zoomOut: () => zoomAtCentre(1 / 1.35),
     zoomPercent,
     nudge,
+    /** Screen position of a world-space point relative to the map element. */
+    screenOf(node) {
+      return { x: tx + node.x * scale, y: ty + node.y * scale, r: node.r * scale };
+    },
     paint,
     resize: () => {
       const r = viewportRect();
