@@ -75,6 +75,8 @@ export function createCosmeticsUi(settings, { wardrobe, onSummon } = {}) {
         : `Guaranteed legendary in ${Math.max(0, 30 - wardrobe.pity)} summons.`;
     el.appendChild(pity);
 
+    el.appendChild(poolPanel());
+
     const note = document.createElement('p');
     note.className = 'cos-note-block';
     note.innerHTML =
@@ -82,6 +84,50 @@ export function createCosmeticsUi(settings, { wardrobe, onSummon } = {}) {
     el.appendChild(note);
 
     return el;
+  }
+
+  /**
+   * What is still out there, per slot.
+   *
+   * A full screen has room to answer the question a summon actually raises —
+   * "what am I still missing?" — so the altar shows the pool instead of leaving
+   * a screen's worth of empty vellum below it. Unknown names stay hidden: the
+   * point is to show the shape of the collection, not to spoil the reveal.
+   */
+  function poolPanel() {
+    const wrap = document.createElement('section');
+    wrap.className = 'cos-pool';
+
+    const head = document.createElement('div');
+    head.className = 'cos-pool-head';
+    const found = wardrobe.ownedCount();
+    head.innerHTML = `<h3>Still to find</h3>
+      <span>${found} of ${wardrobe.totalIn('hat') + wardrobe.totalIn('robe') + wardrobe.totalIn('wand')} collected</span>`;
+    wrap.appendChild(head);
+
+    const cols = document.createElement('div');
+    cols.className = 'cos-pool-cols';
+    for (const group of COSMETIC_GROUPS) {
+      const col = document.createElement('div');
+      col.className = 'cos-pool-col';
+      const owned = wardrobe.ownedIn(group.id);
+      col.innerHTML = `<h4>${group.name}</h4>`;
+      for (const item of COSMETICS[group.id]) {
+        const has = owned.some((o) => o.id === item.id);
+        const row = document.createElement('div');
+        row.className = `cos-pool-row${has ? ' owned' : ''}`;
+        const swatch = cosmeticSwatch(group.id, item.id);
+        row.innerHTML = `
+          <span class="cos-pool-dot" style="--dot:${RARITY[item.rarity]?.color || '#ccc'};--chip-a:${swatch.primary};--chip-b:${swatch.secondary}"></span>
+          <span class="cos-pool-name">${has ? item.name : '???'}</span>
+          <span class="cos-pool-rar" style="--r:${RARITY[item.rarity]?.color || '#ccc'}">${RARITY[item.rarity]?.name || ''}</span>
+        `;
+        col.appendChild(row);
+      }
+      cols.appendChild(col);
+    }
+    wrap.appendChild(cols);
+    return wrap;
   }
 
   async function doSummon() {
