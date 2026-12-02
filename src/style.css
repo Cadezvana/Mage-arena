@@ -56,11 +56,41 @@ body:not(.locked) #game {
   cursor: default;
 }
 
+/*
+ * #ui stacks the HUD and the overlay screens over the canvas. It must be
+ * hittable itself, otherwise the empty rectangle swallows every click at the
+ * overlay level; the pass-through is done per region instead.
+ *
+ * Background: this layer used to be `pointer-events: none`, which is inherited
+ * and cannot be restored by a descendant — so the pause menu's Skill Tree button
+ * was unhittable and the title page could not be clicked at all. A later attempt
+ * to have children opt back in could not work for the same reason. Regions now
+ * opt OUT, and overlay screens are interactive by default.
+ */
 #ui {
   position: fixed;
   inset: 0;
-  pointer-events: none;
   z-index: 10;
+  /* The layer itself must not be hit-testable, or its empty rectangle covers
+     every overlay painted inside it and eats the click before the overlay sees
+     it. `isolation` keeps the stacking context without catching pointers. */
+  pointer-events: none;
+}
+
+/* HUD regions are decoration over the world; do not let them catch the mouse. */
+#hud,
+#hud *,
+#vitals,
+#vitals *,
+.vignette,
+#lock-hint {
+  pointer-events: none;
+}
+
+/* ...except genuinely interactive HUD controls. */
+#hud button,
+#hud .interactive {
+  pointer-events: auto;
 }
 
 .vignette {
@@ -866,6 +896,8 @@ body.chanting-words .chant-breakdown {
 /* ========================= OVERLAY SCREENS ============================ */
 
 .overlay-screen {
+  /* A sibling of #ui and of the canvas, so it needs its own stacking level above
+     both: the canvas is unpainted-over fixed content, #ui sits at z-index 10. */
   position: absolute;
   inset: 0;
   display: grid;
@@ -879,6 +911,8 @@ body.chanting-words .chant-breakdown {
   transition: opacity 0.4s ease, visibility 0.4s;
   z-index: 30;
 }
+
+/* #app is the positioning context these screens live in. */
 
 .overlay-screen.hidden {
   opacity: 0;

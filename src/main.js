@@ -440,12 +440,15 @@ window.addEventListener('keydown', (e) => {
       hud.setHeldSpell(state.heldSpell);
       return;
     }
-    if (state.started && document.pointerLockElement) {
-      document.exitPointerLock?.();
-      return;
-    }
+    /*
+     * One Escape press pauses. It used to require two: the first only dropped
+     * pointer lock and returned, so the pause menu never appeared and clicking
+     * its Skill Tree button was impossible — the pointer was still captured by
+     * the canvas, so the button could not receive a click at all. Pausing already
+     * releases the lock, so the separate step is redundant.
+     */
     if (state.started) {
-      togglePause(true);
+      togglePause(!state.paused);
     }
   }
 });
