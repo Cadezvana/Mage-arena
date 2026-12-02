@@ -369,8 +369,11 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
     screen.setAttribute('aria-hidden', showIt ? 'false' : 'true');
     if (showIt) {
       refresh();
-      // The map has no size until it is visible.
-      requestAnimationFrame(() => map.fit());
+      // The map has no size until it is visible. Open on the six elements.
+      requestAnimationFrame(() => {
+        map.frameElements();
+        paintMap();
+      });
     }
   }
 

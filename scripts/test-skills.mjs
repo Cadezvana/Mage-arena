@@ -20,6 +20,7 @@ import {
 import { TIERS } from '../src/skills/engine.js';
 import { layoutSchool, layoutPair, NODE_RADIUS } from '../src/skills/radial.js';
 import { layoutWorld, seamAngle, resolveSeams, CORE_ANGLE, SCHOOL_ORDER } from '../src/skills/world.js';
+import { TYPE_GLYPH, TIER_TICKS } from '../src/skills/nodeface.js';
 
 let passed = 0;
 let failed = 0;
@@ -818,6 +819,35 @@ test('reset clears everything back to the starting purse', () => {
   assert.deepEqual(prog.unlocked(), []);
   assert.equal(prog.points, 9999);
   assert.equal(prog.masteryOf('fire'), 0);
+});
+
+// ---------------------------------------------------------- circle appearance
+
+test('every ability type has a distinct glyph', () => {
+  for (const type of ['active', 'passive', 'ultimate', 'transformation']) {
+    assert.ok(TYPE_GLYPH[type], `${type} has no glyph`);
+    assert.equal([...TYPE_GLYPH[type]].length, 1, `${type} glyph should be one character`);
+  }
+  const glyphs = Object.values(TYPE_GLYPH);
+  assert.equal(new Set(glyphs).size, glyphs.length, 'glyphs must be distinct');
+});
+
+test('tier ticks increase with tier so cost reads off the circle', () => {
+  const order = ['basic', 'intermediate', 'advanced', 'master', 'ultimate', 'transformation'];
+  for (let i = 1; i < order.length; i++) {
+    assert.ok(
+      TIER_TICKS[order[i]] > TIER_TICKS[order[i - 1]],
+      `${order[i]} should have more ticks than ${order[i - 1]}`,
+    );
+  }
+  assert.ok(TIER_TICKS.basic >= 1, 'even a basic node needs one tick');
+});
+
+test('every tier and type used by the tree has face data', () => {
+  for (const node of nodes) {
+    assert.ok(TIER_TICKS[node.tier] != null, `${node.id} tier ${node.tier} has no tick count`);
+    assert.ok(TYPE_GLYPH[node.type] != null, `${node.id} type ${node.type} has no glyph`);
+  }
 });
 
 // ---------------------------------------------------------------------------

@@ -18,6 +18,7 @@
  * stays responsive when zoomed in.
  */
 import { NODE_RADIUS } from './world.js';
+import { buildFace, buildEdge } from './nodeface.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const MIN_ZOOM = 0.12;
@@ -49,10 +50,20 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
   const root = el('div', 'map-root');
   const viewport = el('div', 'map-viewport');
   const plane = el('div', 'map-plane');
+  // Explicit world size. Everything inside is absolutely positioned, so without
+  // this the plane (and the SVG it holds) would collapse to nothing.
+  plane.style.width = `${world.width}px`;
+  plane.style.height = `${world.height}px`;
   const rings = el('div', 'map-rings');
   const edges = document.createElementNS(SVG_NS, 'svg');
   edges.setAttribute('class', 'map-edges');
+  // Size the SVG in the same units as the viewBox, so one SVG unit is one world
+  // unit and nothing is scaled inside the SVG. The plane's CSS transform is then
+  // the *only* scaling applied, which keeps dash lengths and stroke widths
+  // honest. Sizing it at 100% instead would double-scale everything.
   edges.setAttribute('viewBox', `0 0 ${world.width} ${world.height}`);
+  edges.setAttribute('width', String(world.width));
+  edges.setAttribute('height', String(world.height));
   edges.setAttribute('preserveAspectRatio', 'none');
   const nodesLayer = el('div', 'map-nodes');
   const labelsLayer = el('div', 'map-labels');
@@ -82,18 +93,11 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
 
   // ------------------------------------------------------------------- edges
   const edgeEls = [];
-  for (const edge of world.edges) {
-    const line = document.createElementNS(SVG_NS, 'line');
-    line.setAttribute('x1', String(edge.from.x));
-    line.setAttribute('y1', String(edge.from.y));
-    line.setAttribute('x2', String(edge.to.x));
-    line.setAttribute('y2', String(edge.to.y));
-    line.setAttribute('class', `me ${edge.kind}`);
-    line.dataset.to = edge.to.id;
-    line.dataset.from = edge.from.id ?? '';
-    edges.append(line);
-    edgeEls.push({ line, edge });
-  }
+  world.edges.forEach((edge, i) => {
+    const path = buildEdge(edge, i);
+    edges.append(path);
+    edgeEls.push({ line: path, edge });
+  });
 
   // ------------------------------------------------------------------- nodes
   const nodeEls = new Map();
@@ -106,7 +110,7 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
     b.style.width = `${node.r * 2}px`;
     b.style.height = `${node.r * 2}px`;
     b.style.setProperty('--d', `${node.r * 2}px`);
-    b.append(el('span', 'mn-glyph'));
+    b.append(buildFace(node));
     b.addEventListener('click', (e) => {
       // A click that lands at the end of a drag is not a selection.
       if (moved) return;
@@ -142,6 +146,36 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
 
   let onCamera = null;
 
+  /**
+   * Dash patterns have to be written in world units, because the plane is
+   * scaled by a CSS transform while the strokes themselves are not scaled
+   * (vector-effect: non-scaling-stroke). A fixed CSS dasharray is therefore
+   * either invisible at wide zoom or a slab at close zoom.
+   *
+   * So: the design asks for "a dot every ~9 screen pixels", and this converts
+   * that to world units for the current scale.
+   */
+  // Stroke geometry scales with the plane (no vector-effect), so both the dash
+  // pattern and the stroke width are expressed as "screen pixels divided by
+  // the current scale". That keeps dots the same size on screen at every zoom.
+  const DASH = {
+    // [dash length, gap length, stroke width] in screen pixels
+    root: [3.2, 6.2, 2],
+    chain: [2.6, 6.6, 1.6],
+    capstone: [2.8, 5.8, 1.7],
+    seam: [3.4, 5.4, 1.9],
+    secret: [2.2, 7.4, 1.4],
+  };
+
+  function applyDashPatterns() {
+    for (const { line, edge } of edgeEls) {
+      const [on, off, w] = DASH[edge.kind] || DASH.chain;
+      const k = 1 / scale;
+      line.style.strokeDasharray = `${on * k} ${off * k}`;
+      line.style.strokeWidth = String(w * k);
+    }
+  }
+
   function applyTransform() {
     plane.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
     // Labels and glyphs are inverse-scaled so text stays readable at any zoom,
@@ -149,6 +183,8 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
     plane.style.setProperty('--inv', String(1 / scale));
     root.classList.toggle('far', scale < fitScale * 1.25);
     root.classList.toggle('very-far', scale < fitScale * 0.75);
+    applyDashPatterns();
+    // 100% means "the opening element view"; the whole map reads as less.
     onCamera?.(Math.round((scale / fitScale) * 100));
   }
 
@@ -157,6 +193,33 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
   }
 
   let hasFit = false;
+
+  /**
+   * Opening view: frame just the six element cores.
+   *
+   * The player starts at the centre of the tree, seeing the six schools and the
+   * first ring of branches and nothing else — the map is discovered by zooming
+   * out and panning. `fit` remains available on the Fit button for the whole map.
+   */
+  function frameElements() {
+    const rect = viewportRect();
+    if (!rect.width || !rect.height) return;
+    // The radius that encloses every core circle.
+    let radius = 0;
+    for (const c of world.cores) {
+      const d = Math.hypot(c.x - world.cx, c.y - world.cy) + c.r;
+      radius = Math.max(radius, d);
+    }
+    // Frame the element ring with a small margin. The branches are deliberately
+    // left outside the opening view: the map is discovered by zooming out.
+    const box = radius * 2.05;
+    fitScale = Math.min(rect.width, rect.height) / box;
+    scale = fitScale;
+    tx = rect.width / 2 - world.cx * scale;
+    ty = rect.height / 2 - world.cy * scale;
+    hasFit = true;
+    applyTransform();
+  }
 
   function fit(padding = 1.02) {
     const rect = viewportRect();
@@ -320,9 +383,9 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
   const observer = new ResizeObserver(() => {
     const rect = viewportRect();
     if (!rect.width || !rect.height) return;
-    // Before the first fit there is no camera to preserve, so just frame it.
+    // Before the first framing there is no camera to preserve.
     if (!hasFit) {
-      fit();
+      frameElements();
       return;
     }
     // Afterwards, keep the same world point under the centre of the viewport.
@@ -355,8 +418,6 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
       b.classList.toggle('hybrid', node.kind === 'fusion');
       b.classList.toggle('passive', node.type === 'passive');
       b.style.setProperty('--el', colorOf(node));
-      const glyph = b.querySelector('.mn-glyph');
-      if (glyph) glyph.textContent = s.bound ? '◆' : s.available ? '◦' : '';
       if (!b.title) b.title = node.name;
       const { label } = nodeEls.get(node.id);
       if (label) {
@@ -365,9 +426,12 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
       }
     }
 
-    const boundIds = new Set(progression.unlocked().map((n) => n.id));
+    // unlocked() returns a list of node *ids* (strings), not node objects.
+    const boundIds = new Set(progression.unlocked());
     for (const { line, edge } of edgeEls) {
-      const live = boundIds.has(edge.to.id) && (edge.kind === 'seam' || boundIds.has(edge.from.id));
+      // A branch is "grown" once the ability at its far end is bound — that is
+      // the line that led you there.
+      const live = boundIds.has(edge.to.id);
       line.classList.toggle('live', live);
     }
   }
@@ -387,6 +451,7 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
   return {
     root,
     viewport,
+    frameElements,
     /** Register a camera listener, used to keep the zoom readout honest. */
     onCamera: (fn) => {
       onCamera = fn;

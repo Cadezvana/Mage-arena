@@ -2487,13 +2487,11 @@ body.chanting-words .chant-breakdown {
   stroke-linecap: round;
 }
 
-.re.root {
-  stroke-dasharray: 3 5;
+.re.root {;
   stroke: rgba(196, 172, 122, 0.16);
 }
 
-.re.capstone {
-  stroke-dasharray: 6 4;
+.re.capstone {;
   stroke: rgba(232, 205, 148, 0.24);
 }
 
@@ -2925,6 +2923,8 @@ body.chanting-words .chant-breakdown {
   left: 0;
   transform-origin: 0 0;
   will-change: transform;
+  /* The SVG child needs a real box to lay its viewBox into. */
+  display: block;
 }
 
 /* Guide rings and the hub, in world units. */
@@ -2950,45 +2950,57 @@ body.chanting-words .chant-breakdown {
 /* ------------------------------------------------------------------ edges */
 .map-edges {
   position: absolute;
-  inset: 0;
+  top: 0;
+  left: 0;
+  /* Width/height attributes carry the world size; do not stretch to 100%. */
   overflow: visible;
   pointer-events: none;
 }
 
 .me {
-  stroke: rgba(196, 172, 122, 0.15);
-  stroke-width: 1.4;
-  vector-effect: non-scaling-stroke;
+  fill: none;
+  stroke: rgba(206, 182, 134, 0.34);
+  vector-effect: none;
   stroke-linecap: round;
+  /* Dash lengths are in world units: SVG dashes scale with the path when a
+     stroke is non-scaling. Sized for the 7-160 unit edge range the layout
+     produces, so every branch reads as a row of dots. */;
+  transition: stroke 0.2s ease, stroke-width 0.2s ease;
 }
 
+/* From a school core into the first branch. */
 .me.root {
-  stroke: rgba(196, 172, 122, 0.28);
-  stroke-dasharray: 6 7;
+  stroke: rgba(234, 208, 158, 0.5);
+  stroke-width: 1.6;
 }
 
+/* The chain outward: the stem. */
+.me.chain {
+  stroke: rgba(206, 182, 134, 0.34);
+}
+
+/* Capstones: the payoff, so their connector is denser and warmer. */
 .me.capstone {
-  stroke-dasharray: 10 8;
-  stroke: rgba(232, 205, 148, 0.18);
+  stroke: rgba(240, 212, 158, 0.44);
 }
 
+/* Element core to hybrid cluster: the "two schools merging" tether. */
 .me.seam {
-  /* The tether from an element core to a hybrid cluster. This is the line that
-     makes the tree read as "two schools merging", so it is drawn strongly
-     enough to follow at a glance. */
-  stroke: rgba(226, 200, 148, 0.3);
-  stroke-width: 1.2;
-  stroke-dasharray: 3 6;
+  stroke: rgba(236, 208, 156, 0.46);
+  stroke-width: 1.5;
 }
 
+/* Core to a triple: the furthest reach of the tree. */
 .me.secret {
-  stroke: rgba(232, 205, 148, 0.16);
-  stroke-dasharray: 4 10;
+  stroke: rgba(236, 212, 162, 0.26);
+  stroke-width: 1.1;
 }
 
+/* A grown branch: you already walked this line. */
 .me.live {
-  stroke: rgba(240, 220, 168, 0.62);
-  stroke-width: 2;
+  /* Width is set inline by the map for the current zoom, so leave it alone. */
+  stroke: rgba(252, 236, 186, 0.95);
+  filter: drop-shadow(0 0 3px rgba(252, 238, 196, 0.5));
 }
 
 /* ------------------------------------------------------------------ nodes */
@@ -3014,12 +3026,96 @@ body.chanting-words .chant-breakdown {
   transition: border-color 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
 }
 
-.mnode .mn-glyph {
-  font-size: calc(var(--d) * 0.2);
+/*
+ * The face of a circle: a tinted disc, a rim, a dial of tier ticks, a glyph and
+ * a halo. Every size is a fraction of --d, so a circle is identical in
+ * proportion whatever tier it is.
+ */
+.mn-face {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+/* Inner disc, lit from above so a node reads as a domed gem. */
+.mn-face::before {
+  content: '';
+  position: absolute;
+  inset: 9%;
+  border-radius: 50%;
+  background:
+    radial-gradient(
+      circle at 50% 26%,
+      color-mix(in srgb, var(--el) 26%, transparent),
+      transparent 62%
+    ),
+    radial-gradient(circle at 50% 78%, rgba(0, 0, 0, 0.55), transparent 70%);
+  opacity: 0.5;
+  transition: opacity 0.2s ease;
+}
+
+/* A hairline inner rim, so the disc has an edge inside the outer ring. */
+.mn-face::after {
+  content: '';
+  position: absolute;
+  inset: 14%;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--el) 16%, transparent);
+  transition: border-color 0.2s ease;
+}
+
+.mn-glyph {
+  position: relative;
+  z-index: 2;
+  font-size: calc(var(--d) * 0.27);
   line-height: 1;
-  color: var(--el);
-  opacity: 0;
-  transition: opacity 0.18s ease;
+  color: color-mix(in srgb, var(--el) 70%, rgba(240, 228, 200, 0.3));
+  transition: color 0.18s ease, text-shadow 0.18s ease, transform 0.18s ease;
+}
+
+/* Tier ticks, arranged like a clock face around the rim. */
+.mn-dial {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+}
+
+.mn-dial i {
+  position: absolute;
+  top: 2.5%;
+  left: 50%;
+  width: calc(var(--d) * 0.012);
+  height: calc(var(--d) * 0.085);
+  margin-left: calc(var(--d) * -0.006);
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--el) 45%, transparent);
+  transform-origin: 50% calc(var(--d) * 0.475);
+  opacity: 0.55;
+}
+
+/* The halo only shows on a bound ability. */
+.mn-halo {
+  position: absolute;
+  inset: -7%;
+  border-radius: 50%;
+  border: 1px solid transparent;
+  transition: border-color 0.22s ease, box-shadow 0.22s ease;
+}
+
+/* Capstone pip: a small triangle at the top of the circle. */
+.mn-crown {
+  position: absolute;
+  top: -9%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 0;
+  height: 0;
+  border-left: calc(var(--d) * 0.045) solid transparent;
+  border-right: calc(var(--d) * 0.045) solid transparent;
+  border-bottom: calc(var(--d) * 0.07) solid rgba(232, 205, 148, 0.75);
 }
 
 .mnode.locked {
@@ -3175,4 +3271,85 @@ body.chanting-words .chant-breakdown {
   .map-jump {
     max-width: 100%;
   }
+}
+
+/* ---------------------------------------------- node face: state behaviour */
+/*
+ * The face is built once per node and never rebuilt; every state change is a
+ * CSS class toggle, so binding an ability animates rather than re-renders.
+ */
+
+.mnode.available .mn-glyph {
+  color: color-mix(in srgb, var(--el) 88%, white 12%);
+}
+
+.mnode.available .mn-face::after {
+  border-color: color-mix(in srgb, var(--el) 34%, transparent);
+}
+
+.mnode.bound .mn-glyph {
+  color: color-mix(in srgb, var(--el) 58%, white 42%);
+  text-shadow: 0 0 calc(var(--d) * 0.16) var(--el);
+  transform: scale(1.06);
+}
+
+.mnode.bound .mn-face::before {
+  opacity: 1;
+}
+
+.mnode.bound .mn-face::after {
+  border-color: color-mix(in srgb, var(--el) 55%, transparent);
+}
+
+.mnode.bound .mn-halo {
+  border-color: color-mix(in srgb, var(--el) 42%, transparent);
+  box-shadow: 0 0 calc(var(--d) * 0.22) calc(var(--d) * -0.06)
+    color-mix(in srgb, var(--el) 55%, transparent);
+}
+
+.mnode.bound .mn-dial i {
+  background: color-mix(in srgb, var(--el) 78%, transparent);
+  opacity: 0.9;
+}
+
+.mnode.locked .mn-glyph {
+  color: rgba(226, 214, 190, 0.28);
+}
+
+.mnode.locked .mn-dial i {
+  opacity: 0.22;
+}
+
+/* Cores are landmarks: a bigger glyph and a brighter dial. */
+.mnode.core .mn-glyph {
+  font-size: calc(var(--d) * 0.2);
+  color: color-mix(in srgb, var(--el) 85%, white 15%);
+  text-shadow: 0 0 calc(var(--d) * 0.12) color-mix(in srgb, var(--el) 70%, transparent);
+}
+
+.mnode.core .mn-face::before {
+  opacity: 0.85;
+}
+
+.mnode:hover .mn-glyph {
+  color: color-mix(in srgb, var(--el) 55%, white 45%);
+  text-shadow: 0 0 calc(var(--d) * 0.2) var(--el);
+}
+
+/* ---------------------------------------------------- full-tab tree screen */
+/* The tree owns the entire overlay: no inset, no rounded frame. */
+#skill-screen {
+  padding: 0;
+}
+
+.tree-shell {
+  flex: 1 1 100%;
+  max-width: none;
+  border: 0;
+  border-radius: 0;
+}
+
+/* The map should take all the vertical space the toolbar and footer leave. */
+.map-body {
+  min-height: 0;
 }
