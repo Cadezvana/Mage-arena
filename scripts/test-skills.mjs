@@ -19,6 +19,7 @@ import {
 } from '../src/skills/index.js';
 import { TIERS } from '../src/skills/engine.js';
 import { layoutSchool, layoutPair, NODE_RADIUS } from '../src/skills/radial.js';
+import { layoutWorld, seamAngle, resolveSeams, CORE_ANGLE, SCHOOL_ORDER } from '../src/skills/world.js';
 
 let passed = 0;
 let failed = 0;
@@ -36,6 +37,146 @@ function test(name, fn) {
     console.log(`      ${err.message}`);
   }
 }
+
+// ------------------------------------------------------- the single world map
+
+test('the world map holds every ability in the game', () => {
+  const W = layoutWorld(TREE);
+  assert.equal(W.nodes.length, 256, 'expected 250 abilities plus 6 cores');
+  const abilities = W.nodes.filter((n) => n.kind !== 'core');
+  assert.equal(abilities.length, 250);
+  assert.equal(W.nodes.filter((n) => n.kind === 'fusion').length, 90);
+  assert.equal(W.nodes.filter((n) => n.kind === 'secret').length, 10);
+  assert.equal(W.nodes.filter((n) => n.kind === 'node').length, 150);
+});
+
+test('no two circles on the world map overlap', () => {
+  const W = layoutWorld(TREE);
+  for (let i = 0; i < W.nodes.length; i++) {
+    for (let j = i + 1; j < W.nodes.length; j++) {
+      const a = W.nodes[i];
+      const b = W.nodes[j];
+      const gap = Math.hypot(a.x - b.x, a.y - b.y) - a.r - b.r;
+      assert.ok(gap >= -1e-6, `${a.id} overlaps ${b.id} by ${(-gap).toFixed(2)}`);
+    }
+  }
+});
+
+test('the world map is square so every circle stays a circle', () => {
+  const W = layoutWorld(TREE);
+  assert.ok(Math.abs(W.width - W.height) < 1e-9);
+  assert.ok(W.width > 0);
+});
+
+test('every node on the world map sits inside the canvas', () => {
+  const W = layoutWorld(TREE);
+  for (const n of W.nodes) {
+    assert.ok(n.x - n.r >= -1e-6, `${n.id} overflows left`);
+    assert.ok(n.y - n.r >= -1e-6, `${n.id} overflows top`);
+    assert.ok(n.x + n.r <= W.width + 1e-6, `${n.id} overflows right`);
+    assert.ok(n.y + n.r <= W.height + 1e-6, `${n.id} overflows bottom`);
+  }
+});
+
+test('the six elements are arranged around the centre, 60 degrees apart', () => {
+  assert.equal(SCHOOL_ORDER.length, 6);
+  const angles = SCHOOL_ORDER.map((id) => CORE_ANGLE[id]);
+  for (let i = 1; i < angles.length; i++) {
+    const step = angles[i] - angles[i - 1];
+    assert.ok(Math.abs(step - Math.PI / 3) < 1e-9, 'schools should be 60° apart');
+  }
+  const W = layoutWorld(TREE);
+  assert.equal(W.cores.length, 6, 'one core per element');
+  // Cores are the innermost things on the map.
+  const abilityRadii = W.nodes
+    .filter((n) => n.kind !== 'core')
+    .map((n) => Math.hypot(n.x - W.cx, n.y - W.cy));
+  const coreRadii = W.cores.map((c) => Math.hypot(c.x - W.cx, c.y - W.cy));
+  assert.ok(Math.max(...coreRadii) < Math.min(...abilityRadii), 'cores must be central');
+});
+
+test('school branches fan outward from their own core', () => {
+  const W = layoutWorld(TREE);
+  for (const school of TREE.schools) {
+    const own = W.nodes.filter((n) => n.kind === 'node' && n.element === school.id);
+    assert.ok(own.length >= 20, `${school.id} should have its abilities on the map`);
+    // Distance from the school's own core should grow along each branch.
+    for (const branch of school.branches) {
+      const chain = branch.nodes.filter((n) => !n.capstone);
+      const radii = chain.map((node) => {
+        const placed = W.nodes.find((n) => n.id === node.id);
+        return Math.hypot(placed.x - W.cx, placed.y - W.cy);
+      });
+      for (let i = 1; i < radii.length; i++) {
+        assert.ok(radii[i] > radii[i - 1], `${school.id}/${branch.id} should grow outward`);
+      }
+    }
+  }
+});
+
+test('every pair sits in the seam between its two schools', () => {
+  const W = layoutWorld(TREE);
+  const placement = resolveSeams(TREE);
+  for (const pair of TREE.fusions) {
+    const first = W.nodes.find((n) => n.kind === 'fusion' && n.pair === pair.id);
+    assert.ok(first, `${pair.id} has no place on the map`);
+    const seam = seamAngle(pair.elements[0], pair.elements[1]);
+    // Within a quarter turn of its parents' seam — never out on the far side.
+    let d = first.angle - seam;
+    while (d > Math.PI) d -= Math.PI * 2;
+    while (d < -Math.PI) d += Math.PI * 2;
+    assert.ok(Math.abs(d) < Math.PI / 4, `${pair.id} is not between its parents`);
+    assert.ok(placement.has(pair.id));
+  }
+});
+
+test('every pair is tethered back to both of its parent cores', () => {
+  const W = layoutWorld(TREE);
+  for (const pair of TREE.fusions) {
+    const first = W.nodes.find((n) => n.kind === 'fusion' && n.pair === pair.id);
+    const tethers = W.edges.filter((e) => e.kind === 'seam' && e.to.id === first.id);
+    assert.equal(tethers.length, 2, `${pair.id} should draw from exactly two schools`);
+    const parents = new Set(tethers.map((e) => e.from.element));
+    for (const el of pair.elements) {
+      assert.ok(parents.has(el), `${pair.id} is missing its tether to ${el}`);
+    }
+  }
+});
+
+test('hybrid clusters grow outward and never share a line', () => {
+  const W = layoutWorld(TREE);
+  const seen = new Map();
+  for (const pair of TREE.fusions) {
+    const nodes = W.nodes.filter((n) => n.kind === 'fusion' && n.pair === pair.id);
+    assert.equal(nodes.length, 6, `${pair.id} should place six nodes`);
+    const radii = nodes.map((n) => Math.hypot(n.x - W.cx, n.y - W.cy));
+    for (let i = 1; i < radii.length; i++) {
+      assert.ok(radii[i] > radii[i - 1], `${pair.id} should grow outward`);
+    }
+    // Angles must be distinct per pair so clusters do not stack.
+    const key = nodes[0].angle.toFixed(2);
+    assert.ok(!seen.has(key), `${pair.id} shares an angle with ${seen.get(key)}`);
+    seen.set(key, pair.id);
+  }
+});
+
+test('triple-element abilities sit outside the hybrid band', () => {
+  const W = layoutWorld(TREE);
+  const hybridMax = Math.max(
+    ...W.nodes
+      .filter((n) => n.kind === 'fusion')
+      .map((n) => Math.hypot(n.x - W.cx, n.y - W.cy)),
+  );
+  for (const s of TREE.secrets) {
+    const placed = W.nodes.find((n) => n.id === s.id);
+    assert.ok(placed, `${s.id} missing from the map`);
+    assert.ok(
+      Math.hypot(placed.x - W.cx, placed.y - W.cy) > hybridMax,
+      `${s.id} should sit out past the hybrids`,
+    );
+  }
+});
+
 
 // ------------------------------------------------------ radial tree geometry
 

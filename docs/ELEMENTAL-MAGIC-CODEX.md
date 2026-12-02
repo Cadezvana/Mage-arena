@@ -31,15 +31,45 @@ when the right combination of schools is already in hand.
 | Hybrid abilities (15 pairs) | 90 |
 | Triple-element abilities | 10 |
 
-## 2. Progression rules
+## 2. The shape of the tree
 
-### 2.1 Skill points
+All 250 abilities live on **one** map. There are no separate per-school
+screens: it is a single tree you zoom and pan around, arranged so that the
+layout itself explains the magic.
+
+| Ring | What lives there |
+| --- | --- |
+| Centre | The six school cores, 60° apart, around a small empty hub. |
+| School band | Each school's four branches fan outward across its own wedge, ending in that branch's two capstones. |
+| Hybrid band | The fifteen pairs, each placed in the seam between its two parents and tethered back to both cores. |
+| Outer ring | The ten triple-element abilities. |
+
+Because a pair sits at the midpoint of the short arc between its schools,
+the map is literally read as *these two elements merging here*. Fire and Water
+meet between Fire and Water; Fire and Light meet between Fire and Light.
+Where two pairs share a midpoint they are fanned slightly apart, so no two
+clusters ever occupy the same line.
+
+### School positions on the wheel
+
+| School | Angle from straight up |
+| --- | --- |
+| Fire | 0° |
+| Water | 60° |
+| Earth | 120° |
+| Air | 180° |
+| Light | 240° |
+| Dark | 300° |
+
+## 3. Progression rules
+
+### 3.1 Skill points
 
 Casting an ability grants mastery experience in its school. When a school gains a
 mastery level it also pays out skill points, so the tree is fed by playing rather than
 by grinding a separate currency.
 
-### 2.2 Tier ladder
+### 3.2 Tier ladder
 
 | Tier | Skill points | Mastery required | Level required |
 | --- | --- | --- | --- |
@@ -53,7 +83,7 @@ by grinding a separate currency.
 Hybrid nodes cost one point more than their base tier. Triple-element abilities cost
 8 points and additionally require level 22 and mastery 7–8 in every contributing school.
 
-### 2.3 Prerequisite chains
+### 3.3 Prerequisite chains
 
 Every node names its prerequisites explicitly. Branch roots need nothing but their
 tier. Within a branch each node requires the one before it, and each branch's two
@@ -61,14 +91,14 @@ capstones hang off that branch's fourth node. Hybrid clusters chain basic → in
 → advanced, with the defensive and passive nodes branching from the advanced node and
 the ultimate requiring all four of the earlier combat nodes.
 
-### 2.4 Mastery
+### 3.4 Mastery
 
 Each school has 10 mastery levels. Mastery gates both the tier of node you may
 bind and, at higher levels, whether two schools are compatible enough to fuse at all.
 
-## 3. The six schools
+## 4. The six schools
 
-### 3.1 Fire — Destruction
+### 4.1 Fire — Destruction
 
 *Combustion, detonation, and the refusal to stop burning.*
 
@@ -882,7 +912,7 @@ bind and, at higher levels, whether two schools are compatible enough to fuse at
 
 ---
 
-### 3.2 Water — Control
+### 4.2 Water — Control
 
 *Pressure, ice, and the quiet authority of a rising tide.*
 
@@ -1719,7 +1749,7 @@ bind and, at higher levels, whether two schools are compatible enough to fuse at
 
 ---
 
-### 3.3 Earth — Endurance
+### 4.3 Earth — Endurance
 
 *Stone, mineral, and the ground that refuses to be moved.*
 
@@ -2561,7 +2591,7 @@ bind and, at higher levels, whether two schools are compatible enough to fuse at
 
 ---
 
-### 3.4 Air — Momentum
+### 4.4 Air — Momentum
 
 *Wind, arc, and the speed to arrive before the thought.*
 
@@ -3334,7 +3364,7 @@ bind and, at higher levels, whether two schools are compatible enough to fuse at
 
 ---
 
-### 3.5 Light — Consecration
+### 4.5 Light — Consecration
 
 *Purification, wards, and the healing that costs you nothing.*
 
@@ -4213,7 +4243,7 @@ bind and, at higher levels, whether two schools are compatible enough to fuse at
 
 ---
 
-### 3.6 Dark — Corruption
+### 4.6 Dark — Corruption
 
 *Hexes, shadows, and the life you take from someone else.*
 
@@ -5125,12 +5155,12 @@ bind and, at higher levels, whether two schools are compatible enough to fuse at
 
 ---
 
-## 4. Hybrid magic
+## 5. Hybrid magic
 
 Every pair of schools produces its own cluster of six abilities. These are not
 recolours: each one introduces a mechanic that neither parent school has.
 
-### 4.1 The five fusion stages
+### 5.1 The five fusion stages
 
 | Stage | Name | Requirement |
 | --- | --- | --- |
@@ -5141,7 +5171,7 @@ recolours: each one introduces a mechanic that neither parent school has.
 | 4 | Advanced Fusion | An advanced hybrid bound — master and ultimate open. |
 | 5 | Hybrid Mastery | Every hybrid in the pair bound at mastery 8. |
 
-### 4.2 Cluster slot structure
+### 5.2 Cluster slot structure
 
 | Slot | Role |
 | --- | --- |
@@ -5152,9 +5182,11 @@ recolours: each one introduces a mechanic that neither parent school has.
 | Passive | A permanent modifier that only a hybrid mage has. |
 | Ultimate | The pair's finisher. |
 
-### 4.3 Steamfire — Fire + Water
+### 5.3 Steamfire — Fire + Water
 
 *Scalding pressure, and then the whole room goes.*
+
+**Position on the map:** seam between Fire and Water, at 30° from straight up.
 
 ##### 1. Steam Burst
 
@@ -5357,9 +5389,11 @@ recolours: each one introduces a mechanic that neither parent school has.
 
 ---
 
-### 4.4 Magma — Fire + Earth
+### 5.4 Magma — Fire + Earth
 
 *The slowest, heaviest, least survivable fire.*
+
+**Position on the map:** seam between Fire and Earth, at 60° from straight up.
 
 ##### 1. Magma Bolt
 
@@ -5569,9 +5603,11 @@ recolours: each one introduces a mechanic that neither parent school has.
 
 ---
 
-### 4.5 Plasma — Fire + Air
+### 5.5 Plasma — Fire + Air
 
 *Fire with nowhere to go but forward.*
+
+**Position on the map:** seam between Fire and Air, at 90° from straight up.
 
 ##### 1. Plasma Spear
 
@@ -5774,9 +5810,11 @@ recolours: each one introduces a mechanic that neither parent school has.
 
 ---
 
-### 4.6 Nature — Water + Earth
+### 5.6 Nature — Water + Earth
 
 *Growth, mud, and things that will not let go.*
+
+**Position on the map:** seam between Water and Earth, at 90° from straight up.
 
 ##### 1. Mire
 
@@ -5979,9 +6017,11 @@ recolours: each one introduces a mechanic that neither parent school has.
 
 ---
 
-### 4.7 Storm — Water + Air
+### 5.7 Storm — Water + Air
 
 *Cold systems, and the weather that follows them.*
+
+**Position on the map:** seam between Water and Air, at 120° from straight up.
 
 ##### 1. Frostwind
 
@@ -6184,9 +6224,11 @@ recolours: each one introduces a mechanic that neither parent school has.
 
 ---
 
-### 4.8 Sand & Crystal — Earth + Air
+### 5.8 Sand & Crystal — Earth + Air
 
 *Everything the wind can carry, and everything it cuts.*
+
+**Position on the map:** seam between Earth and Air, at 150° from straight up.
 
 ##### 1. Sandblast
 
@@ -6389,9 +6431,11 @@ recolours: each one introduces a mechanic that neither parent school has.
 
 ---
 
-### 4.9 Radiant Fire — Fire + Light
+### 5.9 Radiant Fire — Fire + Light
 
 *Fire that only burns what deserves it.*
+
+**Position on the map:** seam between Fire and Light, at -60° from straight up.
 
 ##### 1. Ember Halo
 
@@ -6594,9 +6638,11 @@ recolours: each one introduces a mechanic that neither parent school has.
 
 ---
 
-### 4.10 Hellfire — Fire + Dark
+### 5.10 Hellfire — Fire + Dark
 
 *Fire that feeds on what it kills.*
+
+**Position on the map:** seam between Fire and Dark, at -30° from straight up.
 
 ##### 1. Brimstone
 
@@ -6799,9 +6845,11 @@ recolours: each one introduces a mechanic that neither parent school has.
 
 ---
 
-### 4.11 Holy Water — Water + Light
+### 5.11 Holy Water — Water + Light
 
 *Mercy, in a shape that can be thrown.*
+
+**Position on the map:** seam between Water and Light, at 150° from straight up.
 
 ##### 1. Blessed Tide
 
@@ -7004,9 +7052,11 @@ recolours: each one introduces a mechanic that neither parent school has.
 
 ---
 
-### 4.12 Abyssal — Water + Dark
+### 5.12 Abyssal — Water + Dark
 
 *The pressure at the bottom of the world.*
+
+**Position on the map:** seam between Water and Dark, at 0° from straight up.
 
 ##### 1. Black Tide
 
@@ -7209,9 +7259,11 @@ recolours: each one introduces a mechanic that neither parent school has.
 
 ---
 
-### 4.13 Adamant — Earth + Light
+### 5.13 Adamant — Earth + Light
 
 *The shield that will not break, and the light behind it.*
+
+**Position on the map:** seam between Earth and Light, at 180° from straight up.
 
 ##### 1. Bulwark Sigil
 
@@ -7414,9 +7466,11 @@ recolours: each one introduces a mechanic that neither parent school has.
 
 ---
 
-### 4.14 Corruption — Earth + Dark
+### 5.14 Corruption — Earth + Dark
 
 *Stone that rots, and graves that open on command.*
+
+**Position on the map:** seam between Earth and Dark, at 30° from straight up.
 
 ##### 1. Grave Rot
 
@@ -7619,9 +7673,11 @@ recolours: each one introduces a mechanic that neither parent school has.
 
 ---
 
-### 4.15 Aether — Air + Light
+### 5.15 Aether — Air + Light
 
 *The clear, fast, untouchable place above the fight.*
+
+**Position on the map:** seam between Air and Light, at 210° from straight up.
 
 ##### 1. Aether Lance
 
@@ -7824,9 +7880,11 @@ recolours: each one introduces a mechanic that neither parent school has.
 
 ---
 
-### 4.16 Nightwind — Air + Dark
+### 5.16 Nightwind — Air + Dark
 
 *Nothing moves quieter, or arrives sooner.*
+
+**Position on the map:** seam between Air and Dark, at 240° from straight up.
 
 ##### 1. Nightcut
 
@@ -8029,9 +8087,11 @@ recolours: each one introduces a mechanic that neither parent school has.
 
 ---
 
-### 4.17 Twilight — Light + Dark
+### 5.17 Twilight — Light + Dark
 
 *The exact instant between two absolutes.*
+
+**Position on the map:** seam between Light and Dark, at 270° from straight up.
 
 ##### 1. Penumbra
 
@@ -8235,13 +8295,13 @@ recolours: each one introduces a mechanic that neither parent school has.
 
 ---
 
-## 5. Triple-element abilities
+## 6. Triple-element abilities
 
 Ten abilities require three schools at once. They cannot be bought: they appear only
 when the mastery and the hybrid prerequisites are already true. Each is either an
 ultimate or a transformation.
 
-### 5.1 Cataclysmic Storm
+### 6.1 Cataclysmic Storm
 
 *Three storms arguing in the same body. Nothing lands a hit on you while it lasts.*
 
@@ -8285,7 +8345,7 @@ ultimate or a transformation.
 | 4 | 4 pt | Improves: damage +45%, area +24%, duration +30%, cooldown −15%, passive potency +10%. |
 | 5 | 5 pt | Improves: damage +60%, area +32%, duration +40%, cooldown −20%, passive potency +10%. |
 
-### 5.2 Volcanic Tempest
+### 6.2 Volcanic Tempest
 
 *Raise a moving ash column that scours, burns and crushes everything it passes.*
 
@@ -8321,7 +8381,7 @@ ultimate or a transformation.
 | 4 | 4 pt | Improves: damage +45%, area +24%, duration +30%, cooldown −15%. |
 | 5 | 5 pt | Improves: damage +60%, area +32%, duration +40%, cooldown −20%. |
 
-### 5.3 World Restoration
+### 6.3 World Restoration
 
 *You cannot die inside it, and nothing escapes it.*
 
@@ -8365,7 +8425,7 @@ ultimate or a transformation.
 | 4 | 4 pt | Improves: damage +45%, area +24%, duration +30%, cooldown −15%, passive potency +10%. |
 | 5 | 5 pt | Improves: damage +60%, area +32%, duration +40%, cooldown −20%, passive potency +10%. |
 
-### 5.4 Voidfire Tornado
+### 6.4 Voidfire Tornado
 
 *A spinning column of black flame that drags everything into itself.*
 
@@ -8401,7 +8461,7 @@ ultimate or a transformation.
 | 4 | 4 pt | Improves: damage +45%, area +24%, duration +30%, cooldown −15%. |
 | 5 | 5 pt | Improves: damage +60%, area +32%, duration +40%, cooldown −20%. |
 
-### 5.5 Celestial Blizzard
+### 6.5 Celestial Blizzard
 
 *A blizzard of frozen starlight that heals you and freezes everything else.*
 
@@ -8437,7 +8497,7 @@ ultimate or a transformation.
 | 4 | 4 pt | Improves: damage +45%, area +24%, duration +30%, cooldown −15%. |
 | 5 | 5 pt | Improves: damage +60%, area +32%, duration +40%, cooldown −20%. |
 
-### 5.6 Abyssal Magma
+### 6.6 Abyssal Magma
 
 *A single eruption from the bottom of everything, ignoring armour entirely.*
 
@@ -8473,7 +8533,7 @@ ultimate or a transformation.
 | 4 | 4 pt | Improves: damage +45%, area +24%, duration +30%, cooldown −15%. |
 | 5 | 5 pt | Improves: damage +60%, area +32%, duration +40%, cooldown −20%. |
 
-### 5.7 The Hollow Crown
+### 6.7 The Hollow Crown
 
 *Damage you deal returns as health, and death refuses you once.*
 
@@ -8509,7 +8569,7 @@ ultimate or a transformation.
 | 4 | 4 pt | Improves: damage +45%, area +24%, duration +30%, cooldown −15%. |
 | 5 | 5 pt | Improves: damage +60%, area +32%, duration +40%, cooldown −20%. |
 
-### 5.8 Eye of the Perfect Storm
+### 6.8 Eye of the Perfect Storm
 
 *Freeze, silence and lightning for everything in its path.*
 
@@ -8545,7 +8605,7 @@ ultimate or a transformation.
 | 4 | 4 pt | Improves: damage +45%, area +24%, duration +30%, cooldown −15%. |
 | 5 | 5 pt | Improves: damage +60%, area +32%, duration +40%, cooldown −20%. |
 
-### 5.9 The Frozen Sun
+### 6.9 The Frozen Sun
 
 *Burns and freezes everything at once, then heals you whole.*
 
@@ -8581,7 +8641,7 @@ ultimate or a transformation.
 | 4 | 4 pt | Improves: damage +45%, area +24%, duration +30%, cooldown −15%. |
 | 5 | 5 pt | Improves: damage +60%, area +32%, duration +40%, cooldown −20%. |
 
-### 5.10 Concordance of Six
+### 6.10 Concordance of Six
 
 *The arena answers to you for as long as it lasts.*
 
@@ -8628,9 +8688,9 @@ ultimate or a transformation.
 
 ---
 
-## 6. Progression maps
+## 7. Progression maps
 
-### 6.1 School chains
+### 7.1 School chains
 
 **Fire**
 
@@ -8674,7 +8734,7 @@ ultimate or a transformation.
 - Lifesteal and Soul Magic: Drain → Leechcraft → Soul Siphon → Blood Offering → (Soul Chains / Heart of Night / Soul Harvest)
 - Void Mastery: Voidstep → Whisper → Oblivion → Annihilation Field → (Null Aura / Lichdom / Void Dominion / Devil Pact)
 
-### 6.2 Hybrid chains
+### 7.2 Hybrid chains
 
 - **Steamfire** (Fire + Water): Steam Burst → Pressure Explosion → Boiling Tempest → Pressurised Veil → Thermal Edge → Superheated Cataclysm
 - **Magma** (Fire + Earth): Magma Bolt → Furnace Skin → Volcanic Vent → Molten Shell → Tectonic Heat → Caldera
@@ -8692,7 +8752,7 @@ ultimate or a transformation.
 - **Nightwind** (Air + Dark): Nightcut → Shroud → Death Gale → Windveil → Featherfall → Long Night
 - **Twilight** (Light + Dark): Penumbra → Judgement & Curse → Eclipse Contract → Twilight Ward → Equinox → Twilight Reign
 
-### 6.3 Worked example — Fire and Water
+### 7.3 Worked example — Fire and Water
 
 The two parent schools, in their own words:
 
@@ -8706,7 +8766,7 @@ Bring them together and the pair runs:
 with **Pressurised Veil** and **Thermal Edge** branching sideways as the
 defensive and passive options.
 
-## 7. Balance notes
+## 8. Balance notes
 
 All abilities share one scale so the numbers mean something relative to each other:
 

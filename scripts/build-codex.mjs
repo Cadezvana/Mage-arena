@@ -19,6 +19,7 @@ import {
   FUSION_STAGES,
   MAX_MASTERY,
 } from '../src/skills/index.js';
+import { seamAngle, CORE_ANGLE } from '../src/skills/world.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const out = resolve(here, '../docs/ELEMENTAL-MAGIC-CODEX.md');
@@ -139,16 +140,46 @@ d.push(`| Hybrid abilities (15 pairs) | ${stats.hybrids} |`);
 d.push(`| Triple-element abilities | ${stats.triples} |`);
 d.push('');
 
-// 2. Progression rules
-d.push('## 2. Progression rules');
+// 1b. The shape of the tree
+d.push('## 2. The shape of the tree');
 d.push('');
-d.push('### 2.1 Skill points');
+d.push('All 250 abilities live on **one** map. There are no separate per-school');
+d.push('screens: it is a single tree you zoom and pan around, arranged so that the');
+d.push('layout itself explains the magic.');
+d.push('');
+d.push('| Ring | What lives there |');
+d.push('| --- | --- |');
+d.push('| Centre | The six school cores, 60° apart, around a small empty hub. |');
+d.push('| School band | Each school\'s four branches fan outward across its own wedge, ending in that branch\'s two capstones. |');
+d.push('| Hybrid band | The fifteen pairs, each placed in the seam between its two parents and tethered back to both cores. |');
+d.push('| Outer ring | The ten triple-element abilities. |');
+d.push('');
+d.push('Because a pair sits at the midpoint of the short arc between its schools,');
+d.push('the map is literally read as *these two elements merging here*. Fire and Water');
+d.push('meet between Fire and Water; Fire and Light meet between Fire and Light.');
+d.push('Where two pairs share a midpoint they are fanned slightly apart, so no two');
+d.push('clusters ever occupy the same line.');
+d.push('');
+d.push('### School positions on the wheel');
+d.push('');
+d.push('| School | Angle from straight up |');
+d.push('| --- | --- |');
+for (const el of ELEMENTS) {
+  const deg = Math.round((CORE_ANGLE[el] * 180) / Math.PI);
+  d.push(`| ${ELEMENT_META[el].name} | ${deg}° |`);
+}
+d.push('');
+
+// 2. Progression rules
+d.push('## 3. Progression rules');
+d.push('');
+d.push('### 3.1 Skill points');
 d.push('');
 d.push('Casting an ability grants mastery experience in its school. When a school gains a');
 d.push('mastery level it also pays out skill points, so the tree is fed by playing rather than');
 d.push('by grinding a separate currency.');
 d.push('');
-d.push('### 2.2 Tier ladder');
+d.push('### 3.2 Tier ladder');
 d.push('');
 d.push('| Tier | Skill points | Mastery required | Level required |');
 d.push('| --- | --- | --- | --- |');
@@ -160,7 +191,7 @@ d.push('');
 d.push('Hybrid nodes cost one point more than their base tier. Triple-element abilities cost');
 d.push('8 points and additionally require level 22 and mastery 7–8 in every contributing school.');
 d.push('');
-d.push('### 2.3 Prerequisite chains');
+d.push('### 3.3 Prerequisite chains');
 d.push('');
 d.push('Every node names its prerequisites explicitly. Branch roots need nothing but their');
 d.push('tier. Within a branch each node requires the one before it, and each branch\'s two');
@@ -168,18 +199,18 @@ d.push('capstones hang off that branch\'s fourth node. Hybrid clusters chain bas
 d.push('→ advanced, with the defensive and passive nodes branching from the advanced node and');
 d.push('the ultimate requiring all four of the earlier combat nodes.');
 d.push('');
-d.push('### 2.4 Mastery');
+d.push('### 3.4 Mastery');
 d.push('');
 d.push(`Each school has ${MAX_MASTERY} mastery levels. Mastery gates both the tier of node you may`);
 d.push('bind and, at higher levels, whether two schools are compatible enough to fuse at all.');
 d.push('');
 
 // 3. Schools
-d.push('## 3. The six schools');
+d.push('## 4. The six schools');
 d.push('');
 for (const school of TREE.schools) {
   const meta = ELEMENT_META[school.id];
-  d.push(`### 3.${TREE.schools.indexOf(school) + 1} ${meta.name} — ${school.epithet || meta.epithet}`);
+  d.push(`### 4.${TREE.schools.indexOf(school) + 1} ${meta.name} — ${school.epithet || meta.epithet}`);
   d.push('');
   d.push(`*${school.blurb || meta.blurb}*`);
   d.push('');
@@ -206,12 +237,12 @@ for (const school of TREE.schools) {
 }
 
 // 4. Hybrids
-d.push('## 4. Hybrid magic');
+d.push('## 5. Hybrid magic');
 d.push('');
 d.push('Every pair of schools produces its own cluster of six abilities. These are not');
 d.push('recolours: each one introduces a mechanic that neither parent school has.');
 d.push('');
-d.push('### 4.1 The five fusion stages');
+d.push('### 5.1 The five fusion stages');
 d.push('');
 d.push('| Stage | Name | Requirement |');
 d.push('| --- | --- | --- |');
@@ -219,7 +250,7 @@ for (const s of FUSION_STAGES) {
   d.push(`| ${s.stage} | ${s.label} | ${s.note} |`);
 }
 d.push('');
-d.push('### 4.2 Cluster slot structure');
+d.push('### 5.2 Cluster slot structure');
 d.push('');
 d.push('| Slot | Role |');
 d.push('| --- | --- |');
@@ -233,9 +264,12 @@ d.push('');
 let pairIndex = 0;
 for (const pair of TREE.fusions) {
   pairIndex++;
-  d.push(`### 4.${pairIndex + 2} ${pair.name} — ${pair.elements.map((e) => ELEMENT_META[e].name).join(' + ')}`);
+  d.push(`### 5.${pairIndex + 2} ${pair.name} — ${pair.elements.map((e) => ELEMENT_META[e].name).join(' + ')}`);
   d.push('');
   d.push(`*${pair.blurb}*`);
+  d.push('');
+  const seamDeg = Math.round((seamAngle(pair.elements[0], pair.elements[1]) * 180) / Math.PI);
+  d.push(`**Position on the map:** seam between ${ELEMENT_META[pair.elements[0]].name} and ${ELEMENT_META[pair.elements[1]].name}, at ${seamDeg}° from straight up.`);
   d.push('');
   const order = ['basic', 'intermediate', 'advanced', 'defensive', 'passive', 'ultimate'];
   let n = 0;
@@ -250,7 +284,7 @@ for (const pair of TREE.fusions) {
 }
 
 // 5. Triples
-d.push('## 5. Triple-element abilities');
+d.push('## 6. Triple-element abilities');
 d.push('');
 d.push('Ten abilities require three schools at once. They cannot be bought: they appear only');
 d.push('when the mastery and the hybrid prerequisites are already true. Each is either an');
@@ -259,7 +293,7 @@ d.push('');
 let tn = 0;
 for (const secret of TREE.secrets) {
   tn++;
-  d.push(`### 5.${tn} ${secret.name}`);
+  d.push(`### 6.${tn} ${secret.name}`);
   d.push('');
   d.push(`*${secret.desc}*`);
   d.push('');
@@ -290,9 +324,9 @@ d.push('---');
 d.push('');
 
 // 6. Progression maps
-d.push('## 6. Progression maps');
+d.push('## 7. Progression maps');
 d.push('');
-d.push('### 6.1 School chains');
+d.push('### 7.1 School chains');
 d.push('');
 for (const school of TREE.schools) {
   d.push(`**${ELEMENT_META[school.id].name}**`);
@@ -304,7 +338,7 @@ for (const school of TREE.schools) {
   }
   d.push('');
 }
-d.push('### 6.2 Hybrid chains');
+d.push('### 7.2 Hybrid chains');
 d.push('');
 for (const pair of TREE.fusions) {
   const order = ['basic', 'intermediate', 'advanced', 'defensive', 'passive', 'ultimate'];
@@ -312,7 +346,7 @@ for (const pair of TREE.fusions) {
   d.push(`- **${pair.name}** (${pair.elements.map((e) => ELEMENT_META[e].name).join(' + ')}): ${names.map((n) => n.name).join(' → ')}`);
 }
 d.push('');
-d.push('### 6.3 Worked example — Fire and Water');
+d.push('### 7.3 Worked example — Fire and Water');
 d.push('');
 const fireWater = TREE.fusions.find((p) => p.id === 'fire+water');
 const bySlot = (slot) => fireWater.nodes.find((n) => n.slot === slot)?.name;
@@ -337,7 +371,7 @@ d.push('defensive and passive options.');
 d.push('');
 
 // 7. Numbers
-d.push('## 7. Balance notes');
+d.push('## 8. Balance notes');
 d.push('');
 d.push('All abilities share one scale so the numbers mean something relative to each other:');
 d.push('');

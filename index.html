@@ -216,7 +216,7 @@
             <header class="tree-head">
               <div class="th-left">
                 <p class="th-eyebrow">Elemental Magic</p>
-                <h1>Skill Tree</h1>
+                <h1>The Tree</h1>
               </div>
 
               <div class="th-stats">
@@ -225,7 +225,7 @@
                   <span class="th-label">skill points</span>
                 </div>
                 <div class="th-stat">
-                  <span class="th-num" id="tree-bound">0<span class="th-of">/191</span></span>
+                  <span class="th-num" id="tree-bound">0<span class="th-of">/250</span></span>
                   <span class="th-label">nodes bound</span>
                 </div>
                 <div class="th-stat">
@@ -239,24 +239,26 @@
               </div>
             </header>
 
-            <nav class="tree-tabs" role="tablist" aria-label="Skill tree sections">
+            <nav class="tree-tabs map-toolbar" aria-label="Skill tree view">
               <div class="tabs-row">
-                <div class="tab-group" id="tab-schools" role="presentation"></div>
-                <div class="tab-group" id="tab-secrets" role="presentation"></div>
-              </div>
-              <div class="tabs-row tabs-fusions">
-                <div class="tab-group" id="tab-fusions" role="presentation"></div>
+                <div class="map-jump" id="map-jump"></div>
+                <div class="map-legend" id="map-legend"></div>
+                <div class="map-actions">
+                  <button type="button" class="map-btn" id="map-zoom-out" aria-label="Zoom out">−</button>
+                  <span class="map-zoom" id="map-zoom">100%</span>
+                  <button type="button" class="map-btn" id="map-zoom-in" aria-label="Zoom in">+</button>
+                  <button type="button" class="map-btn wide" id="map-fit">Fit</button>
+                </div>
               </div>
             </nav>
 
-            <div class="tree-body">
-              <aside class="tree-rail" id="tree-rail"></aside>
-              <section class="tree-canvas" id="tree-canvas"></section>
+            <div class="tree-body map-body">
+              <section class="tree-map" id="tree-canvas" aria-label="The elemental skill tree"></section>
               <aside class="tree-detail" id="tree-detail"></aside>
             </div>
 
             <footer class="tree-foot">
-              <span class="tf-hint" id="tree-hint">Click a node to inspect · bind it to spend points</span>
+              <span class="tf-hint" id="tree-hint">Drag to pan · scroll to zoom · click a circle to inspect</span>
               <span class="tf-progress" id="tree-stage"></span>
             </footer>
           </div>

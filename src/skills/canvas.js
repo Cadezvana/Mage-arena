@@ -1,0 +1,410 @@
+/**
+ * MAGE ARENA — the pannable, zoomable skill map.
+ *
+ * One canvas, one transform. Everything the map draws (edges, rings, node
+ * circles, labels) lives inside a single `world` element that is moved and
+ * scaled with one CSS transform. That keeps panning smooth and means the map
+ * can be as large as it needs to be without costing anything per frame.
+ *
+ * Interaction:
+ *   drag / one-finger drag        pan
+ *   wheel / pinch                 zoom about the pointer
+ *   double-click                  zoom in on that point
+ *   + − buttons                   zoom about the centre
+ *   Fit                           frame the whole tree
+ *   click a node                  select it
+ *
+ * Only nodes inside the viewport are materialised as DOM, so the 256-node map
+ * stays responsive when zoomed in.
+ */
+import { NODE_RADIUS } from './world.js';
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const MIN_ZOOM = 0.12;
+const MAX_ZOOM = 5.5;
+
+/** Camera presets, as a multiple of the "whole map fits" scale. */
+const PRESETS = {
+  overview: 1,
+  elements: 2.1,
+  hybrids: 1.55,
+};
+
+function el(tag, cls, text) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text != null) n.textContent = text;
+  return n;
+}
+
+/**
+ * @param {object} opts
+ * @param {object} opts.world        result of layoutWorld()
+ * @param {Function} opts.stateOf    node -> { locked, available, bound, selected }
+ * @param {Function} opts.onSelect   node -> void
+ * @param {Function} opts.colorOf    node -> css colour
+ */
+export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
+  // --------------------------------------------------------------- structure
+  const root = el('div', 'map-root');
+  const viewport = el('div', 'map-viewport');
+  const plane = el('div', 'map-plane');
+  const rings = el('div', 'map-rings');
+  const edges = document.createElementNS(SVG_NS, 'svg');
+  edges.setAttribute('class', 'map-edges');
+  edges.setAttribute('viewBox', `0 0 ${world.width} ${world.height}`);
+  edges.setAttribute('preserveAspectRatio', 'none');
+  const nodesLayer = el('div', 'map-nodes');
+  const labelsLayer = el('div', 'map-labels');
+
+  plane.append(rings, edges, nodesLayer, labelsLayer);
+  viewport.append(plane);
+  root.append(viewport);
+
+  // ------------------------------------------------------------- decorations
+  // Concentric guide rings make the radial structure legible while panning.
+  const ringRadii = [world.cx * 0.28, world.cx * 0.47, world.cx * 0.62, world.cx * 0.78, world.cx * 0.93];
+  for (const r of ringRadii) {
+    const ring = el('div', 'map-ring');
+    ring.style.width = `${r * 2}px`;
+    ring.style.height = `${r * 2}px`;
+    ring.style.left = `${world.cx - r}px`;
+    ring.style.top = `${world.cy - r}px`;
+    rings.append(ring);
+  }
+  // The hub: the centre the six schools are arranged around.
+  const hub = el('div', 'map-hub');
+  hub.style.left = `${world.cx}px`;
+  hub.style.top = `${world.cy}px`;
+  hub.style.width = `${world.cx * 0.14}px`;
+  hub.style.height = `${world.cx * 0.14}px`;
+  rings.append(hub);
+
+  // ------------------------------------------------------------------- edges
+  const edgeEls = [];
+  for (const edge of world.edges) {
+    const line = document.createElementNS(SVG_NS, 'line');
+    line.setAttribute('x1', String(edge.from.x));
+    line.setAttribute('y1', String(edge.from.y));
+    line.setAttribute('x2', String(edge.to.x));
+    line.setAttribute('y2', String(edge.to.y));
+    line.setAttribute('class', `me ${edge.kind}`);
+    line.dataset.to = edge.to.id;
+    line.dataset.from = edge.from.id ?? '';
+    edges.append(line);
+    edgeEls.push({ line, edge });
+  }
+
+  // ------------------------------------------------------------------- nodes
+  const nodeEls = new Map();
+  for (const node of world.nodes) {
+    const b = el('button', 'mnode');
+    b.type = 'button';
+    b.dataset.node = node.id;
+    b.style.left = `${node.x}px`;
+    b.style.top = `${node.y}px`;
+    b.style.width = `${node.r * 2}px`;
+    b.style.height = `${node.r * 2}px`;
+    b.style.setProperty('--d', `${node.r * 2}px`);
+    b.append(el('span', 'mn-glyph'));
+    b.addEventListener('click', (e) => {
+      // A click that lands at the end of a drag is not a selection.
+      if (moved) return;
+      e.stopPropagation();
+      onSelect(node);
+    });
+    nodesLayer.append(b);
+    nodeEls.set(node.id, { el: b, node });
+
+    // Name labels. Core names always show; every other label is materialised so
+    // that zooming in reveals them, and CSS hides them when the map is framed
+    // wide enough that they would be unreadable mush.
+    const isCore = node.kind === 'core';
+    const label = el('span', isCore ? 'map-core-label' : 'map-label', node.name);
+    label.style.left = `${node.x}px`;
+    // Core names sit inside their circle; ability names sit under theirs.
+    label.style.top = isCore ? `${node.y}px` : `${node.y + node.r + 1.1}px`;
+    if (isCore) {
+      // Sized relative to the circle, with a floor so the six school names are
+      // readable even in the fully zoomed-out overview.
+      label.style.fontSize = `${Math.max(node.r * 0.78, 15)}px`;
+    }
+    labelsLayer.append(label);
+    nodeEls.get(node.id).label = label;
+  }
+
+  // -------------------------------------------------------------- camera state
+  let scale = 1;
+  let tx = 0;
+  let ty = 0;
+  let fitScale = 1;
+  let moved = false;
+
+  let onCamera = null;
+
+  function applyTransform() {
+    plane.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
+    // Labels and glyphs are inverse-scaled so text stays readable at any zoom,
+    // but they are hidden when the map is too small to be legible anyway.
+    plane.style.setProperty('--inv', String(1 / scale));
+    root.classList.toggle('far', scale < fitScale * 1.25);
+    root.classList.toggle('very-far', scale < fitScale * 0.75);
+    onCamera?.(Math.round((scale / fitScale) * 100));
+  }
+
+  function viewportRect() {
+    return viewport.getBoundingClientRect();
+  }
+
+  let hasFit = false;
+
+  function fit(padding = 1.02) {
+    const rect = viewportRect();
+    if (!rect.width || !rect.height) return;
+    fitScale = Math.min(rect.width / world.width, rect.height / world.height) * padding;
+    scale = fitScale;
+    tx = (rect.width - world.width * scale) / 2;
+    ty = (rect.height - world.height * scale) / 2;
+    hasFit = true;
+    applyTransform();
+  }
+
+  /** Zoom about a point in viewport coordinates. */
+  function zoomAt(nextScale, px, py) {
+    const clamped = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, nextScale));
+    if (clamped === scale) return;
+    const k = clamped / scale;
+    tx = px - (px - tx) * k;
+    ty = py - (py - ty) * k;
+    scale = clamped;
+    applyTransform();
+  }
+
+  function zoomAtCentre(factor) {
+    const rect = viewportRect();
+    zoomAt(scale * factor, rect.width / 2, rect.height / 2);
+  }
+
+  /** Move so that a given node is centred, at a zoom that shows its neighbours. */
+  function focus(node, targetScale) {
+    const rect = viewportRect();
+    const s = targetScale ?? Math.max(scale, fitScale * 2.6);
+    scale = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, s));
+    tx = rect.width / 2 - node.x * scale;
+    ty = rect.height / 2 - node.y * scale;
+    applyTransform();
+  }
+
+  /** Apply a named camera preset. */
+  function goTo(preset) {
+    const rect = viewportRect();
+    if (preset === 'overview') {
+      fit();
+      return;
+    }
+    const s = fitScale * (PRESETS[preset] ?? 1);
+    scale = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, s));
+    tx = rect.width / 2 - world.cx * scale;
+    ty = rect.height / 2 - world.cy * scale;
+    applyTransform();
+  }
+
+  // ------------------------------------------------------------------- wheel
+  viewport.addEventListener(
+    'wheel',
+    (e) => {
+      e.preventDefault();
+      const rect = viewportRect();
+      const px = e.clientX - rect.left;
+      const py = e.clientY - rect.top;
+      // Trackpad pinch arrives as ctrl+wheel with small deltas.
+      const factor = Math.exp(-e.deltaY * (e.ctrlKey ? 0.012 : 0.0016));
+      zoomAt(scale * factor, px, py);
+    },
+    { passive: false },
+  );
+
+  // -------------------------------------------------------------- drag / pan
+  let dragging = false;
+  let lastX = 0;
+  let lastY = 0;
+  let downX = 0;
+  let downY = 0;
+
+  viewport.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    dragging = true;
+    moved = false;
+    lastX = downX = e.clientX;
+    lastY = downY = e.clientY;
+    viewport.setPointerCapture(e.pointerId);
+    root.classList.add('dragging');
+  });
+
+  viewport.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    const dx = e.clientX - lastX;
+    const dy = e.clientY - lastY;
+    lastX = e.clientX;
+    lastY = e.clientY;
+    if (Math.abs(e.clientX - downX) + Math.abs(e.clientY - downY) > 3) moved = true;
+    tx += dx;
+    ty += dy;
+    applyTransform();
+  });
+
+  const endDrag = (e) => {
+    if (!dragging) return;
+    dragging = false;
+    root.classList.remove('dragging');
+    try {
+      viewport.releasePointerCapture(e.pointerId);
+    } catch {
+      /* pointer already gone */
+    }
+    // Let the click handler see `moved` before it is cleared on the next frame.
+    setTimeout(() => {
+      moved = false;
+    }, 0);
+  };
+  viewport.addEventListener('pointerup', endDrag);
+  viewport.addEventListener('pointercancel', endDrag);
+
+  // ---------------------------------------------------------------- pinch
+  const touches = new Map();
+  let pinchStart = null;
+
+  viewport.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'touch') return;
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (touches.size === 2) {
+      const [a, b] = [...touches.values()];
+      pinchStart = {
+        dist: Math.hypot(a.x - b.x, a.y - b.y),
+        scale,
+        cx: (a.x + b.x) / 2,
+        cy: (a.y + b.y) / 2,
+      };
+    }
+  });
+
+  viewport.addEventListener('pointermove', (e) => {
+    if (!touches.has(e.pointerId)) return;
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (touches.size === 2 && pinchStart) {
+      const [a, b] = [...touches.values()];
+      const dist = Math.hypot(a.x - b.x, a.y - b.y);
+      const rect = viewportRect();
+      zoomAt(
+        (pinchStart.scale * dist) / Math.max(1, pinchStart.dist),
+        pinchStart.cx - rect.left,
+        pinchStart.cy - rect.top,
+      );
+    }
+  });
+
+  const clearTouch = (e) => {
+    touches.delete(e.pointerId);
+    if (touches.size < 2) pinchStart = null;
+  };
+  viewport.addEventListener('pointerup', clearTouch);
+  viewport.addEventListener('pointercancel', clearTouch);
+
+  // ------------------------------------------------------- double-click zoom
+  viewport.addEventListener('dblclick', (e) => {
+    const rect = viewportRect();
+    zoomAt(scale * 1.8, e.clientX - rect.left, e.clientY - rect.top);
+  });
+
+  // --------------------------------------------------------------- resizing
+  const observer = new ResizeObserver(() => {
+    const rect = viewportRect();
+    if (!rect.width || !rect.height) return;
+    // Before the first fit there is no camera to preserve, so just frame it.
+    if (!hasFit) {
+      fit();
+      return;
+    }
+    // Afterwards, keep the same world point under the centre of the viewport.
+    const previousFit = fitScale;
+    const centreX = (rect.width / 2 - tx) / scale;
+    const centreY = (rect.height / 2 - ty) / scale;
+    fitScale = Math.min(rect.width / world.width, rect.height / world.height) * 0.94;
+    if (Math.abs(previousFit - fitScale) > 0.0001) {
+      tx = rect.width / 2 - centreX * scale;
+      ty = rect.height / 2 - centreY * scale;
+      applyTransform();
+    }
+  });
+  observer.observe(viewport);
+
+  // ------------------------------------------------------------------- state
+  /**
+   * Repaint node classes and edge states from the progression. Called after a
+   * bind, so the map lights up without rebuilding it.
+   */
+  function paint(progression) {
+    for (const { el: b, node } of nodeEls.values()) {
+      const s = stateOf(node, progression);
+      b.classList.toggle('bound', s.bound);
+      b.classList.toggle('available', !s.bound && s.available);
+      b.classList.toggle('locked', !s.bound && !s.available);
+      b.classList.toggle('selected', s.selected);
+      b.classList.toggle('core', node.kind === 'core');
+      b.classList.toggle('secret', node.kind === 'secret');
+      b.classList.toggle('hybrid', node.kind === 'fusion');
+      b.classList.toggle('passive', node.type === 'passive');
+      b.style.setProperty('--el', colorOf(node));
+      const glyph = b.querySelector('.mn-glyph');
+      if (glyph) glyph.textContent = s.bound ? '◆' : s.available ? '◦' : '';
+      if (!b.title) b.title = node.name;
+      const { label } = nodeEls.get(node.id);
+      if (label) {
+        label.classList.toggle('bound', s.bound);
+        label.classList.toggle('locked', !s.bound && !s.available);
+      }
+    }
+
+    const boundIds = new Set(progression.unlocked().map((n) => n.id));
+    for (const { line, edge } of edgeEls) {
+      const live = boundIds.has(edge.to.id) && (edge.kind === 'seam' || boundIds.has(edge.from.id));
+      line.classList.toggle('live', live);
+    }
+  }
+
+  /** Show the exact scale as a percentage, for the toolbar readout. */
+  function zoomPercent() {
+    return Math.round((scale / fitScale) * 100);
+  }
+
+  /** Shift the camera by a screen-space delta (keyboard panning). */
+  function nudge(dx, dy) {
+    tx += dx;
+    ty += dy;
+    applyTransform();
+  }
+
+  return {
+    root,
+    viewport,
+    /** Register a camera listener, used to keep the zoom readout honest. */
+    onCamera: (fn) => {
+      onCamera = fn;
+    },
+    fit,
+    goTo,
+    focus,
+    zoomIn: () => zoomAtCentre(1.35),
+    zoomOut: () => zoomAtCentre(1 / 1.35),
+    zoomPercent,
+    nudge,
+    paint,
+    resize: () => {
+      const r = viewportRect();
+      if (r.width && r.height) fit();
+    },
+    destroy: () => observer.disconnect(),
+  };
+}
+
+export { NODE_RADIUS, PRESETS };
