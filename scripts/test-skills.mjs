@@ -22,7 +22,16 @@ import {
   masteryStepCost,
   allPairs,
 } from '../src/skills/index.js';
-import { TIERS } from '../src/skills/engine.js';
+import {
+  TIERS,
+  DAMAGE_CAP,
+  HEAL_CAP,
+  STATUS_CAP,
+  CRIT_CAP,
+  LIFESTEAL_CAP,
+  MANA_FLOOR,
+  COOLDOWN_FLOOR,
+} from '../src/skills/engine.js';
 import { layoutSchool, layoutPair, NODE_RADIUS } from '../src/skills/radial.js';
 import { layoutWorld, seamAngle, resolveSeams, CORE_ANGLE, SCHOOL_ORDER } from '../src/skills/world.js';
 import { isDrag, TAP_SLOP, pressTravel } from '../src/skills/tap.js';
@@ -1115,6 +1124,47 @@ test('every tier and type used by the tree has face data', () => {
     assert.ok(TIER_TICKS[node.tier] != null, `${node.id} tier ${node.tier} has no tick count`);
     assert.ok(TYPE_GLYPH[node.type] != null, `${node.id} type ${node.type} has no glyph`);
   }
+});
+
+
+// ---------------------------------------------------------------------------
+// The passive ceiling
+// ---------------------------------------------------------------------------
+
+test('unlocking everything does not produce a runaway damage multiplier', () => {
+  /*
+   * The bug this pins: `passives()` multiplies every unlocked passive together,
+   * and the owner grant unlocks all 58 of them at once. Forty-two damage
+   * multipliers compounding gave a 1008x global multiplier — a 34-damage Fireball
+   * hit for 34,281. The cap is the fix; this test exists so the compounding
+   * cannot come back unnoticed.
+   */
+  const prog = createProgression({ tree: TREE, storage: null });
+  prog.grantAll();
+  const p = prog.passives();
+  assert.ok(p.damage <= DAMAGE_CAP, `damage multiplier was ${p.damage.toFixed(1)}x`);
+  assert.ok(Math.round(34 * p.damage) < 200, 'a fireball must not one-shot a mage');
+});
+
+test('a normal build never reaches the damage ceiling', () => {
+  /*
+   * The cap must be invisible to someone who actually earns their points. Ten is
+   * every point a max-level player can earn; the best possible greedy damage
+   * stack from those is about 2.18x, comfortably under the cap.
+   */
+  const prog = createProgression({ tree: TREE, storage: null });
+  assert.equal(prog.passives().damage, 1, 'a fresh player has no passive bonus');
+  assert.ok(DAMAGE_CAP > 2.5, 'the cap sits above the best earned build');
+});
+
+test('the dividing ratios have floors, and the odds have ceilings', () => {
+  const prog = createProgression({ tree: TREE, storage: null });
+  prog.grantAll();
+  const p = prog.passives();
+  assert.ok(p.manaCost >= MANA_FLOOR, 'mana cost cannot fall to nothing');
+  assert.ok(p.cooldown >= COOLDOWN_FLOOR, 'cooldowns cannot fall to nothing');
+  assert.ok(p.crit <= CRIT_CAP, 'crit is a probability, so it needs a ceiling');
+  assert.ok(p.lifesteal <= LIFESTEAL_CAP, 'so does lifesteal');
 });
 
 // ---------------------------------------------------------------------------

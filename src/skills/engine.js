@@ -277,6 +277,21 @@ function blankProgression() {
   };
 }
 
+/**
+ * Ceilings on the stacked passive totals.
+ *
+ * Tuned as a balance ceiling rather than a nerf: a player who earns points
+ * normally peaks well below these, so the cap is invisible in ordinary play and
+ * only bites on an exhaustive unlock. See `passives()` for why it exists.
+ */
+export const DAMAGE_CAP = 3.5;
+export const HEAL_CAP = 2.5;
+export const STATUS_CAP = 2;
+export const CRIT_CAP = 0.35;
+export const LIFESTEAL_CAP = 0.25;
+export const MANA_FLOOR = 0.45;
+export const COOLDOWN_FLOOR = 0.5;
+
 export function createProgression({
   tree,
   storage = null,
@@ -644,10 +659,40 @@ export function createProgression({
         }
       }
     }
+    /*
+     * Ratios are capped.
+     *
+     * Every passive is a multiplier, so a build with many of them compounds
+     * rather than adds. That is fine while points are scarce — a real player
+     * reaches level 30 with a handful of choices and lands somewhere between 1.5x
+     * and 3x — but `grantAll` (the owner grant) unlocks all 58 passive nodes at
+     * once, and 42 damage multipliers compounding beat the numbers: a 1008x
+     * global multiplier, in which a 34-damage Fireball hit for 34,281.
+     *
+     * The cap is a balance ceiling on the *stack*, not on any one node, so it
+     * holds however the points were obtained. It is set high enough that an
+     * earned build never notices it and low enough that no combination can make
+     * a basic spell one-shot a mage.
+     */
+    acc.damage = Math.min(DAMAGE_CAP, acc.damage);
+    acc.healPower = Math.min(HEAL_CAP, acc.healPower);
+    acc.statusPower = Math.min(STATUS_CAP, acc.statusPower);
+    // These three divide, so the floor is the danger, not the ceiling.
+    acc.manaCost = Math.max(MANA_FLOOR, acc.manaCost);
+    acc.cooldown = Math.max(COOLDOWN_FLOOR, acc.cooldown);
+    /*
+     * Crit and lifesteal are additive probabilities and were the other half of
+     * the runaway: 0.67 crit plus 0.80 lifesteal meant most hits doubled and most
+     * of that came back as health. A hard ceiling keeps them worth taking without
+     * making every cast a heal.
+     */
+    acc.crit = Math.min(CRIT_CAP, acc.crit);
+    acc.lifesteal = Math.min(LIFESTEAL_CAP, acc.lifesteal);
+
     // School mastery is itself a soft passive: +1.5% damage per level.
     let masteryDamage = 0;
     for (const el of ELEMENTS) masteryDamage += masteryOf(el) * 0.015;
-    acc.damage *= 1 + masteryDamage;
+    acc.damage = Math.min(DAMAGE_CAP, acc.damage * (1 + masteryDamage));
     return acc;
   }
 
