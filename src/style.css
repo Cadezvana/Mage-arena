@@ -2468,6 +2468,264 @@ body.typing .chant-shell {
   transform: translateY(0);
 }
 
+/* =========================== TRAINING LEDGER ========================== */
+/*
+ * The training readout. Sits on the left, opposite the chant coach on the right,
+ * so during a cast the two columns frame the composer without competing for the
+ * same corner. Only visible in the training yard.
+ */
+#training-panel {
+  position: absolute;
+  left: max(22px, 3vw);
+  top: 92px;
+  width: 262px;
+  padding: 12px 14px 10px;
+  border: 1px solid rgba(226, 214, 186, 0.16);
+  border-radius: 1px;
+  background: linear-gradient(180deg, rgba(8, 13, 20, 0.82), rgba(8, 13, 20, 0.6));
+  backdrop-filter: blur(4px);
+  opacity: 0;
+  transform: translateY(-8px);
+  visibility: hidden;
+  transition: opacity 0.26s ease, transform 0.26s ease, visibility 0s linear 0.26s;
+  pointer-events: none;
+  font-family: var(--font-mono);
+}
+
+#training-panel.show {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+  transition: opacity 0.26s ease, transform 0.26s ease, visibility 0s;
+}
+
+.tr-head {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid rgba(226, 214, 186, 0.14);
+}
+
+.tr-title {
+  font-family: var(--font-display);
+  font-size: 12px;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: #f0ead8;
+}
+
+.tr-verdict {
+  font-size: 8px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: rgba(226, 214, 186, 0.5);
+}
+
+.tr-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 42px;
+}
+
+.tr-empty {
+  font-size: 8.5px;
+  line-height: 1.5;
+  letter-spacing: 0.05em;
+  color: rgba(226, 214, 186, 0.36);
+  padding: 4px 0;
+}
+
+.tr-row {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: baseline;
+  gap: 8px;
+  padding: 3px 0 3px 7px;
+  border-left: 1.5px solid var(--el);
+  font-size: 8.5px;
+  letter-spacing: 0.05em;
+}
+
+.tr-row.is-miss {
+  opacity: 0.45;
+  border-left-color: rgba(226, 214, 186, 0.25);
+}
+
+.tr-name {
+  color: #ece5d3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tr-tag {
+  font-size: 7px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: rgba(226, 214, 186, 0.4);
+  white-space: nowrap;
+}
+
+.tr-dmg {
+  font-family: var(--font-display);
+  font-size: 12px;
+  color: var(--el);
+  min-width: 30px;
+  text-align: right;
+}
+
+.tr-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 9px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(226, 214, 186, 0.14);
+  font-size: 7.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: rgba(226, 214, 186, 0.42);
+}
+
+.tr-foot b {
+  color: #f6efd9;
+  font-weight: 600;
+}
+
+@media (max-width: 860px) {
+  #training-panel {
+    width: 214px;
+    top: 82px;
+  }
+}
+
+@media (max-height: 640px) {
+  /* Keep the composer clear when there is not much room. */
+  .tr-list {
+    max-height: 96px;
+    overflow: hidden;
+  }
+}
+
+/* --------------------------------------------------------------- the coach */
+/*
+ * Three spells to consider, beside the composer rather than above or below it.
+ * The overlay centres the chant shell; the column is absolutely placed inside
+ * that flex row so it never pushes the words off-centre. It sits to the right
+ * because the wand-hand is bottom-right and the eye is already there.
+ */
+#chant-advice {
+  position: absolute;
+  right: max(28px, 4vw);
+  bottom: calc(12vh + 6px);
+  width: min(268px, 30vw);
+  opacity: 0;
+  transform: translateX(10px);
+  transition: opacity 0.22s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+#chant-advice.show {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+body.typing #chant-advice.show {
+  pointer-events: auto;
+}
+
+.advice-head {
+  margin: 0 0 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(226, 214, 186, 0.16);
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+  color: rgba(226, 214, 186, 0.46);
+}
+
+.advice-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.advice-item {
+  display: grid;
+  grid-template-columns: 18px 1fr auto;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border: 1px solid rgba(226, 214, 186, 0.14);
+  border-left: 2px solid var(--adv);
+  border-radius: 1px;
+  background: linear-gradient(90deg, rgba(8, 14, 22, 0.72), rgba(8, 14, 22, 0.44));
+  backdrop-filter: blur(3px);
+}
+
+.advice-glyph {
+  font-size: 12px;
+  color: var(--adv);
+  text-align: center;
+  text-shadow: 0 0 10px var(--adv);
+}
+
+.advice-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.advice-name {
+  font-family: var(--font-display);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  color: #f2eee2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.advice-why {
+  font-family: var(--font-mono);
+  font-size: 7.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(226, 214, 186, 0.44);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.advice-shape {
+  font-family: var(--font-mono);
+  font-size: 7px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(226, 214, 186, 0.3);
+  writing-mode: vertical-rl;
+  align-self: stretch;
+  text-align: center;
+}
+
+@media (max-width: 900px) {
+  /* On a narrow window the column would sit on top of the words; fold it away. */
+  #chant-advice {
+    display: none;
+  }
+}
+
 /* ------------------------------------------------------------------- rail */
 .chant-rail {
   display: flex;

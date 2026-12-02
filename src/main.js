@@ -13,6 +13,8 @@
 import * as THREE from 'three';
 import './style.css';
 import { createWorld, groundHeight, ARENA_RADIUS } from './world.js';
+import { createCover } from './cover.js';
+import { createTraining } from './training.js';
 import { createMagicCircle } from './circle.js';
 import { createSpellSystem } from './spells.js';
 import { createPlayer } from './player.js';
@@ -32,6 +34,7 @@ import { buildCharacter } from './character.js';
 import { analyzeChant, ELEMENT_INFO } from './magic.js';
 import { chantStrength } from './chant-power.js';
 import { createSlots, slotForKey } from './slots.js';
+import { boundSpells, namedSpellIn, recommendSpells, DELIVERY_LABEL } from './spellbook.js';
 import { createShield, damageMultiplier } from './shield.js';
 import {
   BASIC_SPELLS,
@@ -67,6 +70,7 @@ scene.add(camera);
 
 const world = createWorld(scene);
 const hud = createHud();
+const training = createTraining();
 const audio = createAudio();
 const settings = createSettings();
 const settingsUi = createSettingsUi(settings);
@@ -98,10 +102,58 @@ const cosmeticsUi = createCosmeticsUi(settings, {
 
 const progression = createProgression({ tree: TREE, storage });
 
+/*
+ * Every ability the player has bound, as castable spells. Rebuilt whenever the
+ * tree changes rather than on every lookup: the tree is opened rarely and
+ * searched on every keystroke, so the cache is worth keeping.
+ *
+ * Declared before the belt because casting and the recommendation column both
+ * read it, and refreshed on every tree close so a node bound a second ago is
+ * castable on the next chant.
+ */
+let spellbook = [];
+function refreshSpellbook() {
+  spellbook = boundSpells(progression);
+  return spellbook;
+}
+refreshSpellbook();
+// The coach column asks the game what to suggest; install the callback once both
+// the HUD and the spellbook are ready.
+hud.setAdvisor(adviseSpells);
+
+/**
+ * What the coach column suggests while the player is chanting.
+ *
+ * The element hint comes from the same analyser that drives the sigil, so if the
+ * HUD says the chant is leaning air, the spells offered are air spells. Mastery
+ * nudges the order: a fire mage typing something ambiguous is offered fire.
+ */
+function adviseSpells(text) {
+  const raw = String(text || '');
+  if (!raw.trim()) return [];
+  const hint = analyzeChant(raw);
+  const list = recommendSpells(raw, spellbook, {
+    hint: hint.element && hint.element !== 'arcane' ? hint.element : null,
+    masteryOf: (el) => progression.masteryOf(el),
+    limit: 3,
+  });
+  return list.map(({ spell, reasons }) => {
+    const info = ELEMENT_INFO[spell.element] || ELEMENT_INFO.arcane;
+    return {
+      name: spell.name,
+      glyph: info.glyph,
+      color: info.css,
+      shape: DELIVERY_LABEL[spell.delivery] || '',
+      why: reasons.length ? reasons[0] : `${spell.mana} mana`,
+    };
+  });
+}
+
 // The three-spell belt. Nothing here touches the renderer; the HUD draws the
 // cards and the keys below recall them.
 const slots = createSlots();
 let activeSlot = -1;
+
 
 const skillTree = createSkillTreeUi({
   progression,
@@ -114,7 +166,14 @@ const skillTree = createSkillTreeUi({
     }
   },
   onChanged: () => {
-    hud.toast('Node bound', 'info', 1200);
+    /*
+     * A node binding immediately becomes a spell you can chant. Refreshing here
+     * rather than only on close means the very next chant can use it, and the
+     * recommendation column starts offering it while the menu is still open.
+     */
+    refreshSpellbook();
+    hud.refreshAdvice();
+    hud.toast('Node bound — chant its name to cast it', 'info', 1600);
     syncSkillCounters();
   },
 });
@@ -169,6 +228,10 @@ function openSkillTree() {
   skillTree.show(true);
 }
 const player = createPlayer(camera, canvas);
+// Cover is authored once and shared: the player collides with the same table the
+// spell system uses to block shots.
+const cover = createCover(scene);
+player.collider = cover;
 player.handlers.onStep = (sprinting) => audio.step(sprinting);
 const dummies = createDummies(scene);
 const spells = createSpellSystem(scene, { getTargets: () => dummies.list });
@@ -198,6 +261,11 @@ scene.add(circleLight);
 
 const state = {
   started: false,
+  // 'arena' or 'training'. Only affects feedback, never the rules.
+  mode: 'arena',
+  // The analysis of the last thing fired, so a delayed projectile hit can still
+  // be attributed to the chant that armed it.
+  lastFiredAnalysis: null,
   paused: false,
   chanting: false, // Shift held
   composing: true, // composer overlays unlocked
@@ -212,6 +280,7 @@ const state = {
   regen: null,
   // Basic spells own their own cooldowns so each has its own rhythm.
   basicCooldowns: {},
+  abilityCooldowns: {},
 };
 
 // ---------------------------------------------------------------------------
@@ -294,14 +363,12 @@ function recallSlot(index) {
   }
 
   /*
-   * A card that came from a basic spell is rebuilt from that spell, so it keeps
-   * its own damage and mana rather than being re-read as chant poetry.
+   * A healing card resolves on recall rather than being held: there is nothing
+   * to aim at, and making the player click for it is a formality.
    */
-  let analysis;
   if (card.basicId) {
     const spell = BASIC_SPELLS.find((sp) => sp.id === card.basicId);
     if (spell && spell.kind === 'regen') {
-      // Healing cards resolve on recall: there is nothing to hold and aim.
       if (castBasic(spell)) {
         activeSlot = index;
         slots.take(index);
@@ -311,11 +378,15 @@ function recallSlot(index) {
       }
       return;
     }
-    const shaped = spell ? basicAnalysis(spell, { damageMultiplier: progression.passives().damage }) : null;
-    analysis = shaped || analyzeChant(card.text);
-  } else {
-    analysis = analyzeChant(card.text);
   }
+
+  /*
+   * Rebuild through the one function that knows every card kind. Recalling used
+   * to re-derive this inline and silently lost the ability tag, which turned a
+   * bound cone back into a generic bolt the moment it was picked up.
+   */
+  let analysis = cardAnalysis(card);
+
   // Fall back to the stored numbers if the words no longer parse (a data edit
   // between sessions), so a card is never dead weight.
   if (!analysis.wordCount || analysis.element === 'arcane') {
@@ -343,6 +414,51 @@ function recallSlot(index) {
 }
 
 /**
+ * Dress an unlocked ability as an `analysis`, the shape the rest of the game
+ * speaks.
+ *
+ * The ability's own numbers are the floor: its damage, mana, cooldown and shape
+ * come from the tree. The chant's words then scale the damage exactly as they
+ * scale a basic spell — bare name half, one line whole — so unlocking an ability
+ * changes *what* you cast without exempting you from the rule about *how*.
+ */
+function abilityAnalysis(spell, text) {
+  const strength = chantStrength(text, { named: true });
+  const info = ELEMENT_INFO[spell.element] || ELEMENT_INFO.arcane;
+  const raw = String(text || '').trim();
+  return {
+    // Recognise it as an ability again at fire time.
+    ability: true,
+    abilityId: spell.id,
+    delivery: spell.delivery,
+    radius: spell.radius,
+    range: spell.range,
+    duration: spell.duration,
+    status: spell.status,
+    schools: spell.schools,
+    basic: false,
+    kind: spell.delivery,
+    title: spell.name,
+    element: spell.element,
+    elementInfo: info,
+    power: Math.round((0.8 + spell.damage / 90) * 100) / 100,
+    charge: 0.5,
+    damage: Math.round(spell.damage * strength.multiplier),
+    healTotal: spell.heal ? Math.round(spell.heal * strength.multiplier) : 0,
+    healDuration: spell.heal ? 5 : 0,
+    manaCost: spell.mana,
+    cooldown: spell.cooldown,
+    tier: spell.tier === 'ultimate' ? 'Grand Rite' : spell.tier === 'basic' ? 'Cantrip' : 'Rite',
+    wordCount: (raw.match(/[A-Za-z']+/g) || []).length,
+    rhymePairs: 0,
+    strength: strength.multiplier,
+    bare: strength.bare,
+    chantStrength: strength,
+    spellbookSpell: spell,
+  };
+}
+
+/**
  * Turn a typed chant into a stored spell.
  *
  * This is the whole of the "store first" rule: submitting files the spell onto
@@ -360,12 +476,20 @@ function submitChant(text) {
    * spell, the same name inside a line is a whole one.
    */
   const named = basicForChant(raw);
+  /*
+   * A bound ability can also be summoned by name. The five basics are checked
+   * first because they exist before any point is spent; then the spellbook,
+   * which is every node the player has actually unlocked.
+   */
+  const ability = named ? null : namedSpellIn(raw, spellbook);
   const analysis = named
     ? basicAnalysis(named, {
         damageMultiplier: progression.passives().damage,
         strength: chantStrength(raw, { named: true }),
       })
-    : analyzeChant(raw);
+    : ability
+      ? abilityAnalysis(ability.spell, raw)
+      : analyzeChant(raw);
 
   if (!analysis.wordCount && !named) {
     hud.toast('Your chant is empty — speak words of power', 'warn');
@@ -437,6 +561,16 @@ function cardAnalysis(card) {
       strength: chantStrength(card.text, { named: true }),
     });
   }
+  /*
+   * A card that came from an unlocked ability is rebuilt from the spellbook, not
+   * re-read as poetry: the words that named it are still on the card, and the
+   * same analysis that filed it must come back or the recall would quietly turn
+   * a cone into a generic bolt.
+   */
+  if (card.ability) {
+    const bound = spellbook.find((sp) => sp.id === card.ability);
+    if (bound) return abilityAnalysis(bound, card.text);
+  }
   return analyzeChant(card.text);
 }
 
@@ -493,6 +627,16 @@ function fireHeldSpell() {
     }
   }
 
+  /*
+   * A bound ability fires in its own shape. This is what makes unlocking a node
+   * mean something at the circle: a Wind Cutter leaves a cutting arc instead of
+   * the same ball every element used to throw.
+   */
+  if (analysis.ability) {
+    fireAbility(analysis);
+    return;
+  }
+
   const element = analysis.element === 'arcane' ? 'fire' : analysis.element;
   const info = ELEMENT_INFO[element];
   const power = analysis.power;
@@ -543,6 +687,7 @@ function fireHeldSpell() {
   }
   ray.ray.direction.copy(direction);
 
+  state.lastFiredAnalysis = analysis;
   spells.cast({
     element,
     power,
@@ -591,6 +736,144 @@ function fireHeldSpell() {
   hud.resetChant();
   refreshBelt();
   showPreview(analyzeChant(''));
+}
+
+/**
+ * Cast a spell the player bound in the skill tree.
+ *
+ * Kept apart from `castBasic` because the numbers come from the node rather than
+ * from a fixed table, and apart from the chant path because the *shape* comes
+ * from the node too. Everything else — mana, cooldown, mastery, spending the
+ * card — behaves exactly like any other cast, so an ability never feels like a
+ * special case to use.
+ */
+function fireAbility(analysis) {
+  if (state.paused || !state.started) return false;
+  const spell = analysis.spellbookSpell;
+  if (!spell) return false;
+
+  const bonuses = progression.passives();
+
+  if (state.castCooldown > 0) return false;
+
+  const now = state.time;
+  const readyAt = state.abilityCooldowns[spell.id] || 0;
+  if (now < readyAt) {
+    hud.toast(`${spell.name} — ${(readyAt - now).toFixed(1)}s`, 'info', 800);
+    audio.deny();
+    state.castCooldown = 0.25;
+    return false;
+  }
+
+  const damage = Math.round(analysis.damage * bonuses.damage);
+  const manaCost = Math.max(1, Math.round(spell.mana * bonuses.manaCost));
+  if (!hud.vitals.spendMana(manaCost)) {
+    hud.toast('Not enough mana — let it recover', 'warn', 1300);
+    audio.deny();
+    state.castCooldown = 0.3;
+    return false;
+  }
+
+  state.abilityCooldowns[spell.id] = now + spell.cooldown;
+  const info = ELEMENT_INFO[spell.element] || ELEMENT_INFO.arcane;
+
+  // A healing ability is a self-buff, like the basic Heal.
+  if (analysis.healTotal > 0 && spell.delivery === 'self') {
+    state.regen = createRegen(analysis.healTotal, analysis.healDuration || 5);
+    audio.cast(spell.element, analysis.power);
+    hud.flashScreen(info.css);
+    hud.toast(`${spell.name} · ${analysis.healTotal} health over ${analysis.healDuration || 5}s`, spell.element, 1800);
+    magicCircle.burst(0.7);
+    wand.kick(0.5);
+  } else {
+    const origin = player.getCastOrigin();
+    const direction = player.getAimDirection();
+
+    // Gentle aim assist, same feel as every other cast.
+    let bestScore = Infinity;
+    let bestTarget = null;
+    for (const d of dummies.list) {
+      if (!d.alive) continue;
+      const center = d.position.clone().setY(d.position.y + 1.4);
+      const toTarget = center.clone().sub(camera.position);
+      const dist = toTarget.length();
+      if (dist > 90) continue;
+      const angle = toTarget.normalize().angleTo(direction);
+      const maxAngle = Math.atan2(1.15, Math.max(3, dist)) + 0.035;
+      if (angle < maxAngle) {
+        const score = angle * 10 + dist * 0.01;
+        if (score < bestScore) {
+          bestScore = score;
+          bestTarget = d;
+        }
+      }
+    }
+    if (bestTarget) {
+      const aimPoint = bestTarget.position.clone().setY(bestTarget.position.y + 1.35);
+      direction.copy(aimPoint).sub(origin).normalize();
+    }
+
+    // Measure what the strike actually took off the dummies, so the training
+    // ledger reports the real number rather than the intended one.
+    const before = dummies.list.map((d) => d.hp);
+    const hitCount = spells.strike({
+      element: spell.element,
+      delivery: spell.delivery,
+      damage,
+      origin,
+      direction,
+      radius: spell.radius,
+      range: spell.range,
+      title: spell.name,
+      analysis,
+      speed: spell.speed || 34,
+    });
+    const dealt = dummies.list.reduce((sum, d, i) => sum + Math.max(0, before[i] - d.hp), 0);
+    if (dealt > 0) {
+      training.record({
+        title: spell.name, element: spell.element, damage: dealt,
+        strength: analysis.strength, bare: analysis.bare, targets: hitCount,
+      });
+    } else {
+      training.recordMiss({ title: spell.name, element: spell.element });
+    }
+
+    if (hitCount === 0) {
+      // A shaped spell that reached nothing still cost its mana; say so quietly
+      // rather than letting the player wonder whether it fired at all.
+      hud.toast(`${spell.name} — nothing in reach`, 'info', 900);
+    }
+
+    audio.cast(spell.element, analysis.power);
+    wand.kick(Math.min(1, 0.45 + analysis.power * 0.16));
+    player.shakeCamera(Math.min(0.55, 0.12 + analysis.power * 0.05));
+    magicCircle.burst(analysis.power);
+    hud.flashScreen(info.css);
+  }
+
+  // A cast is a cast: it still earns mastery for its school.
+  const beforeLevel = progression.masteryOf(spell.element);
+  const gain = progression.recordCast(spell.element, analysis.power);
+  if (gain.levels > 0) {
+    hud.toast(`${info.name} mastery ${gain.level} · +${gain.points} skill point${gain.points === 1 ? '' : 's'}`, spell.element, 2600);
+    audio.rhyme();
+  } else if (beforeLevel === 0) {
+    hud.toast(`${info.name} path opened — see the Skill Tree`, 'info', 2400);
+  }
+  syncSkillCounters();
+
+  // Spend the card it came from.
+  if (activeSlot >= 0) {
+    slots.take(activeSlot);
+    activeSlot = -1;
+  }
+  state.heldSpell = null;
+  state.castCooldown = FIRE_COOLDOWN;
+  hud.setHeldSpell(null);
+  hud.resetChant();
+  refreshBelt();
+  showPreview(analyzeChant(''));
+  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -684,6 +967,7 @@ function castBasic(spell, { quiet = false, strength = null } = {}) {
     direction.copy(aimPoint).sub(origin).normalize();
   }
 
+  state.lastFiredAnalysis = analysis;
   spells.cast({
     element: spell.element,
     power: spell.power,
@@ -692,6 +976,7 @@ function castBasic(spell, { quiet = false, strength = null } = {}) {
     direction,
     speed: spell.speed,
     title: spell.name,
+    spellId: spell.id,
     analysis,
   });
 
@@ -1045,19 +1330,38 @@ canvas.addEventListener('click', () => {
 // Start / pause
 // ---------------------------------------------------------------------------
 
-function startGame() {
+/**
+ * Begin play, in the arena or in the training yard.
+ *
+ * The two modes share the same map, the same spells and the same rules; the only
+ * difference is that training turns on the damage ledger and puts you among the
+ * dummies rather than at the arena's edge.
+ */
+function startGame({ mode = 'arena' } = {}) {
   syncSkillCounters();
   audio.resume();
   audio.ui();
   if (skillTree.isOpen()) skillTree.show(false);
   state.started = true;
+  state.mode = mode;
   hud.showStartScreen(false);
   hud.showMenu(false);
   hud.setPlaying(true);
-  player.reset(new THREE.Vector3(0, 0, 10.5), Math.PI);
+  training.setActive(mode === 'training');
+  if (mode === 'training') training.reset();
+
+  if (mode === 'training') {
+    // Stand among the dummies, facing the middle, so the first cast has a target.
+    player.reset(new THREE.Vector3(0, 0, 17), Math.PI);
+    dummies.respawnAll();
+    hud.toast('Training yard — every cast is measured. Chant, then cast.', 'info', 4200);
+  } else {
+    player.reset(new THREE.Vector3(0, 0, 10.5), Math.PI);
+    hud.toast('Hold Shift, then name a spell — try "fireball"', 'info', 3600);
+  }
+
   requestLock();
   hud.setLockHint(true, 'Click to look around');
-  hud.toast('Hold Shift, then name a spell — try "fireball"', 'info', 3600);
 }
 
 function togglePause(paused) {
@@ -1073,7 +1377,8 @@ function togglePause(paused) {
   }
 }
 
-document.getElementById('start-button').addEventListener('click', startGame);
+document.getElementById('start-button').addEventListener('click', () => startGame({ mode: 'arena' }));
+document.getElementById('train-button').addEventListener('click', () => startGame({ mode: 'training' }));
 document.getElementById('open-tree-button').addEventListener('click', () => {
   audio.ui();
   openSkillTree();
@@ -1275,6 +1580,20 @@ function animate() {
           hud.damageNumber(world, { x: sx, y: sy }, hit.damage, event.element);
         }
       }
+      /*
+       * One projectile is one cast, however many dummies it clipped, so the
+       * training ledger gets the event's own total rather than a row per target.
+       */
+      const dealt = event.hits.reduce((sum, h) => sum + h.damage, 0);
+      const carried = state.lastFiredAnalysis;
+      training.record({
+        title: event.title || (carried && carried.title) || 'Spell',
+        element: event.element,
+        damage: dealt,
+        strength: carried ? carried.strength : null,
+        bare: carried ? carried.bare : false,
+        targets: event.hits.length,
+      });
     }
   }
 
@@ -1327,6 +1646,11 @@ window.__mageArena = {
   wardrobe,
   summonUi,
   character,
+  cover,
+  training,
+  spellbook: () => spellbook,
+  refreshSpellbook,
+  abilityAnalysis,
   slots,
   castBasic,
   BASIC_SPELLS,

@@ -40,6 +40,15 @@ export function slotEntry(analysis, text = '') {
     // filed without it reads as a zero-damage blank on the belt. Kept so the card
     // can state the amount it will actually restore.
     healTotal: analysis.healTotal || 0,
+    // An ability bound in the skill tree keeps its identity through the belt so
+    // recalling it fires the same spell, with the same shape, that the chant
+    // named.
+    ability: analysis.ability ? analysis.abilityId || null : null,
+    delivery: analysis.delivery || null,
+    radius: analysis.radius || 0,
+    range: analysis.range || 0,
+    duration: analysis.duration || 0,
+    status: analysis.status || null,
     tier: analysis.tier,
     wordCount: analysis.wordCount,
     rhymePairs: analysis.rhymePairs || 0,

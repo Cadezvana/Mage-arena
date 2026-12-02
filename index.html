@@ -191,7 +191,36 @@
 
             <div id="breakdown" class="chant-breakdown"></div>
           </div>
+
+          <!--
+            While you chant, the arena suggests three spells you already own.
+            The column reads what you have typed so far and what you are good at,
+            so it teaches the vocabulary rather than listing everything.
+          -->
+          <aside id="chant-advice" aria-label="Spell suggestions" aria-live="polite">
+            <p class="advice-head">Cast instead</p>
+            <ul id="advice-list" class="advice-list"></ul>
+          </aside>
         </div>
+
+        <!--
+          The training ledger: what your own spells actually did. Shown only in
+          the training yard, because in a real match reading your own numbers is
+          the last thing you have time for.
+        -->
+        <aside id="training-panel" aria-hidden="true" aria-label="Training readout">
+          <header class="tr-head">
+            <span class="tr-title">Training yard</span>
+            <span id="training-verdict" class="tr-verdict">Cast something to begin.</span>
+          </header>
+          <ul id="training-ledger" class="tr-list">
+            <li class="tr-empty">Nothing landed yet — chant and cast at a dummy.</li>
+          </ul>
+          <footer class="tr-foot">
+            <span>Total <b id="training-total">0</b></span>
+            <span>Best cast <b id="training-best">0</b></span>
+          </footer>
+        </aside>
 
         <!-- ============================ TOASTS ============================= -->
         <div id="toasts"></div>
@@ -225,6 +254,7 @@
 
                     <div class="tp-actions">
                       <button id="start-button" class="cast-button">ENTER THE ARENA</button>
+                      <button id="train-button" class="quiet-button">Training Yard</button>
                       <button id="open-tree-button" class="quiet-button">Skill Tree</button>
                       <button id="open-cosmetics-button" class="quiet-button" data-cosmetics-open>Cosmetics</button>
                     </div>

@@ -157,29 +157,39 @@ export function lineMultiplier(n) {
 export function chantStrength(text, { named = false } = {}) {
   const lines = countLines(text);
   const words = powerWordsIn(text);
+  const wordCount = countWords(text);
 
   /*
-   * A bare name — one line, nothing else in it — is the half-power case. A name
-   * that sits inside a larger chant is already carried by the line multiplier
-   * and gets no extra treatment.
+   * "Bare" means a name and nothing else: one line, one or two words, no word of
+   * power in it. That covers a named spell ("fireball") and a raw element
+   * ("fire") alike, because both are the player doing the minimum.
+   *
+   * A *keyword on its own* is not bare — but it is not a line of verse either.
+   * It used to score the first rung of the line table (×1.2) while a whole
+   * spoken line scored ×1.0, which meant "burning" beat a real chant. A lone
+   * word of power is now a name that happens to be potent: half base, then its
+   * own keyword bonus, so adding a keyword to a bare name always helps and a
+   * bare keyword never outranks a line.
    */
-  /*
-   * A "bare" chant is a lone word: one line, one or two words, nothing of power
-   * in it. It covers both a named spell ("fireball") and a raw element ("fire"),
-   * because both are the player doing the minimum and both should pay half.
-   */
-  const loneWord = countWords(text) <= 2 && lines <= 1;
-  const bare = loneWord && words.length === 0;
+  const loneWord = wordCount <= 2 && lines <= 1;
+  const bare = loneWord;
 
   const keywordMul = keywordMultiplier(words.length);
   const base = bare ? 0.5 : lineMultiplier(lines);
 
-  // A bare name is exactly half, keyword-free, so there is nothing to compound.
-  const multiplier = bare ? 0.5 : base * keywordMul;
+  /*
+   * The power of a chant is the base it earns for how it is *spoken* (bare name,
+   * or a line, or several) times what it earns for the words of power inside it.
+   * One line of chant is the full base; keywords only ever add on top.
+   */
+  const multiplier = Math.min(6.5, base * keywordMul);
 
   return {
     multiplier: Math.round(multiplier * 1000) / 1000,
     bare,
+    // Kept distinct from `bare`: a lone keyword is bare in shape but carries
+    // strength, and the HUD says different things about each.
+    loneKeyword: bare && words.length > 0,
     lines,
     words: words.length,
     lineMultiplier: base,

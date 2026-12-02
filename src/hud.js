@@ -45,6 +45,14 @@ function escapeHtml(s) {
 export function createHud() {
   const root = $('#ui');
 
+  /*
+   * The suggestion column is fed from outside: the HUD knows how to draw three
+   * spells, but only the game knows which spells exist and what the player has
+   * mastered. `setAdvisor` installs the callback; it is called on every keystroke
+   * with the raw text and is expected to answer with ready-to-render entries.
+   */
+  let advisor = null;
+
   const el = {
     root,
     crosshair: $('#crosshair'),
@@ -64,6 +72,8 @@ export function createHud() {
     chantStatus: $('#chant-status'),
     chantHints: $('#chant-hints'),
     breakdown: $('#breakdown'),
+    advice: $('#chant-advice'),
+    adviceList: $('#advice-list'),
     meterFill: $('#meter-fill'),
     toasts: $('#toasts'),
     damageLayer: $('#damage-layer'),
@@ -342,10 +352,43 @@ export function createHud() {
     el.meterFill.style.boxShadow = `0 0 10px ${info.css}`;
   }
 
+  /**
+   * Draw the three suggestions for the words typed so far.
+   *
+   * Rebuilt wholesale rather than diffed: three items, at most one per
+   * keystroke, is far cheaper than the bookkeeping a diff would need. The list
+   * is hidden outright when the advisor has nothing useful to say, so an empty
+   * chant does not show three arbitrary spells as though they were advice.
+   */
+  function renderAdvice(text) {
+    if (!el.advice || !el.adviceList) return;
+    const items = advisor ? advisor(String(text || '')) : [];
+    if (!items || !items.length) {
+      el.advice.classList.remove('show');
+      el.adviceList.innerHTML = '';
+      return;
+    }
+    el.advice.classList.add('show');
+    el.adviceList.innerHTML = items
+      .map(
+        (it) => `
+        <li class="advice-item" style="--adv:${it.color || '#e6dcff'}">
+          <span class="advice-glyph">${it.glyph || '✧'}</span>
+          <span class="advice-body">
+            <span class="advice-name">${it.name}</span>
+            <span class="advice-why">${it.why || ''}</span>
+          </span>
+          <span class="advice-shape">${it.shape || ''}</span>
+        </li>`,
+      )
+      .join('');
+  }
+
   function refresh() {
     analysis = analyzeChant(el.chantInput.value);
     renderMirror(el.chantInput.value);
     renderBreakdown(analysis);
+    renderAdvice(el.chantInput.value);
     // Don't clobber the held-spell chip when the composer is closed.
     if (typing || !heldSpell) panelFromAnalysis(analysis);
     return analysis;
@@ -512,6 +555,14 @@ export function createHud() {
     setTyping,
     toast,
     damageNumber,
+    setAdvisor(fn) {
+      advisor = typeof fn === 'function' ? fn : null;
+      renderAdvice(el.chantInput ? el.chantInput.value : '');
+    },
+    /** Re-run the advisor for the current text (e.g. after binding a node). */
+    refreshAdvice() {
+      renderAdvice(el.chantInput ? el.chantInput.value : '');
+    },
     updatePlaceholder,
 
     /**

@@ -6,6 +6,7 @@
  */
 import * as THREE from 'three';
 import { ELEMENT_INFO } from './magic.js';
+import { blockedAtHeight } from './cover.js';
 
 // ---------------------------------------------------------------------------
 // Shared resources
@@ -429,6 +430,142 @@ const BUILDERS = {
   dark: buildDarkBolt,
 };
 
+/**
+ * Wind Cutter: a crescent of compressed air, thrown flat and spinning.
+ *
+ * The element's default air visual is an orb wreathed in rings, which is right
+ * for a blast of wind and wrong for a blade. The spell's name is a promise about
+ * its shape, so this one keeps that promise: a thin curved plane with a sharpened
+ * leading edge, and a trail of cut air behind it.
+ */
+function buildWindBlade() {
+  const group = new THREE.Group();
+
+  // The blade itself: a partial torus, squashed into a crescent.
+  const blade = new THREE.Mesh(
+    new THREE.TorusGeometry(0.62, 0.035, 6, 34, Math.PI * 0.92),
+    additiveMat({ color: 0xeafcff, opacity: 0.92 }),
+  );
+  blade.rotation.z = Math.PI * 0.54;
+  blade.scale.set(1, 0.72, 1);
+  group.add(blade);
+
+  // An inner echo, slightly behind and bluer, so the blade has some thickness.
+  const echo = new THREE.Mesh(
+    new THREE.TorusGeometry(0.62, 0.075, 6, 30, Math.PI * 0.88),
+    additiveMat({ color: 0x8fe4ff, opacity: 0.4 }),
+  );
+  echo.rotation.z = Math.PI * 0.54;
+  echo.scale.set(1, 0.72, 1);
+  echo.position.z = -0.03;
+  group.add(echo);
+
+  const glow = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: glowTex, color: 0xb8f6ff, transparent: true,
+      depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.55,
+    }),
+  );
+  glow.scale.setScalar(1.9);
+  group.add(glow);
+
+  // Two thin streaks of cut air trailing the blade.
+  const streaks = [];
+  for (let i = 0; i < 2; i++) {
+    const streak = new THREE.Mesh(
+      new THREE.BoxGeometry(0.014, 0.014, 0.85),
+      additiveMat({ color: 0xdffaff, opacity: 0.5 }),
+    );
+    streak.position.set((i - 0.5) * 0.42, 0, -0.5);
+    group.add(streak);
+    streaks.push(streak);
+  }
+
+  return {
+    group,
+    update(t) {
+      // Spin about the flight axis, so it reads as a thrown cutting disc.
+      blade.rotation.y = t * 11;
+      echo.rotation.y = t * 11;
+      const pulse = 1 + Math.sin(t * 22) * 0.05;
+      blade.scale.set(pulse, 0.72 * pulse, 1);
+      streaks.forEach((st, i) => {
+        st.position.z = -0.5 - ((t * 7 + i * 0.4) % 1) * 0.7;
+        st.material.opacity = 0.5 * (1 - ((t * 7 + i * 0.4) % 1));
+      });
+    },
+    color: 0xb8f6ff,
+    // A blade is wider than a bolt is round, so it is easier to clip with.
+    hitRadius: 0.52,
+  };
+}
+
+/**
+ * Rock Throw: an irregular stone with weight to it.
+ *
+ * The element default is already a rock, but it is a smooth dodecahedron. This
+ * shatters the silhouette so it reads as a thrown boulder rather than a ball of
+ * earth.
+ */
+function buildBoulder() {
+  const group = new THREE.Group();
+  const geo = new THREE.DodecahedronGeometry(0.44, 0);
+  // Push every vertex out unevenly: one boulder, not a die.
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const k = 0.85 + Math.random() * 0.34;
+    pos.setXYZ(i, pos.getX(i) * k, pos.getY(i) * k * 1.1, pos.getZ(i) * k);
+  }
+  geo.computeVertexNormals();
+
+  const rock = new THREE.Mesh(
+    geo,
+    standardMat({ color: 0x8a6a45, roughness: 1, flatShading: true }),
+  );
+  group.add(rock);
+
+  const glow = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: glowTex, color: 0xc79a63, transparent: true,
+      depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.4,
+    }),
+  );
+  glow.scale.setScalar(1.5);
+  group.add(glow);
+
+  // Grit falling off it as it flies.
+  const grit = [];
+  for (let i = 0; i < 4; i++) {
+    const bit = new THREE.Mesh(
+      new THREE.TetrahedronGeometry(0.05 + Math.random() * 0.05),
+      standardMat({ color: 0x6e5236, roughness: 1, flatShading: true }),
+    );
+    group.add(bit);
+    grit.push({ mesh: bit, a: Math.random() * 6.28, r: 0.5 + Math.random() * 0.3, s: 2 + Math.random() * 2 });
+  }
+
+  return {
+    group,
+    update(t) {
+      rock.rotation.x += 0.09;
+      rock.rotation.z += 0.06;
+      grit.forEach((g) => {
+        const a = g.a + t * g.s;
+        g.mesh.position.set(Math.cos(a) * g.r, Math.sin(a) * g.r * 0.7, -0.4);
+        g.mesh.rotation.x = a;
+      });
+    },
+    color: 0xc79a63,
+    hitRadius: 0.46,
+  };
+}
+
+/** Per-spell visuals, where a spell's name promises a shape its element does not. */
+const SPELL_BUILDERS = {
+  windcutter: buildWindBlade,
+  rockthrow: buildBoulder,
+};
+
 // ---------------------------------------------------------------------------
 // Spell system
 // ---------------------------------------------------------------------------
@@ -458,9 +595,15 @@ export function createSpellSystem(scene, { getTargets } = {}) {
    * @param {string} opts.title
    * @returns {object} the projectile
    */
-  function cast({ element, power, damage, origin, direction, speed, title, analysis }) {
+  function cast({ element, power, damage, origin, direction, speed, title, analysis, spellId }) {
     const info = ELEMENT_INFO[element] || ELEMENT_INFO.arcane;
-    const visual = (BUILDERS[element] || buildFireBolt)();
+    /*
+     * A spell may override its element's visual when its name promises a shape
+     * the element does not have: Wind Cutter is a cutting arc, not an orb, and
+     * Rock Throw is a boulder rather than a die.
+     */
+    const builder = (spellId && SPELL_BUILDERS[spellId]) || BUILDERS[element] || buildFireBolt;
+    const visual = builder();
     visual.group.position.copy(origin);
     scene.add(visual.group);
 
@@ -475,7 +618,9 @@ export function createSpellSystem(scene, { getTargets } = {}) {
       mesh: visual.group,
       visual,
       velocity: direction.clone().multiplyScalar(speed || 34),
-      radius,
+      // A blade is wider than a bolt is round; the builder decides its own girth.
+      radius: visual.hitRadius || radius,
+      spellId: spellId || null,
       life: 0,
       maxLife: 4.2,
       alive: true,
@@ -1089,6 +1234,13 @@ export function createSpellSystem(scene, { getTargets } = {}) {
       return { hit: true, point: pos.clone(), ground: true };
     }
 
+    /*
+     * Cover stops a bolt outright. Checked before targets so a wall between you
+     * and a dummy genuinely protects it.
+     */
+    const wall = blockedAtHeight(pos.x, pos.y, pos.z);
+    if (wall) return { hit: true, point: pos.clone(), cover: wall };
+
     // Targets
     const targets = getTargets ? getTargets() : [];
     for (const target of targets) {
@@ -1100,11 +1252,13 @@ export function createSpellSystem(scene, { getTargets } = {}) {
       }
     }
 
-    // Arena pillars / obstacles (approx: treat the stone ring as solid)
     return null;
   }
 
   function update(dt, elapsed) {
+    // Shaped abilities (slashes, fields, beams) resolve on their own clock.
+    updateAbilities(dt);
+
     // Projectiles
     for (let i = projectiles.length - 1; i >= 0; i--) {
       const p = projectiles[i];
@@ -1206,8 +1360,339 @@ export function createSpellSystem(scene, { getTargets } = {}) {
     return out;
   }
 
+  /**
+   * Side effects applied to a target by a shaped ability.
+   *
+   * These are deliberately lightweight — a visual and a number. The point of a
+   * slash versus a ball is how it reaches the target and what it looks like on
+   * arrival, not a second combat system bolted on.
+   */
+  const abilities = [];
+
+  /**
+   * Fire a shaped ability: a slash, a cone, a nova, a beam, a field.
+   *
+   * Unlike `cast`, which always spawns a travelling projectile, this resolves
+   * the *shape* the ability's own description promised. `Wind Cutter` leaves a
+   * thin crescent that cuts; `Fireball` remains a ball. Damage is delivered here
+   * rather than by a projectile collision, so a cone hits everything inside it
+   * in the same instant.
+   *
+   * @returns {number} how many targets were struck
+   */
+  function strike({
+    element,
+    delivery,
+    damage,
+    origin,
+    direction,
+    radius = 0,
+    range = 24,
+    title,
+    analysis,
+    cone = Math.PI / 5,
+    speed = 34,
+  }) {
+    const info = ELEMENT_INFO[element] || ELEMENT_INFO.arcane;
+    const targets = getTargets ? getTargets() : [];
+    let hits = 0;
+
+    const aim = direction.clone().normalize();
+    const origin2 = origin.clone();
+    origin2.y = Math.max(origin2.y, 1.1);
+
+    /** Damage one target, with a floating number at its chest. */
+    const smite = (target, amount, point) => {
+      if (!target || !target.alive) return;
+      const dealt = Math.round(amount);
+      if (dealt <= 0) return;
+      target.hp = Math.max(0, target.hp - dealt);
+      // The dummy records its own hits so the training readout and the HUD's
+      // damage numbers both read the same event.
+      (target.hits || (target.hits = [])).push({ amount: dealt, element, point: point.clone() });
+      if (target.hp <= 0) {
+        target.alive = false;
+        if (target.onDeath) target.onDeath();
+      }
+      hits++;
+    };
+
+    const flatPoint = (target) => target.position.clone().setY(target.position.y + 1.2);
+
+    switch (delivery) {
+      // ------------------------------------------------------------- slash
+      case 'slash': {
+        /*
+         * A crescent of cutting air thrown flat and wide. It travels with its
+         * own lifetime rather than a projectile object, because a slash is a
+         * short-lived plane rather than a sphere.
+         */
+        const group = new THREE.Group();
+        const crescent = new THREE.Mesh(
+          new THREE.TorusGeometry(1.5, 0.055, 8, 40, Math.PI * 1.15),
+          additiveMat({ color: info.accent, opacity: 0.95 }),
+        );
+        crescent.rotation.y = Math.PI / 2;
+        group.add(crescent);
+        const glow = new THREE.Sprite(
+          new THREE.SpriteMaterial({
+            map: glowTex, color: info.color, transparent: true,
+            depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.8,
+          }),
+        );
+        glow.scale.setScalar(3.4);
+        group.add(glow);
+        group.position.copy(origin2);
+        group.lookAt(origin2.clone().add(aim));
+        scene.add(group);
+
+        abilities.push({
+          kind: 'slash', group, crescent, glow, element, damage,
+          direction: aim.clone(), travelled: 0, life: 0, range, speed: speed * 1.6,
+          hit: new Set(),
+        });
+        break;
+      }
+
+      // -------------------------------------------------------------- beam
+      case 'beam': {
+        const length = Math.min(range, 60);
+        const geo = new THREE.CylinderGeometry(0.16, 0.05, length, 7, 1, true);
+        geo.translate(0, length / 2, 0);
+        const mesh = new THREE.Mesh(geo, additiveMat({ color: info.accent, opacity: 0.9 }));
+        mesh.position.copy(origin2);
+        mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), aim);
+        scene.add(mesh);
+        abilities.push({ kind: 'beam', group: mesh, life: 0, maxLife: 0.32, element });
+        spawnFlash(origin2, info.color, 1.4);
+
+        for (const target of targets) {
+          const to = flatPoint(target).sub(origin2);
+          const along = to.dot(aim);
+          if (along < 0 || along > length) continue;
+          const perp = to.clone().addScaledVector(aim, -along).length();
+          if (perp < 1.5 + (target.radius || 0.9)) smite(target, damage, flatPoint(target));
+        }
+        break;
+      }
+
+      // -------------------------------------------------------------- cone
+      case 'cone': {
+        const len = Math.min(range || 12, 26);
+        // A visible fan on the ground so the reach is honest.
+        const fan = new THREE.Mesh(
+          new THREE.CircleGeometry(len, 24, -cone, cone * 2),
+          additiveMat({ color: info.color, opacity: 0.3 }),
+        );
+        fan.rotation.x = -Math.PI / 2;
+        fan.position.copy(origin2).setY(groundHeightAt(origin2.x, origin2.z) + 0.08);
+        fan.rotation.z = -Math.atan2(aim.x, aim.z);
+        scene.add(fan);
+        abilities.push({ kind: 'fan', group: fan, fan, life: 0, maxLife: 0.5, element });
+
+        for (const target of targets) {
+          const to = flatPoint(target).sub(origin2);
+          const dist = to.length();
+          if (dist > len) continue;
+          const angle = to.normalize().angleTo(aim);
+          if (angle <= cone) {
+            // Damage falls off with distance, as a cone should.
+            const fall = 1 - 0.45 * (dist / len);
+            smite(target, damage * fall, flatPoint(target));
+          }
+        }
+        break;
+      }
+
+      // -------------------------------------------------------------- nova
+      case 'nova': {
+        const reach = radius > 0 ? radius : 9;
+        spawnRing(origin2.clone().setY(groundHeightAt(origin2.x, origin2.z) + 0.2), info.color, reach, 0.7, { flat: true, thickness: 0.14 });
+        spawnRing(origin2, info.accent, reach * 0.8, 0.5);
+        spawnFlash(origin2, info.color, 2);
+        impactLight.color.copy(new THREE.Color(info.accent));
+        impactLight.position.copy(origin2);
+        impactLight.intensity = 16;
+        lightColor.copy(new THREE.Color(info.accent));
+        lightT = 0.4;
+
+        for (const target of targets) {
+          const dist = flatPoint(target).distanceTo(origin2);
+          if (dist <= reach + (target.radius || 0.9)) {
+            const fall = 1 - 0.5 * (dist / (reach + 1));
+            smite(target, damage * fall, flatPoint(target));
+          }
+        }
+        break;
+      }
+
+      // -------------------------------------------------------------- zone
+      case 'zone': {
+        const reach = radius > 0 ? radius : 3.5;
+        // The field lands where the caster is aiming, out to a sensible range.
+        const centre = origin2.clone().addScaledVector(aim, Math.min(range * 0.6, 16));
+        centre.y = groundHeightAt(centre.x, centre.z);
+        spawnRing(centre.clone().setY(centre.y + 0.12), info.color, reach, 1.1, { flat: true, thickness: 0.1 });
+        abilities.push({
+          kind: 'zone', group: null, centre, reach, life: 0,
+          maxLife: 3.2, element, info, tick: 0,
+        });
+
+        for (const target of targets) {
+          if (flatPoint(target).setY(0).distanceTo(centre.clone().setY(0)) <= reach + 0.9) {
+            smite(target, damage, flatPoint(target));
+          }
+        }
+        break;
+      }
+
+      // ------------------------------------------------------------ spear
+      case 'spear': {
+        // A volley of shards, each its own small projectile: a spear is a
+        // narrow fast thing, so three in a tight fan read better than one ball.
+        for (let i = -1; i <= 1; i++) {
+          const spread = aim.clone();
+          spread.applyAxisAngle(new THREE.Vector3(0, 1, 0), i * 0.045);
+          cast({
+            element, power: 1.2, damage: Math.round(damage / 2.4),
+            origin: origin2.clone(), direction: spread, speed: speed * 1.25,
+            title, analysis,
+          });
+        }
+        break;
+      }
+
+      // ------------------------------------------------------------ chain
+      case 'chain': {
+        /*
+         * Hits the nearest target, then leaps to the next nearest within reach.
+         * Drawn as a line between each link so the cascade is visible.
+         */
+        const reach = radius > 0 ? radius : Math.max(3.5, range * 0.3);
+        let from = origin2;
+        const used = new Set();
+        for (let link = 0; link < 4; link++) {
+          let best = null;
+          let bestDist = Infinity;
+          for (const target of targets) {
+            if (!target.alive || used.has(target)) continue;
+            const d = flatPoint(target).distanceTo(from);
+            if (d < bestDist && d <= reach * 1.8) {
+              bestDist = d;
+              best = target;
+            }
+          }
+          if (!best) break;
+          used.add(best);
+          const point = flatPoint(best);
+          const geo = new THREE.CylinderGeometry(0.06, 0.06, from.distanceTo(point), 5, 1, true);
+          geo.translate(0, from.distanceTo(point) / 2, 0);
+          const arcLine = new THREE.Mesh(geo, additiveMat({ color: info.accent, opacity: 0.9 }));
+          arcLine.position.copy(from);
+          arcLine.quaternion.setFromUnitVectors(
+            new THREE.Vector3(0, 1, 0),
+            point.clone().sub(from).normalize(),
+          );
+          scene.add(arcLine);
+          abilities.push({ kind: 'line', group: arcLine, life: 0, maxLife: 0.28, element });
+          smite(best, damage * Math.pow(0.8, link), point);
+          from = point;
+        }
+        break;
+      }
+
+      // ------------------------------------------------------------- self
+      case 'self':
+      default: {
+        // A self ability still needs to be visibly a cast.
+        spawnFlash(origin2, info.color, 1.2);
+        spawnRing(origin2, info.accent, 2.2, 0.6);
+        break;
+      }
+    }
+
+    return hits;
+  }
+
+  /** Step the shaped abilities, retiring each as its life runs out. */
+  function updateAbilities(dt) {
+    for (let i = abilities.length - 1; i >= 0; i--) {
+      const a = abilities[i];
+      a.life += dt;
+      let dead = false;
+
+      if (a.kind === 'slash') {
+        a.travelled += a.speed * dt;
+        a.group.position.addScaledVector(a.direction, a.speed * dt);
+        a.group.lookAt(a.group.position.clone().add(a.direction));
+        a.crescent.rotation.z += dt * 9;
+        a.glow.material.opacity = Math.max(0, 0.85 * (1 - a.life / 0.7));
+
+        // Sweep hit test: everything within a band around the plane's path.
+        const targets = getTargets ? getTargets() : [];
+        for (const target of targets) {
+          if (!target.alive || a.hit.has(target)) continue;
+          const to = target.position.clone().setY(target.position.y + 1.2).sub(a.group.position);
+          const along = to.dot(a.direction);
+          const perp = to.clone().addScaledVector(a.direction, -along).length();
+          if (Math.abs(along) < 1.7 && perp < 2.4 + (target.radius || 0.9)) {
+            a.hit.add(target);
+            target.hp = Math.max(0, target.hp - Math.round(a.damage));
+            (target.hits || (target.hits = [])).push({
+              amount: Math.round(a.damage), element: a.element,
+              point: target.position.clone().setY(target.position.y + 1.2),
+            });
+            if (target.hp <= 0) {
+              target.alive = false;
+              if (target.onDeath) target.onDeath();
+            }
+            spawnFlash(target.position.clone().setY(target.position.y + 1.2), a.element === 'air' ? 0xb8f6ff : 0xffffff, 1.1);
+          }
+        }
+        if (a.travelled > a.range || a.life > 0.85) dead = true;
+      } else if (a.kind === 'zone') {
+        // A field ticks; each tick smites what is standing in it.
+        a.tick += dt;
+        if (a.tick >= 0.5) {
+          a.tick = 0;
+          const targets = getTargets ? getTargets() : [];
+          for (const target of targets) {
+            if (!target.alive) continue;
+            const p = target.position.clone().setY(0);
+            if (p.distanceTo(a.centre.clone().setY(0)) <= a.reach + 0.9) {
+              const dealt = Math.round(a.damage * 0.22);
+              target.hp = Math.max(0, target.hp - dealt);
+              (target.hits || (target.hits = [])).push({
+                amount: dealt, element: a.element,
+                point: target.position.clone().setY(target.position.y + 1.2),
+              });
+              if (target.hp <= 0) {
+                target.alive = false;
+                if (target.onDeath) target.onDeath();
+              }
+            }
+          }
+          spawnRing(a.centre.clone().setY(a.centre.y + 0.1), a.info.color, a.reach * 0.9, 0.5, { flat: true });
+        }
+        if (a.life > a.maxLife) dead = true;
+      } else if (a.kind === 'line' || a.kind === 'beam' || a.kind === 'fan') {
+        if (a.group && a.kind !== 'fan') {
+          a.group.material.opacity = Math.max(0, 0.9 * (1 - a.life / a.maxLife));
+        }
+        if (a.fan) a.fan.material.opacity = Math.max(0, 0.3 * (1 - a.life / a.maxLife));
+        if (a.life > a.maxLife) dead = true;
+      }
+
+      if (dead) {
+        if (a.group) scene.remove(a.group);
+        abilities.splice(i, 1);
+      }
+    }
+  }
+
   return {
     cast,
+    strike,
     update,
     drainEvents,
     projectiles,
@@ -1215,4 +1700,11 @@ export function createSpellSystem(scene, { getTargets } = {}) {
     spawnFlash,
     spawnRing,
   };
+}
+
+/** Ground height, mirrored from world.js without importing the whole sky. */
+function groundHeightAt(x, z) {
+  const d = Math.hypot(x, z);
+  if (d < 24) return 0;
+  return Math.min(2.4, (d - 24) * 0.06);
 }

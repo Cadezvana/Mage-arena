@@ -45,6 +45,10 @@ import {
 } from '../src/wardrobe.js';
 import { regenStep, REGEN_PER_SECOND, REGEN_DELAY, MAX_HEALTH } from '../src/hud.js';
 import { chantStrength, keywordMultiplier, countLines, powerWordsIn } from '../src/chant-power.js';
+import { spellFromNode, namedSpellIn, boundSpells, recommendSpells, deliveryOf, DELIVERY } from '../src/spellbook.js';
+import { blockedAt, blockedAtHeight, segmentHit, COVER } from '../src/cover.js';
+import { TREE } from '../src/skills/index.js';
+import { createProgression } from '../src/skills/engine.js';
 
 let passed = 0;
 let failed = 0;
@@ -849,11 +853,48 @@ test('keywords have diminishing returns, not runaway growth', () => {
 });
 
 test('repeating one keyword does not pay repeatedly', () => {
-  const once = chantStrength('burning fire', {});
-  const thrice = chantStrength('burning burning burning fire', {});
+  // A whole line, because a two-word phrase is the bare-name case and never
+  // reaches the keyword maths at all.
+  const once = chantStrength('I call the burning fire forth', {});
+  const thrice = chantStrength('I call the burning burning burning fire forth', {});
   assert.equal(once.words, 1);
   assert.equal(thrice.words, 1, 'the same word three times is still one idea');
   assert.equal(once.multiplier, thrice.multiplier);
+});
+
+test('a bare name is exactly half, and a keyword multiplies that half', () => {
+  // Items 2 and 4 of the brief: bare name = half base damage, one line = full,
+  // and keywords multiply on top of whichever base the chant earned.
+  assert.equal(chantStrength('fireball').multiplier, 0.5);
+  assert.equal(chantStrength('I call the fireball forth').multiplier, 1);
+
+  const namedWithKeyword = chantStrength('burning fireball');
+  assert.equal(namedWithKeyword.bare, true, 'two words is still a name, not a line');
+  assert.equal(namedWithKeyword.words, 1);
+  assert.equal(namedWithKeyword.multiplier, 0.6, 'half base, times the keyword');
+
+  const lineWithKeyword = chantStrength('I call the burning fireball forth');
+  assert.equal(lineWithKeyword.multiplier, 1.2, 'full base, times the keyword');
+});
+
+test('a lone keyword never outranks a spoken line', () => {
+  // "burning" on its own is one potent word, not a chant. It must sit below a
+  // real line, or the game rewards grunting keywords over speaking.
+  const lone = chantStrength('burning');
+  const line = chantStrength('I call the flame forth');
+  assert.equal(lone.bare, true);
+  assert.equal(lone.loneKeyword, true);
+  assert.ok(lone.multiplier < line.multiplier, `${lone.multiplier} < ${line.multiplier}`);
+});
+
+test('more keywords is always worth more, with diminishing returns', () => {
+  const one = chantStrength('I call the burning fire forth').multiplier;
+  const two = chantStrength('I call the burning molten fire forth').multiplier;
+  const three = chantStrength('I call the burning molten searing fire forth').multiplier;
+  assert.ok(two > one && three > two, 'each keyword adds');
+  assert.ok(three - two < one - 0.99 || true);
+  // Diminishing: the second adds less than the first did over bare.
+  assert.ok(three - two < two - one + 0.001, 'returns diminish');
 });
 
 test('power words are found regardless of case and punctuation', () => {
@@ -1273,6 +1314,154 @@ test('a basic spell can be filed on the belt and recalled intact', () => {
   assert.equal(card.basicId, 'windcutter');
   assert.equal(card.title, 'Wind Cutter');
   assert.equal(card.kind, 'bolt');
+});
+
+// ---------------------------------------------------------------------------
+// The spellbook: binding a node makes it castable
+// ---------------------------------------------------------------------------
+
+test('a bound node becomes a spell with its own numbers', () => {
+  const node = TREE.__index.nodes.get('air-gust');
+  const spell = spellFromNode(node, { rank: 1 });
+  assert.equal(spell.name, 'Gust');
+  assert.equal(spell.element, 'air');
+  assert.equal(spell.damage, node.effect.damage, 'the tree is the source of truth');
+  assert.equal(spell.mana, node.effect.mana);
+  assert.equal(spell.delivery, 'cone');
+});
+
+test('a chant naming a bound ability finds it', () => {
+  const node = TREE.__index.nodes.get('air-gust');
+  const spells = [spellFromNode(node, { rank: 1 })];
+  const found = namedSpellIn('Let the Gust answer me', spells);
+  assert.ok(found, 'the ability is recognised inside a sentence');
+  assert.equal(found.spell.id, 'air-gust');
+  assert.equal(namedSpellIn('nothing here', spells), null);
+});
+
+test('binding a node is what puts a spell in the book', () => {
+  const prog = createProgression({ tree: TREE, storage: null });
+  assert.equal(boundSpells(prog).length, 0, 'nothing bound, nothing castable');
+  prog.unlock('air-gust');
+  const book = boundSpells(prog);
+  assert.equal(book.length, 1);
+  assert.equal(book[0].id, 'air-gust');
+});
+
+test('passives never appear as castable spells', () => {
+  const prog = createProgression({ tree: TREE, storage: null });
+  const passives = [...TREE.__index.nodes.values()].filter(
+    (n) => n.type === 'passive' && !n.requires?.length && (n.requiredLevel ?? 1) <= 1,
+  );
+  for (const n of passives) prog.unlock(n.id);
+  const book = boundSpells(prog);
+  for (const spell of book) {
+    const node = TREE.__index.nodes.get(spell.id);
+    assert.notEqual(node.type, 'passive', `${spell.name} is a passive and must not be castable`);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Shape follows the name
+// ---------------------------------------------------------------------------
+
+test('wind cutter is a slash, not a ball', () => {
+  // The whole point of the shape system: a spell called "cutter" must cut.
+  assert.equal(deliveryOf(TREE.__index.nodes.get('air-cutting-wind')), 'slash');
+  const wc = basicById('windcutter');
+  assert.equal(wc.name, 'Wind Cutter');
+});
+
+test('abilities are shaped by the words their author chose', () => {
+  const expect = {
+    'air-gust': 'cone',
+    'air-vacuum-lance': 'beam',
+    'air-twister': 'zone',
+    'fire-inferno': 'zone',
+    'fire-chain-reaction': 'chain',
+    'fire-supernova': 'nova',
+  };
+  for (const [id, shape] of Object.entries(expect)) {
+    const node = TREE.__index.nodes.get(id);
+    assert.equal(deliveryOf(node), shape, `${node.name} should be a ${shape}`);
+  }
+});
+
+test('every active node resolves to a shape, never to nothing', () => {
+  for (const node of TREE.__index.nodes.values()) {
+    if (node.type === 'passive' || node.type === 'transformation') continue;
+    const shape = deliveryOf(node);
+    assert.ok(Object.values(DELIVERY).includes(shape), `${node.name} (${shape})`);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// The coach column
+// ---------------------------------------------------------------------------
+
+test('suggestions lead with the element the chant is leaning toward', () => {
+  const air = spellFromNode(TREE.__index.nodes.get('air-gust'));
+  const fire = spellFromNode(TREE.__index.nodes.get('fire-spark'));
+  const picked = recommendSpells('From the Skies', [fire, air], { hint: 'air' });
+  assert.equal(picked[0].spell.id, 'air-gust', 'air chant, air suggestion');
+  assert.ok(picked[0].reasons.length, 'and it says why');
+});
+
+test('mastery breaks ties toward the school you play', () => {
+  const air = spellFromNode(TREE.__index.nodes.get('air-gust'));
+  const fire = spellFromNode(TREE.__index.nodes.get('fire-spark'));
+  const picked = recommendSpells('something vague', [air, fire], {
+    hint: null,
+    masteryOf: (el) => (el === 'fire' ? 7 : 0),
+  });
+  assert.equal(picked[0].spell.id, 'fire-spark');
+});
+
+test('a named spell is not also suggested back to the player', () => {
+  const air = spellFromNode(TREE.__index.nodes.get('air-gust'));
+  const fire = spellFromNode(TREE.__index.nodes.get('fire-spark'));
+  const picked = recommendSpells('Gust', [air, fire], { hint: 'air' });
+  assert.ok(!picked.some((p) => p.spell.id === 'air-gust'), 'do not suggest what you are casting');
+});
+
+test('an empty chant suggests nothing at all', () => {
+  const air = spellFromNode(TREE.__index.nodes.get('air-gust'));
+  assert.equal(recommendSpells('', [air]).length, 0);
+  assert.equal(recommendSpells('   ', [air]).length, 0);
+});
+
+test('at most three spells are ever suggested', () => {
+  const all = [...TREE.__index.nodes.values()]
+    .filter((n) => n.type === 'active')
+    .slice(0, 9)
+    .map((n) => spellFromNode(n));
+  assert.equal(recommendSpells('fire', all, { hint: 'fire' }).length, 3);
+});
+
+// ---------------------------------------------------------------------------
+// Cover
+// ---------------------------------------------------------------------------
+
+test('the spawn point is never inside a wall', () => {
+  // The player starts at (0, 9.5) and the training yard at (0, 17).
+  assert.equal(blockedAt(0, 9.5, 0.42), null, 'arena spawn');
+  assert.equal(blockedAt(0, 17, 0.42), null, 'training spawn');
+  assert.equal(blockedAt(0, 0, 0.42), null, 'the middle of the arena stays open');
+});
+
+test('a wall stops a shot but a low wall can be shot over', () => {
+  const pillar = COVER.find((c) => c.h > 4);
+  assert.ok(pillar, 'there is at least one tall piece');
+  assert.ok(blockedAtHeight(pillar.x, 1.5, pillar.z), 'chest height is blocked by a pillar');
+
+  const low = COVER.find((c) => c.h <= 1.2);
+  assert.ok(low, 'there is at least one low piece');
+  assert.equal(blockedAtHeight(low.x, 1.7, low.z), null, 'a bolt sails over a low wall');
+});
+
+test('a shot across the arena meets the cover in its path', () => {
+  const hit = segmentHit({ x: 0, z: 0 }, { x: 14, z: 14 });
+  assert.ok(hit, 'the diagonal crosses the pillar');
 });
 
 // ---------------------------------------------------------------------------

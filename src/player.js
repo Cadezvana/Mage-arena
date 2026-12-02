@@ -34,7 +34,20 @@ export function createPlayer(camera, domElement) {
     fovTarget: 74,
     shake: 0,
     shakeDecay: 6,
+
+    /*
+     * Cover, installed by the game once the arena exists. Kept optional so the
+     * player can be constructed (and tested) before there is a map.
+     */
+    collider: null,
   };
+
+  /** How wide the player is, for pushing off walls. */
+  const PLAYER_RADIUS = 0.42;
+
+  // The last position that was not inside a wall. Restoring this is how a
+  // collision resolves.
+  const lastSafe = { x: player.position.x, z: player.position.z };
 
   /*
    * Input state is a *set of held keys*, not a running total.
@@ -169,6 +182,22 @@ export function createPlayer(camera, domElement) {
       const k = maxRadius / distFromCenter;
       player.position.x *= k;
       player.position.z *= k;
+    }
+
+    /*
+     * Cover is solid. Resolving it by pushing back along the last safe position
+     * rather than by sliding keeps this a dozen lines; walking into a wall stops
+     * you, and the arena is open enough that you are never trapped by it.
+     */
+    if (player.collider) {
+      const hit = player.collider.blockedAt(player.position.x, player.position.z, PLAYER_RADIUS);
+      if (hit) {
+        player.position.x = lastSafe.x;
+        player.position.z = lastSafe.z;
+      } else {
+        lastSafe.x = player.position.x;
+        lastSafe.z = player.position.z;
+      }
     }
 
     const floor = player.getHeight(player.position.x, player.position.z);
