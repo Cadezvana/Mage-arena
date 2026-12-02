@@ -26,6 +26,7 @@ import { createAudio } from './audio.js';
 import { createWand } from './wand.js';
 import { buildCharacter } from './character.js';
 import { analyzeChant, ELEMENT_INFO } from './magic.js';
+import { createSlots, slotForKey } from './slots.js';
 
 // ---------------------------------------------------------------------------
 // Renderer / scene
@@ -70,6 +71,11 @@ const storage = (() => {
 })();
 
 const progression = createProgression({ tree: TREE, storage });
+
+// The three-spell belt. Nothing here touches the renderer; the HUD draws the
+// cards and the keys below recall them.
+const slots = createSlots();
+let activeSlot = -1;
 
 const skillTree = createSkillTreeUi({
   progression,
@@ -168,6 +174,96 @@ function currentAnalysis() {
   return analyzeChant(hud.el.chantInput.value);
 }
 
+// ---------------------------------------------------------------------------
+// Spell belt
+// ---------------------------------------------------------------------------
+
+/** Redraw the three cards, marking whichever one is currently in hand. */
+function refreshBelt() {
+  hud.renderBelt(slots.all(), activeSlot);
+}
+
+/**
+ * File a freshly bound chant into the belt.
+ *
+ * Called from submitChant, so every chant that resolves into a real spell is
+ * kept — whether the player then fires it, lets go of Shift, or pauses. A
+ * chant that was refused (no element) never reaches here.
+ */
+function fileSpell(analysis, text) {
+  const res = slots.store(analysis, text);
+  if (!res.ok) return res;
+
+  // Clear the active marker: the thing in hand is now a card, not a slot.
+  activeSlot = -1;
+  refreshBelt();
+
+  // Flash the card that just landed. The store's index is authoritative; if an
+  // old card was evicted, that slot is the one to animate.
+  const node = hud.el.belt && hud.el.belt.querySelector(`.slot[data-slot="${res.index}"]`);
+  if (node) {
+    node.classList.remove('is-new');
+    void node.offsetWidth;
+    node.classList.add('is-new');
+    setTimeout(() => node.classList.remove('is-new'), 600);
+  }
+
+  const card = res.card;
+  hud.toast(
+    res.replaced
+      ? `${card.title} → slot ${res.index + 1} (replaced the oldest)`
+      : `${card.title} → slot ${res.index + 1}`,
+    card.element,
+    1500,
+  );
+
+  return res;
+}
+
+/**
+ * Raise a stored spell back into the hand.
+ *
+ * The card is rebuilt into a full analysis from its own words, so passives,
+ * mana and damage are all resolved fresh at fire time — recalling a card is
+ * indistinguishable from re-typing it, except for the five seconds saved.
+ */
+function recallSlot(index) {
+  const card = slots.get(index);
+  if (!card) {
+    // A quiet nudge, not a warning: pressing a bound key on an empty slot is an
+    // ordinary thing to do and should not read as an error.
+    audio.deny();
+    hud.toast(`Slot ${index + 1} is empty — chant to fill it`, 'info', 1100);
+    return;
+  }
+
+  const analysis = analyzeChant(card.text);
+  // Fall back to the stored numbers if the words no longer parse (a data edit
+  // between sessions), so a card is never dead weight.
+  if (!analysis.wordCount || analysis.element === 'arcane') {
+    analysis.title = card.title;
+    analysis.element = card.element;
+    analysis.elementInfo = ELEMENT_INFO[card.element] || ELEMENT_INFO.arcane;
+    analysis.power = card.power;
+    analysis.damage = card.damage;
+    analysis.tier = card.tier;
+    analysis.wordCount = card.wordCount || 1;
+    analysis.rhymePairs = card.rhymePairs || 0;
+  }
+
+  state.heldSpell = analysis;
+  state.lastSubmittedText = card.text;
+  activeSlot = index;
+
+  hud.setHeldSpell(analysis);
+  hud.setTyping(false);
+  hud.resetChant();
+  showPreview(analysis);
+  refreshBelt();
+  audio.hold(analysis.element);
+  hud.toast(`Slot ${index + 1} · ${card.title}`, card.element, 1200);
+}
+
 /** Turn the current chant into a held spell (does not fire). */
 function submitChant(text, { auto = false } = {}) {
   const analysis = analyzeChant(text);
@@ -208,6 +304,11 @@ function submitChant(text, { auto = false } = {}) {
   // The circle stays charged, displaying the held spell.
   showPreview(analysis);
   hud.setHeldSpell(analysis);
+
+  // Every bound chant is kept: the belt is the record of what you have spoken,
+  // so letting go of Shift or pausing can never lose a chant you worked for.
+  fileSpell(analysis, text);
+
   return analysis;
 }
 
@@ -316,11 +417,19 @@ function fireHeldSpell() {
   magicCircle.burst(power);
   hud.flashScreen(info.css);
 
+  // A cast spends the card it came from — the slot empties and can be refilled
+  // by the next chant. A spell bound but never fired stays on the belt.
+  if (activeSlot >= 0) {
+    slots.take(activeSlot);
+    activeSlot = -1;
+  }
+
   // Clear the held spell; the next cast requires a fresh chant.
   state.heldSpell = null;
   state.castCooldown = FIRE_COOLDOWN;
   hud.setHeldSpell(null);
   hud.resetChant();
+  refreshBelt();
   showPreview(analyzeChant(''));
 }
 
@@ -433,6 +542,22 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
+  /*
+   * 1 / 2 / 3 raise a stored spell.
+   *
+   * Guarded while the composer is open, or the digits would be stolen from the
+   * words being typed ("3 dragons" must type a 3, not swap slots). Also guarded
+   * before the game starts and while paused, since nothing can be cast then.
+   */
+  if (!hud.typing && state.started && !state.paused) {
+    const slotIndex = slotForKey(e.code);
+    if (slotIndex >= 0) {
+      e.preventDefault();
+      if (!e.repeat) recallSlot(slotIndex);
+      return;
+    }
+  }
+
   if (e.code === 'Escape') {
     if (hud.typing) {
       hud.setTyping(false);
@@ -521,6 +646,24 @@ document.addEventListener('pointerlockchange', () => {
   }
   if (locked) hud.setLockHint(false);
 });
+
+/*
+ * While the composer is open, left-click has to bind the chant — but the
+ * composer is a full-screen overlay sitting above the canvas, so a click during
+ * typing never reaches the canvas listener below. That made "LMB binds" true
+ * only on paper: clicking while composing silently did nothing, the chant never
+ * resolved, and nothing ever reached the spell belt. Listen on the overlay
+ * itself, in the capture phase, so the click is caught wherever inside it lands.
+ */
+document.getElementById('chant-overlay')?.addEventListener(
+  'click',
+  () => {
+    if (!state.started || state.paused) return;
+    if (!hud.typing) return;
+    commitChant();
+  },
+  true,
+);
 
 // A single left-click does the obvious thing in whatever state you are in:
 // while composing it binds the chant, otherwise it casts and restores mouse look.

@@ -56,6 +56,7 @@ export function createHud() {
     rhymeFlash: $('#rhyme-flash'),
     hintBar: $('#hint-bar'),
     fps: $('#fps'),
+    belt: $('#spell-belt'),
   };
 
   let typing = false;
@@ -343,6 +344,56 @@ export function createHud() {
     autoGrow();
   }
 
+  // -------------------------------------------------------------- spell belt
+  /**
+   * Draw the three slot cards.
+   *
+   * `cards` is the store's array (nulls for empty slots) and `active` is the
+   * slot index the mage is holding, so the card that is ready to fire reads as
+   * lit while the others sit back. Everything here is plain DOM: the belt must
+   * stay readable at 2 fps as well as 144, so it never touches the render loop.
+   */
+  function renderBelt(cards, active = -1) {
+    if (!el.belt) return;
+    const nodes = el.belt.querySelectorAll('.slot');
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i];
+      const card = cards[i];
+      const info = (card && ELEMENT_INFO[card.element]) || null;
+
+      node.classList.toggle('is-filled', !!card);
+      node.classList.toggle('is-active', i === active);
+
+      const glyph = node.querySelector('.slot-glyph');
+      const name = node.querySelector('.slot-name');
+      const meta = node.querySelector('.slot-meta');
+
+      if (!card) {
+        name.textContent = 'Empty';
+        meta.textContent = '—';
+        glyph.textContent = '✧';
+        glyph.style.color = '';
+        glyph.style.textShadow = '';
+        node.style.removeProperty('--el');
+        node.removeAttribute('title');
+        continue;
+      }
+
+      glyph.textContent = info ? info.glyph : '✧';
+      glyph.style.color = info ? info.cssAccent : '#fff';
+      glyph.style.textShadow = info ? `0 0 12px ${info.css}` : '';
+      node.style.setProperty('--el', info ? info.css : '#e6dcff');
+      name.textContent = card.title;
+
+      const bits = [card.tier];
+      if (card.rhymePairs) bits.push(`${card.rhymePairs} rhyme${card.rhymePairs > 1 ? 's' : ''}`);
+      bits.push(`${card.rhymePairs ? card.damage : Math.round(card.damage)} dmg`);
+      meta.textContent = bits.join(' · ');
+
+      node.setAttribute('title', `${card.title} — ${card.text || 'no words kept'}`);
+    }
+  }
+
   const api = {
     get typing() {
       return typing;
@@ -398,6 +449,9 @@ export function createHud() {
       analysis = live;
       panelFromAnalysis(live);
     },
+
+    /** Redraw the three slot cards. */
+    renderBelt,
 
     /** Reflect the spell the mage is holding in the preview panel. */
     setHeldSpell(spellAnalysis) {
@@ -470,6 +524,7 @@ export function createHud() {
 
   panelFromAnalysis(null);
   renderVitals();
+  renderBelt([null, null, null]);
 
   return api;
 }

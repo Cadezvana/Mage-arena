@@ -11,6 +11,7 @@ import {
   ELEMENT_INFO,
   ELEMENTS,
 } from '../src/magic.js';
+import { createSlots, slotEntry, slotForKey, SLOT_COUNT } from '../src/slots.js';
 
 let passed = 0;
 let failed = 0;
@@ -283,6 +284,132 @@ test('misspellings of real keywords are forgiven', () => {
   assert.equal(analyzeChant('shadwo').element, 'dark');
   assert.equal(analyzeChant('curze').element, 'dark');
   assert.equal(analyzeChant('flaem').element, 'fire');
+});
+
+// ------------------------------------------------------------- spell slots
+section('The three-spell belt');
+
+const fireChant = (text) => analyzeChant(text);
+
+test('a chant files into slot 1 first, then 2, then 3', () => {
+  const belt = createSlots();
+  assert.equal(belt.store(fireChant('fire flame'), 'fire flame').index, 0);
+  assert.equal(belt.store(fireChant('water tide'), 'water tide').index, 1);
+  assert.equal(belt.store(fireChant('earth stone'), 'earth stone').index, 2);
+  assert.equal(belt.get(0).element, 'fire');
+  assert.equal(belt.get(1).element, 'water');
+  assert.equal(belt.get(2).element, 'earth');
+});
+
+test('a belt holds exactly three cards', () => {
+  assert.equal(SLOT_COUNT, 3);
+  const belt = createSlots();
+  assert.equal(belt.count, 3);
+  assert.equal(belt.all().length, 3);
+});
+
+test('a non-elemental chant is refused rather than filed', () => {
+  const belt = createSlots();
+  const res = belt.store(fireChant('hello there friend'), 'hello there friend');
+  assert.equal(res.ok, false);
+  assert.equal(res.reason, 'no-element');
+  assert.equal(belt.isEmpty(), true);
+});
+
+test('an empty chant is refused', () => {
+  const belt = createSlots();
+  assert.equal(belt.store(fireChant(''), '').ok, false);
+  assert.equal(belt.isEmpty(), true);
+});
+
+test('once full, the oldest card is replaced', () => {
+  let clock = 0;
+  const belt = createSlots({ now: () => clock++ });
+  belt.store(fireChant('fire flame'), 'a');
+  belt.store(fireChant('water tide'), 'b');
+  belt.store(fireChant('earth stone'), 'c');
+  assert.equal(belt.full(), true);
+  const res = belt.store(fireChant('dark shadow'), 'd');
+  assert.equal(res.ok, true);
+  assert.equal(res.replaced, true);
+  // Slot 1 held the first chant, so it is the one to go.
+  assert.equal(res.index, 0);
+  assert.equal(belt.get(0).element, 'dark');
+  assert.equal(belt.get(1).element, 'water');
+  assert.equal(belt.get(2).element, 'earth');
+});
+
+test('taking a slot empties it and hands back the card', () => {
+  const belt = createSlots();
+  const a = fireChant('fire flame');
+  belt.store(a, 'fire flame');
+  const card = belt.take(0);
+  assert.equal(card.element, 'fire');
+  assert.equal(card.title, a.title);
+  assert.equal(belt.get(0), null);
+  assert.equal(belt.take(0), null);
+});
+
+test('a freed slot is refilled before any occupied one', () => {
+  const belt = createSlots();
+  belt.store(fireChant('fire flame'), 'a');
+  belt.store(fireChant('water tide'), 'b');
+  belt.take(0);
+  const res = belt.store(fireChant('air wind'), 'c');
+  assert.equal(res.index, 0);
+  assert.equal(belt.get(1).element, 'water');
+});
+
+test('the belt does not alias the analysis object', () => {
+  const belt = createSlots();
+  const a = fireChant('fire flame');
+  belt.store(a, 'fire flame');
+  a.power = 99;
+  assert.notEqual(belt.get(0).power, 99);
+});
+
+test('titles, damage and power survive into the card', () => {
+  const a = fireChant('fire fire fire');
+  const belt = createSlots();
+  belt.store(a, 'fire fire fire');
+  const card = belt.get(0);
+  assert.equal(card.title, a.title);
+  assert.equal(card.damage, a.damage);
+  assert.equal(card.power, a.power);
+  assert.equal(card.element, 'fire');
+});
+
+test('each stored card carries the words that made it', () => {
+  const belt = createSlots();
+  belt.store(fireChant('fire flame'), '  fire flame  ');
+  assert.equal(belt.get(0).text, 'fire flame');
+});
+
+test('the digit and numpad rows both pick slots', () => {
+  assert.equal(slotForKey('Digit1'), 0);
+  assert.equal(slotForKey('Digit2'), 1);
+  assert.equal(slotForKey('Digit3'), 2);
+  assert.equal(slotForKey('Numpad1'), 0);
+  assert.equal(slotForKey('Numpad3'), 2);
+  assert.equal(slotForKey('Digit4'), -1);
+  assert.equal(slotForKey('KeyW'), -1);
+});
+
+test('clear empties one slot or all of them', () => {
+  const belt = createSlots();
+  belt.store(fireChant('fire flame'), 'a');
+  belt.store(fireChant('water tide'), 'b');
+  belt.clear(0);
+  assert.equal(belt.get(0), null);
+  assert.equal(belt.get(1).element, 'water');
+  belt.clear();
+  assert.equal(belt.isEmpty(), true);
+});
+
+test('slotEntry refuses the arcane placeholder', () => {
+  assert.equal(slotEntry(fireChant('')), null);
+  assert.equal(slotEntry(null), null);
+  assert.equal(slotEntry(fireChant('the and of')), null);
 });
 
 // ---------------------------------------------------------------------------
