@@ -18,7 +18,14 @@ const WAND_SCALE = 0.72;
 // The hand enters from below and right of the frame: at rest the wrist sits
 // mostly off-screen and only the wand and the top of the grip are visible.
 const REST_POS = new THREE.Vector3(0.34, -0.36, -0.4);
-const AIM_POS = new THREE.Vector3(0.2, -0.24, -0.43);
+/*
+ * Aiming moves the wand *left and up* to point at the crosshair. It also used
+ * to pull it forward, toward the camera — which is why the hand swelled to fill
+ * the screen at exactly the moment the player was reading their own chant. The
+ * aim pose now pushes further away instead, so raising the wand tilts it without
+ * enlarging the grip.
+ */
+const AIM_POS = new THREE.Vector3(0.2, -0.26, -0.52);
 // Lean the shaft steeply up and inwards, tilting the tip toward the crosshair.
 const REST_ROT = new THREE.Euler(-0.18, 0.2, 0.72);
 const AIM_ROT = new THREE.Euler(-0.05, 0.06, 0.34);
@@ -49,9 +56,25 @@ export function createWand(camera) {
   // `forearm` runs down past the grip and off the bottom of the screen, which
   // is what sells the hand as coming from outside the frame rather than
   // floating in it.
+  /*
+   * The hand is scaled *up* relative to the wand, not with it.
+   *
+   * At 1:1 the hand sat at the bottom of the frame as a small blob and the wand
+   * looked enormous — a twig held by a doll. A real hand at this distance
+   * occupies much more of the lower-right corner, so it is grown by a fifth and
+   * moved slightly further out and down, where the frame cuts it naturally.
+   */
+  /*
+   * 1.28, not 1. Scale matters more than detail here: at 1:1 the hand read as a
+   * doll's mitten at the edge of the frame, and at 1.5 — while it looked
+   * convincing at rest — it filled the middle of the screen once the wand
+   * raised to aim during a chant, which is exactly when the player needs to see
+   * the words, not a knuckle.
+   */
   const hand = buildHand();
-  hand.position.set(0.004, 0.016, 0.014);
-  hand.rotation.set(0.05, 0.1, -0.08);
+  hand.position.set(0.005, 0.024, 0.014);
+  hand.rotation.set(0.05, 0.12, -0.1);
+  hand.scale.setScalar(1.28);
   root.add(hand);
 
   // Leather grip band at the base.

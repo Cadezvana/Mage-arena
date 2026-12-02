@@ -27,54 +27,97 @@ export function buildHand() {
   // Sclera/sleeve accents are not needed; keep the palette to skin + shade.
 
   // --------------------------------------------------------------- palm
-  // A soft, rounded mass rather than a hard box: the back of the hand.
+  /*
+   * The palm is the whole problem with a low-poly hand: one blob reads as a
+   * mitten. It is built here as three overlapping masses instead — the back of
+   * the hand, the heel, and the thenar (the muscular pad under the thumb) —
+   * because the *silhouette* of a hand is mostly those three bumps.
+   */
   const palm = new THREE.Mesh(new THREE.SphereGeometry(0.031, 14, 12), skin);
-  palm.scale.set(0.86, 1.02, 0.62);
-  palm.position.set(0, 0.022, 0.004);
+  palm.scale.set(0.9, 1.06, 0.64);
+  palm.position.set(0, 0.021, 0.004);
   palm.rotation.set(0.16, 0.1, -0.12);
   hand.add(palm);
 
   // Heel of the hand, blending the palm into the wrist.
-  const heel = new THREE.Mesh(new THREE.SphereGeometry(0.024, 12, 10), skin);
-  heel.scale.set(0.92, 0.86, 0.7);
-  heel.position.set(0, -0.004, 0.006);
+  const heel = new THREE.Mesh(new THREE.SphereGeometry(0.025, 12, 10), skin);
+  heel.scale.set(0.95, 0.9, 0.72);
+  heel.position.set(0, -0.006, 0.008);
   heel.rotation.copy(palm.rotation);
   hand.add(heel);
 
-  // Knuckle ridge along the back of the hand.
+  // Thenar pad: the mound at the base of the thumb. Small, but its absence is
+  // exactly what makes a modelled hand look like a paddle.
+  const thenar = new THREE.Mesh(new THREE.SphereGeometry(0.019, 10, 8), skin);
+  thenar.scale.set(0.85, 1.35, 0.85);
+  thenar.position.set(-0.019, 0.012, 0.012);
+  thenar.rotation.set(0.2, 0, 0.3);
+  hand.add(thenar);
+
+  // Knuckle ridge along the back of the hand, and a bump per knuckle so the
+  // ridge is not a single smooth bar.
   const knuckles = new THREE.Mesh(new THREE.SphereGeometry(0.024, 10, 8), skin);
-  knuckles.scale.set(1.05, 0.4, 0.7);
-  knuckles.position.set(0, 0.049, 0.001);
+  knuckles.scale.set(1.08, 0.42, 0.72);
+  knuckles.position.set(0, 0.05, 0.001);
   knuckles.rotation.z = -0.12;
   hand.add(knuckles);
+  for (let i = 0; i < 4; i += 1) {
+    const bump = new THREE.Mesh(new THREE.SphereGeometry(0.0072, 8, 6), skin);
+    bump.position.set(-0.018 + i * 0.0125, 0.058, 0.002);
+    hand.add(bump);
+  }
 
   // ------------------------------------------------------------- fingers
   // Four fingers, each two short segments, curling around the shaft.
+  /*
+   * Fingers get three segments, not two.
+   *
+   * A two-part finger is a hinge, and a hinge reads as a claw at this size. The
+   * third knuckle is what lets the fingertip turn back toward the palm, which is
+   * the single strongest cue that a hand is *gripping* something rather than
+   * lying on top of it. Fingers taper: each segment is slightly thinner than the
+   * one above it.
+   */
   const fingerX = [-0.019, -0.0065, 0.0065, 0.019];
   for (let i = 0; i < 4; i += 1) {
-    const len = i === 0 ? 0.021 : 0.023;
-    const seg1 = new THREE.Mesh(new THREE.CapsuleGeometry(0.0062, len * 0.62, 4, 8), skin);
-    seg1.position.set(fingerX[i], 0.062, 0.004);
-    seg1.rotation.set(-0.42, 0, 0);
+    // The middle finger is longest; the index and pinky shorter. That length
+    // stagger is most of what makes five cylinders read as a hand.
+    const lengths = [0.021, 0.024, 0.022, 0.018];
+    const len = lengths[i];
+
+    const seg1 = new THREE.Mesh(new THREE.CapsuleGeometry(0.0064, len * 0.66, 4, 8), skin);
+    seg1.position.set(fingerX[i], 0.062, 0.005);
+    seg1.rotation.set(-0.38, 0, 0);
     hand.add(seg1);
 
-    const seg2 = new THREE.Mesh(new THREE.CapsuleGeometry(0.0056, len * 0.5, 4, 8), shade);
-    // The second segment curls in toward the wand.
-    seg2.position.set(fingerX[i], 0.078, -0.006);
-    seg2.rotation.set(-1.36, 0, 0);
+    const seg2 = new THREE.Mesh(new THREE.CapsuleGeometry(0.0058, len * 0.52, 4, 8), skin);
+    seg2.position.set(fingerX[i], 0.079, -0.005);
+    seg2.rotation.set(-1.05, 0, 0);
     hand.add(seg2);
+
+    const seg3 = new THREE.Mesh(new THREE.CapsuleGeometry(0.005, len * 0.4, 4, 8), shade);
+    seg3.position.set(fingerX[i], 0.081, -0.021);
+    seg3.rotation.set(-1.85, 0, 0);
+    hand.add(seg3);
   }
 
   // --------------------------------------------------------------- thumb
   // Wraps across the front of the grip.
-  const thumbBase = new THREE.Mesh(new THREE.CapsuleGeometry(0.0072, 0.021, 4, 8), skin);
-  thumbBase.position.set(-0.026, 0.026, 0.006);
-  thumbBase.rotation.set(0.2, 0, 0.72);
+  const thumbBase = new THREE.Mesh(new THREE.CapsuleGeometry(0.0076, 0.019, 4, 8), skin);
+  thumbBase.position.set(-0.027, 0.024, 0.006);
+  thumbBase.rotation.set(0.22, 0, 0.78);
   hand.add(thumbBase);
 
-  const thumbTip = new THREE.Mesh(new THREE.CapsuleGeometry(0.0062, 0.016, 4, 8), shade);
-  thumbTip.position.set(-0.034, 0.034, -0.008);
-  thumbTip.rotation.set(-0.5, 0.2, 1.1);
+  const thumbMid = new THREE.Mesh(new THREE.CapsuleGeometry(0.0064, 0.015, 4, 8), skin);
+  thumbMid.position.set(-0.036, 0.031, -0.004);
+  thumbMid.rotation.set(-0.2, 0.18, 1.02);
+  hand.add(thumbMid);
+
+  // The tip turns across the shaft: this is the part that actually presses
+  // against the wood, and without it the thumb floats beside the grip.
+  const thumbTip = new THREE.Mesh(new THREE.CapsuleGeometry(0.0056, 0.013, 4, 8), shade);
+  thumbTip.position.set(-0.042, 0.03, -0.017);
+  thumbTip.rotation.set(-0.7, 0.34, 1.25);
   hand.add(thumbTip);
 
   // -------------------------------------------------------------- forearm

@@ -46,6 +46,49 @@ export function buildCharacter() {
   hem.position.y = 0.012;
   root.add(hem);
 
+  /*
+   * A second layer of cloth, shorter and lighter, falling over the skirt.
+   *
+   * The first attempt at breaking up the cone was nine vertical fold panels,
+   * which failed twice: pinned flat they z-fought into dark slits, and lifted
+   * proud they read as fins on a rocket. Neither is a robe.
+   *
+   * What actually breaks a cone silhouette is *layering* — an overskirt ending
+   * at the knee, in a slightly different tone, with its own trim. That gives the
+   * eye a horizontal break and a second edge to catch light, and it is how real
+   * robes are cut.
+   */
+  const overSkirtMat = new THREE.MeshStandardMaterial({
+    color: ROBE,
+    roughness: 0.93,
+    side: THREE.DoubleSide,
+  });
+  const overSkirt = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.3, 0.405, 0.52, 16, 1, true),
+    overSkirtMat,
+  );
+  overSkirt.position.y = 0.66;
+  overSkirt.castShadow = true;
+  root.add(overSkirt);
+
+  // Its hem, in the same gold as the skirt's.
+  const overHem = new THREE.Mesh(new THREE.TorusGeometry(0.404, 0.012, 5, 22), trimMat);
+  overHem.rotation.x = Math.PI / 2;
+  overHem.position.y = 0.402;
+  root.add(overHem);
+
+  /*
+   * The opening of the overskirt: a slim wedge in the darker tone, not a gold
+   * stripe. In trim gold it read as a single bright line floating on the robe
+   * with nothing to connect to; as a shadowed gap it reads as cloth parting.
+   */
+  const opening = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.302, 0.398, 0.51, 6, 1, true, -0.09, 0.18),
+    robeDarkMat,
+  );
+  opening.position.y = 0.665;
+  root.add(opening);
+
   // ------------------------------------------------------------- upper body
   const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.24, 0.34, 4, 12), robeMat);
   torso.position.y = 1.24;
@@ -68,6 +111,40 @@ export function buildCharacter() {
   yoke.position.y = 1.45;
   yoke.scale.set(1, 1, 0.85);
   root.add(yoke);
+
+  /*
+   * Mantle. A short cape falling off the yoke at the back and sides, open at the
+   * front so the torso and belt still show. It gives the shoulders a hard edge
+   * — the one thing a capsuled torso cannot provide — and reads as rank: this is
+   * a mage who has somewhere to be.
+   */
+  const mantle = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.285, 0.4, 0.34, 14, 1, true, Math.PI * 0.22, Math.PI * 1.56),
+    new THREE.MeshStandardMaterial({
+      color: ROBE,
+      roughness: 0.92,
+      side: THREE.DoubleSide,
+    }),
+  );
+  mantle.position.y = 1.32;
+  mantle.scale.set(1, 1, 0.9);
+  mantle.castShadow = true;
+  root.add(mantle);
+
+  // Gold edge along the bottom of the mantle, so it catches the rim light.
+  const mantleTrim = new THREE.Mesh(
+    new THREE.TorusGeometry(0.398, 0.011, 5, 22, Math.PI * 1.56),
+    trimMat,
+  );
+  mantleTrim.position.y = 1.15;
+  mantleTrim.rotation.set(Math.PI / 2, 0, -Math.PI * 0.22);
+  mantleTrim.scale.set(1, 0.9, 1);
+  root.add(mantleTrim);
+
+  // A clasp holding the mantle shut at the throat.
+  const clasp = new THREE.Mesh(new THREE.OctahedronGeometry(0.036, 0), trimMat);
+  clasp.position.set(0, 1.45, 0.225);
+  root.add(clasp);
 
   // --------------------------------------------------------------------- head
   const head = new THREE.Group();
@@ -101,6 +178,44 @@ export function buildCharacter() {
   head.add(nose);
 
   /*
+   * Brows. Two short bars over the eyes do more for a low-poly face than any
+   * amount of extra geometry: they give the head a default expression (alert
+   * rather than blank) and they catch the key light, which stops the face
+   * reading as a smooth ball at turntable distance.
+   */
+  const browGeo = new THREE.BoxGeometry(0.042, 0.008, 0.01);
+  for (const side of [-1, 1]) {
+    const brow = new THREE.Mesh(browGeo, faceMat);
+    brow.position.set(side * 0.055, 0.052, 0.138);
+    brow.rotation.z = side * -0.16;
+    head.add(brow);
+  }
+
+  // A mouth line, barely there: enough to break the jaw's silhouette.
+  const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.006, 0.008), faceMat);
+  mouth.position.set(0, -0.062, 0.146);
+  head.add(mouth);
+
+  /*
+   * Beard. The archetype is a wizard, and a wizard without a beard is a person
+   * in a robe. A tapered cone under the jaw reads as one from every angle the
+   * turntable uses, and it hides the join between head and shoulders.
+   */
+  const beardMat = new THREE.MeshStandardMaterial({ color: 0xd8d2c4, roughness: 0.95 });
+  const beard = new THREE.Mesh(new THREE.ConeGeometry(0.105, 0.24, 10), beardMat);
+  beard.position.set(0, -0.135, 0.052);
+  beard.rotation.x = 0.16;
+  beard.castShadow = true;
+  head.add(beard);
+  // Two strands at the corners so the cone is not a perfect triangle.
+  for (const side of [-1, 1]) {
+    const lock = new THREE.Mesh(new THREE.ConeGeometry(0.026, 0.13, 7), beardMat);
+    lock.position.set(side * 0.072, -0.1, 0.07);
+    lock.rotation.set(0.1, 0, side * 0.22);
+    head.add(lock);
+  }
+
+  /*
    * ------------------------------------------------------------- headwear
    *
    * One group, rebuilt when the hat changes. Every shape is built from the same
@@ -111,6 +226,17 @@ export function buildCharacter() {
   head.add(hatGroup);
 
   let hatMats = [];
+  /*
+   * Cloth and metal are tracked apart, and this matters more than it looks.
+   *
+   * A recolour used to walk `hatMats` and set *every* material's colour to the
+   * hat's accent, so the body of every hat was painted in the trim colour — a
+   * cream hood on a cream face, which is why the starter hat read as a bald
+   * head. Only the cloth takes `hatColor`; only the metal takes `hatAccent`.
+   */
+  let hatCloth = [];
+  let hatMetal = [];
+
   function clearHat() {
     while (hatGroup.children.length) {
       const child = hatGroup.children.pop();
@@ -120,11 +246,22 @@ export function buildCharacter() {
       if (mat && !hatMats.includes(mat)) mat.dispose?.();
     }
     hatMats = [];
+    hatCloth = [];
+    hatMetal = [];
   }
 
   function hatMaterial(hex, rough = 0.9, side = THREE.FrontSide) {
     const m = new THREE.MeshStandardMaterial({ color: hex, roughness: rough, side });
     hatMats.push(m);
+    hatCloth.push(m);
+    return m;
+  }
+
+  /** A metal trim material: takes the accent colour, never the cloth colour. */
+  function hatMetalMaterial(hex, rough = 0.3) {
+    const m = new THREE.MeshStandardMaterial({ color: hex, roughness: rough, metalness: 0.75 });
+    hatMats.push(m);
+    hatMetal.push(m);
     return m;
   }
 
@@ -142,7 +279,7 @@ export function buildCharacter() {
   function buildHat(kind, color, accent) {
     clearHat();
     const cloth = hatMaterial(color, 0.92, THREE.DoubleSide);
-    const metal = hatMaterial(accent, 0.3);
+    const metal = hatMetalMaterial(accent, 0.3);
     const glow = (hex) => {
       const m = new THREE.MeshStandardMaterial({
         color: hex,
@@ -151,6 +288,7 @@ export function buildCharacter() {
         roughness: 0.4,
       });
       hatMats.push(m);
+      hatMetal.push(m);
       return m;
     };
     const glowMat = glow(accent);
@@ -177,21 +315,64 @@ export function buildCharacter() {
     };
 
     switch (kind) {
-      // The starter: a soft pointed hood pushed back off the face.
+      /*
+       * The starter: a soft pointed hood, pushed back off the face.
+       *
+       * It used to be a hemisphere sitting *on* the skull, which from the front
+       * is indistinguishable from a bald head with a tan scalp — the single
+       * worst-reading piece in the wardrobe, and the one every new player wears.
+       * It now comes down over the crown and past the ears, with a brim arc at
+       * the brow and a tip that falls behind the head, so the silhouette is
+       * unmistakably cloth.
+       */
       case 'hood': {
         const hood = new THREE.Mesh(
-          new THREE.SphereGeometry(0.2, 14, 12, 0, Math.PI * 2, 0, Math.PI * 0.62),
+          // A full sphere, clipped at the mouth line: it covers the crown rather
+          // than perching on it, and the cut leaves the face clear.
+          new THREE.SphereGeometry(0.185, 16, 14, 0, Math.PI * 2, 0, Math.PI * 0.74),
           cloth,
         );
-        hood.position.set(0, 0.015, -0.015);
-        hood.rotation.x = -0.16;
+        /*
+         * Pulled back and up, not scaled forward. The first attempt sat the sphere
+         * over the face and swallowed the eyes, which traded one bad silhouette
+         * (bald head) for another (featureless egg).
+         */
+        hood.position.set(0, 0.052, -0.052);
+        hood.rotation.x = -0.22;
+        hood.scale.set(1.04, 1.06, 1.0);
         hatGroup.add(hood);
-        const tip = point(0.05, 0.2, 0, 0.19, -0.05, -0.55);
-        tip.rotation.z = 0.1;
-        const rim = new THREE.Mesh(new THREE.TorusGeometry(0.175, 0.02, 6, 16, Math.PI * 1.25), cloth);
-        rim.position.set(0, 0.03, -0.02);
-        rim.rotation.set(1.45, 0, Math.PI * 0.38);
-        hatGroup.add(rim);
+
+        // The opening: a ring of cloth framing the face, tilted back so the
+        // brow is shaded and the eyes are still lit.
+        const frame = new THREE.Mesh(
+          new THREE.TorusGeometry(0.148, 0.019, 6, 20, Math.PI * 1.45),
+          cloth,
+        );
+        frame.position.set(0, 0.03, 0.062);
+        frame.rotation.set(1.24, 0, Math.PI * 0.78);
+        hatGroup.add(frame);
+
+        /*
+         * The hood's hem, just above the brow.
+         *
+         * This was a gold torus, which at turntable scale read as a bright visor
+         * strapped across the face — the eye went to the band instead of the
+         * eyes. It is now a thin cloth roll in the darker robe tone, so it
+         * separates hood from face without competing with either.
+         */
+        const hemRoll = new THREE.Mesh(
+          new THREE.TorusGeometry(0.158, 0.009, 5, 22, Math.PI * 0.82),
+          hatMaterial(ROBE, 0.95, THREE.DoubleSide),
+        );
+        hemRoll.position.set(0, 0.078, 0.026);
+        hemRoll.rotation.set(1.5, 0, Math.PI * 0.59);
+        hatGroup.add(hemRoll);
+
+        // The point, falling back over the shoulders instead of standing up.
+        const tip = point(0.062, 0.26, 0, 0.2, -0.075, -0.62);
+        tip.rotation.z = 0.12;
+        const tip2 = point(0.04, 0.16, 0.01, 0.31, -0.15, -1.02);
+        void tip2;
         break;
       }
 
@@ -477,8 +658,13 @@ export function buildCharacter() {
   // --------------------------------------------------------------- arms
   const arms = {};
   for (const side of [-1, 1]) {
+    /*
+     * The arms hang slightly proud of the torso and out toward the mantle's
+     * edge, which is what stops them disappearing into the robe. At 0.27 they
+     * were inside the mantle's 0.4 radius and simply vanished.
+     */
     const arm = new THREE.Group();
-    arm.position.set(side * 0.27, 1.42, 0);
+    arm.position.set(side * 0.315, 1.4, 0.01);
     root.add(arm);
 
     const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.072, 0.26, 3, 8), robeMat);
@@ -694,7 +880,12 @@ export function buildCharacter() {
     applyLook(look) {
       if (!look) return;
       if (typeof look.robe === 'number') robeMat.color.setHex(look.robe);
-      if (typeof look.robeDark === 'number') robeDarkMat.color.setHex(look.robeDark);
+      if (typeof look.robeDark === 'number') {
+        robeDarkMat.color.setHex(look.robeDark);
+        // The overskirt sits a touch darker than the robe so the layering reads
+        // even on a dark outfit, where a straight tone match would vanish.
+        overSkirtMat.color.setHex(look.robeDark).lerp(new THREE.Color(look.robe), 0.3);
+      }
       if (typeof look.trim === 'number') trimMat.color.setHex(look.trim);
 
       /*
@@ -707,9 +898,16 @@ export function buildCharacter() {
         buildHat(kind, look.hatColor ?? look.robeDark, look.hatAccent ?? look.trim);
         currentHat = kind;
       } else {
-        for (const m of hatMats) {
-          if (typeof look.hatColor === 'number') m.color.setHex(look.hatColor);
-          if (typeof look.hatAccent === 'number') m.color.setHex(look.hatAccent);
+        // Two lists, two colours. Setting both on every material was the bug
+        // that painted every hat in its trim colour.
+        if (typeof look.hatColor === 'number') {
+          for (const m of hatCloth) m.color.setHex(look.hatColor);
+        }
+        if (typeof look.hatAccent === 'number') {
+          for (const m of hatMetal) {
+            m.color.setHex(look.hatAccent);
+            if (m.emissive) m.emissive.setHex(look.hatAccent);
+          }
         }
       }
 

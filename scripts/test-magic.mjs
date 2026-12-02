@@ -45,7 +45,7 @@ import {
 } from '../src/wardrobe.js';
 import { regenStep, REGEN_PER_SECOND, REGEN_DELAY, MAX_HEALTH } from '../src/hud.js';
 import { chantStrength, keywordMultiplier, countLines, powerWordsIn } from '../src/chant-power.js';
-import { spellFromNode, namedSpellIn, boundSpells, recommendSpells, deliveryOf, DELIVERY } from '../src/spellbook.js';
+import { spellFromNode, namedSpellIn, boundSpells, recommendSpells, deliveryOf, DELIVERY, spellNameMatches, partialSpellName } from '../src/spellbook.js';
 import { blockedAt, blockedAtHeight, segmentHit, COVER } from '../src/cover.js';
 import { TREE } from '../src/skills/index.js';
 import { createProgression } from '../src/skills/engine.js';
@@ -1491,6 +1491,83 @@ test('a wall stops a shot but a low wall can be shot over', () => {
 test('a shot across the arena meets the cover in its path', () => {
   const hit = segmentHit({ x: 0, z: 0 }, { x: 14, z: 14 });
   assert.ok(hit, 'the diagonal crosses the pillar');
+});
+
+// ---------------------------------------------------------------------------
+// The composer: which words are a spell name, where they sit, and what Shift does
+// ---------------------------------------------------------------------------
+
+/*
+ * A tiny stand-in spellbook. These tests are about the *matcher*, not the tree,
+ * so they use names with distinctive shapes: one word, two words, and a pair
+ * that shares a first word, which is where longest-wins has to be proved.
+ */
+const NAMES = [
+  { id: 'fireball', name: 'Fireball', tier: 'basic' },
+  { id: 'waterball', name: 'Water Ball', tier: 'basic' },
+  { id: 'waterjet', name: 'Water Jet', tier: 'basic' },
+  { id: 'chain', name: 'Chain Reaction', tier: 'ultimate' },
+];
+
+test('the composer finds a one-word spell name and where it sits', () => {
+  const hits = spellNameMatches('burning fireball', NAMES);
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].spell.id, 'fireball');
+  assert.equal(hits[0].start, 8);
+  assert.equal(hits[0].end, 16);
+});
+
+test('a two-word name is claimed whole, not as its first word', () => {
+  const hits = spellNameMatches('call the water ball now', NAMES);
+  assert.equal(hits.length, 1, 'one hit, not a hit on "water" as well');
+  assert.equal(hits[0].spell.id, 'waterball');
+  assert.equal(hits[0].term, 'water ball');
+  // "Water Jet" also starts with "water" and must not have claimed it.
+  assert.ok(!hits.some((h) => h.spell.id === 'waterjet'));
+});
+
+test('a name split across punctuation and newlines still resolves', () => {
+  const hits = spellNameMatches('chain\nreaction', NAMES);
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].spell.id, 'chain');
+});
+
+test('matching is case insensitive but offsets stay true to the input', () => {
+  const hits = spellNameMatches('A FIREBALL', NAMES);
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].start, 2);
+  assert.equal(hits[0].end, 10);
+});
+
+test('a name inside a longer word is not a name', () => {
+  assert.equal(spellNameMatches('fireballs', NAMES).length, 0);
+  assert.equal(spellNameMatches('waters ball', NAMES).length, 0);
+});
+
+test('prose with no spell name yields nothing', () => {
+  assert.equal(spellNameMatches('burning flame from the deep', NAMES).length, 0);
+});
+
+test('a half-typed name is offered as a partial, not a misspelling', () => {
+  const p = partialSpellName('fireb', NAMES);
+  assert.ok(p, 'fireb is on its way to a name');
+  assert.equal(p.word, 'fireb');
+  assert.ok(p.spells.some((sp) => sp.id === 'fireball'));
+});
+
+test('a complete name is not treated as a partial', () => {
+  // "fireball" is a finished name; the trailing word is the whole word, so it
+  // is still a prefix of itself, but the composer only consults this when no
+  // exact hit exists. Prove the exact hit wins.
+  assert.equal(spellNameMatches('fireball', NAMES).length, 1);
+});
+
+test('one letter is too little to guess at', () => {
+  assert.equal(partialSpellName('f', NAMES), null);
+});
+
+test('a trailing word that starts nothing yields no partial', () => {
+  assert.equal(partialSpellName('burning zzz', NAMES), null);
 });
 
 // ---------------------------------------------------------------------------

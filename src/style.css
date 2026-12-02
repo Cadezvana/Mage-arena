@@ -2866,6 +2866,48 @@ body.typing #chant-input {
   text-shadow: 0 0 16px rgba(120, 255, 200, 0.5);
 }
 
+/*
+ * A whole spell name, underlined as one phrase.
+ *
+ * The per-word `.w-name` colour alone made "chain reaction" look like two
+ * unrelated lucky words. The run wrapper states that these words together are
+ * the name — which is the fact the player is checking for.
+ */
+.chant-mirror .w-name-run {
+  text-decoration: underline;
+  text-decoration-color: rgba(120, 255, 200, 0.55);
+  text-underline-offset: 5px;
+  text-decoration-thickness: 1.5px;
+}
+
+/*
+ * Misspelled but recognised. Deliberately *not* an error colour: the word still
+ * counts, it just counts for less. Amber says "almost" where red would say
+ * "wrong", and a player who sees red stops typing to re-read instead of
+ * finishing the chant.
+ */
+.chant-mirror .w-typo {
+  /*
+   * Deliberately a cooler red than the aligned gold (#ffe9b0). The first pass
+   * used amber, one hue-step from the "aligned word" colour, and in the composer
+   * "burnning flame" looked like a single expression — the typo was
+   * indistinguishable from the success state sitting next to it.
+   */
+  color: #ff8f8f;
+  text-decoration: underline wavy rgba(255, 120, 120, 0.75);
+  text-underline-offset: 5px;
+  text-decoration-thickness: 1px;
+}
+
+/*
+ * The start of a spell name. Faint and unglowing: this is a promise, not a
+ * result — the word earns its colour once it is actually the name.
+ */
+.chant-mirror .w-partial {
+  color: rgba(157, 255, 216, 0.6);
+  border-bottom: 1px dashed rgba(157, 255, 216, 0.45);
+}
+
 .chant-mirror .w-rhyme {
   text-decoration: underline;
   text-decoration-color: rgba(216, 170, 255, 0.6);

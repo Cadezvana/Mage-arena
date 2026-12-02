@@ -237,6 +237,9 @@ function matcherFor(spell) {
   if (cached) return cached;
   const terms = new Set([spell.name.toLowerCase()]);
   for (const alias of ALIASES[spell.id] || []) terms.add(alias);
+  // A caller may hand us entries that carry their own aliases (the five basics
+  // do, from `words`). Accept them so one matcher serves both.
+  for (const alias of spell.aliases || []) terms.add(alias.toLowerCase());
   const compiled = [...terms]
     .sort((a, b) => b.length - a.length)
     .map((term) => ({ term, re: new RegExp(`(^|[^a-z])${term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+')}([^a-z]|$)`) }));
@@ -334,3 +337,101 @@ export function recommendSpells(text, spells, { hint = null, masteryOf = () => 0
 }
 
 export { SCHOOL_ORDER };
+
+/**
+ * Find every spell name in a chant, with the character range it occupies.
+ *
+ * `namedSpellIn` answers "which spell did this chant name?" and stops at the
+ * first best hit, which is all the spell needs to fire. The composer needs the
+ * opposite: every name, and *where* it is, so the words can be painted as they
+ * are typed. That is a different question over the same data, so it lives here
+ * next to the matcher rather than re-implementing the alias table in the HUD.
+ *
+ * Offsets are into the original `text` (not the flattened haystack), because the
+ * caller is highlighting the player's exact keystrokes — newlines, punctuation
+ * and casing included. Matching is case-insensitive and tolerates any run of
+ * non-letters between the words of a name, so "chain-reaction" and
+ * "chain\nreaction" both resolve.
+ *
+ * Longer names are claimed first so "water ball" is not also reported as
+ * "water", and a range is never yielded twice.
+ *
+ * @returns {{spell: object, start: number, end: number, term: string}[]}
+ */
+export function spellNameMatches(text, spells) {
+  const raw = String(text || '');
+  if (!raw || !Array.isArray(spells) || !spells.length) return [];
+
+  const candidates = [];
+  for (const spell of spells) {
+    for (const { term } of matcherFor(spell)) {
+      // The compiled matcher requires a non-letter on both sides; build a
+      // range-finding version of the same pattern over the *raw* text.
+      const escaped = term
+        .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+        .replace(/ /g, '[^a-zA-Z]+');
+      const re = new RegExp(`(^|[^a-zA-Z])(${escaped})(?=[^a-zA-Z]|$)`, 'gi');
+      candidates.push({ spell, term, re });
+    }
+  }
+  // Longest term first: a full name must win over one of its own words.
+  candidates.sort((a, b) => b.term.length - a.term.length);
+
+  const taken = [];
+  const hits = [];
+  const overlaps = (s, e) => taken.some((r) => s < r.end && e > r.start);
+
+  for (const { spell, term, re } of candidates) {
+    re.lastIndex = 0;
+    let m;
+    while ((m = re.exec(raw))) {
+      const start = m.index + m[1].length;
+      const end = start + m[2].length;
+      if (!overlaps(start, end)) {
+        taken.push({ start, end });
+        hits.push({ spell, term, start, end });
+      }
+      // Zero-length guards are impossible here (every term has letters), but a
+      // manual bump keeps a pathological alias from spinning the loop.
+      if (re.lastIndex === m.index) re.lastIndex += 1;
+    }
+  }
+  return hits.sort((a, b) => a.start - b.start);
+}
+
+/**
+ * The longest run of the chant, from the start, that is still a prefix of some
+ * spell name.
+ *
+ * This is what lets the composer say "you are on your way to saying something
+ * real" — type `fireb` and the name is incomplete, not simply wrong. Only the
+ * trailing word is considered: everything before it has already resolved or
+ * not, and a stale prefix further back would keep the hint alive forever.
+ *
+ * @returns {{term: string, word: string, spells: object[]}|null}
+ */
+export function partialSpellName(text, spells) {
+  const raw = String(text || '');
+  if (!raw || !Array.isArray(spells) || !spells.length) return null;
+  // The word being typed right now: letters only, up to the caret.
+  const m = /([A-Za-z][A-Za-z']*)\s*$/.exec(raw);
+  if (!m) return null;
+  const word = m[1].toLowerCase();
+  if (word.length < 2) return null;
+
+  let best = null;
+  for (const spell of spells) {
+    for (const { term } of matcherFor(spell)) {
+      const first = term.split(' ')[0];
+      if (!first.startsWith(word)) continue;
+      // Prefer the longest term still in play, so `fireb` hunts "fireball"
+      // rather than stopping on a shorter alias that happens to share it.
+      if (!best || term.length > best.term.length) {
+        best = { term, word, spells: [spell] };
+      } else if (best && term === best.term && !best.spells.includes(spell)) {
+        best.spells.push(spell);
+      }
+    }
+  }
+  return best;
+}

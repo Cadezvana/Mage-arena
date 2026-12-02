@@ -9,6 +9,7 @@
  *  - toast messages, damage numbers, boss/health UI
  */
 import { ELEMENT_INFO, analyzeChant } from './magic.js';
+import { spellNameMatches, partialSpellName } from './spellbook.js';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -131,16 +132,58 @@ export function createHud() {
   // -------------------------------------------------------- chant composer
   const highlightCache = new Map();
 
+  /*
+   * The spell names the composer can recognise, supplied by the game.
+   *
+   * The HUD deliberately does not reach into the spellbook itself: which spells
+   * exist is the game's business, and the composer only needs a list to light
+   * up. An empty list simply means no name is ever highlighted.
+   */
+  let nameSources = [];
+
+  function setNameSources(list) {
+    nameSources = Array.isArray(list) ? list : [];
+    highlightCache.clear();
+    if (el.chantInput) renderMirror(el.chantInput.value);
+  }
+
+  /**
+   * Paint the chant: known spell names in one colour, near-misses in another.
+   *
+   * Three things decide a word's colour, in priority order:
+   *
+   *   1. Is it part of a spell name? Then it is a *name* — the one thing a
+   *      player most needs to see, because naming a spell is the difference
+   *      between casting what you meant and casting an approximation of it.
+   *   2. Is it the start of a name still being typed? Then it is a *partial*,
+   *      which is a warning, not an error: finish the word.
+   *   3. Otherwise fall back to the elemental reading — aligned words glow,
+   *      off-key ones dim, and a word the lexicon half-recognises as a typo is
+   *      called out so a misspelling is visible rather than merely weak.
+   *
+   * Names are resolved over the raw string rather than token by token, because
+   * a name can be two words ("chain reaction") and a per-token lookup would
+   * paint the halves and miss the whole.
+   */
   function renderMirror(text) {
-    const sig = text;
+    const raw = String(text || '');
+    const sig = `${raw}\u0000${nameSources.length}`;
     if (highlightCache.has(sig)) {
       el.chantMirror.innerHTML = highlightCache.get(sig);
       return;
     }
+
+    const nameHits = spellNameMatches(raw, nameSources);
+    const partial = partialSpellName(raw, nameSources);
+
+    // Range lookups are linear scans over a handful of hits; a chant names one
+    // or two spells at most, so there is nothing to index.
+    const nameAt = (i) => nameHits.find((h) => i >= h.start && i < h.end) || null;
+
     const tokens = [];
     const re = /([A-Za-z][A-Za-z']*)|([^A-Za-z]+)/g;
     let m;
-    while ((m = re.exec(text))) {
+    while ((m = re.exec(raw))) {
       if (m[1]) tokens.push({ word: m[1].toLowerCase(), raw: m[1], index: m.index });
       else tokens.push({ separator: m[0], index: m.index });
     }
@@ -150,26 +193,89 @@ export function createHud() {
     for (const t of analysis.tokens) classified.push({ start: t.start, cls: t });
 
     let html = '';
+    let openName = null;
+
     for (const tok of tokens) {
       if (tok.separator) {
         html += escapeHtml(tok.separator);
         continue;
       }
       const c = classified.find((x) => x.start === tok.index);
+      const hit = nameAt(tok.index);
+
       let cls = 'w-neutral';
-      if (c) {
-        if (c.cls.type === 'name') cls = 'w-name';
-        else if (c.cls.aligned) cls = 'w-aligned';
-        else if (c.cls.element) cls = 'w-off';
-        else if (c.cls.type === 'intensify') cls = 'w-intensify';
-        else if (c.cls.type === 'stop') cls = 'w-stop';
-        else cls = 'w-foreign';
+      let title = '';
+
+      if (hit) {
+        cls = 'w-name';
+        title = `${hit.spell.name} — a real spell`;
+        // Open a wrapped run so a multi-word name is underlined as one phrase
+        // and not as two words that happen to be adjacent.
+        if (!openName || openName.spell !== hit.spell) {
+          if (openName) html += '</span>';
+          html += `<span class="w-name-run" data-spell="${escapeHtml(hit.spell.name)}">`;
+          openName = hit;
+        }
+      } else {
+        if (openName) {
+          html += '</span>';
+          openName = null;
+        }
+        if (c) {
+          if (c.cls.aligned) cls = 'w-aligned';
+          else if (c.cls.element) cls = 'w-off';
+          else if (c.cls.type === 'intensify') cls = 'w-intensify';
+          else if (c.cls.type === 'stop') cls = 'w-stop';
+          else cls = 'w-foreign';
+          // A word the lexicon guessed at is worth less than one spelled right;
+          // say so in the paint rather than only in the damage number.
+          if (c.cls.typo) {
+            cls = 'w-typo';
+            title = `Misspelled — read as ${c.cls.lexicon || 'a near miss'}`;
+          }
+        }
+        /*
+         * The trailing word that is on its way to a name but not there yet.
+         *
+         * Checked *after* the typo rule and allowed to override it: "fireb" is
+         * one edit from "firefly" and the lexicon happily reads it as a typo,
+         * but what the player is doing is typing a name. Warning about a
+         * misspelling mid-word is both wrong and discouraging — this wins.
+         */
+        if (partial && tok.word === partial.word) {
+          cls = 'w-partial';
+          title = `Incomplete name — ${partial.spells.map((sp) => sp.name).join(' or ')}`;
+        }
       }
-      html += `<span class="w ${cls}">${escapeHtml(tok.raw)}</span>`;
+
+      const attr = title ? ` title="${escapeHtml(title)}"` : '';
+      html += `<span class="w ${cls}"${attr}>${escapeHtml(tok.raw)}</span>`;
     }
+    if (openName) html += '</span>';
+
     if (highlightCache.size > 60) highlightCache.clear();
     highlightCache.set(sig, html);
     el.chantMirror.innerHTML = html || '<span class="w w-stop">…</span>';
+  }
+
+  /**
+   * How the chant currently reads as a spell, for the composer's status line.
+   *
+   * Returns one of:
+   *   `exact`   — a real spell name is in the words, so releasing Shift submits
+   *   `partial` — the last word is the start of one, so keep typing
+   *   `none`    — nothing recognisable
+   *
+   * The game uses this to decide what Shift does, so it must agree with the
+   * paint exactly: both go through the same matcher.
+   */
+  function chantOutcome() {
+    const raw = String(el.chantInput?.value || '');
+    if (!raw.trim()) return { state: 'none', hits: [], partial: null };
+    const hits = spellNameMatches(raw, nameSources);
+    if (hits.length) return { state: 'exact', hits, partial: null };
+    const partial = partialSpellName(raw, nameSources);
+    return { state: partial ? 'partial' : 'none', hits: [], partial };
   }
 
   /**
@@ -404,8 +510,8 @@ export function createHud() {
       heldSpell = null;
       document.body.classList.remove('holding');
       refresh();
-      // Shift no longer commits, so say what does.
-      el.chantStatus.textContent = 'Speak your chant — click to bind it';
+      // Releasing Shift commits; clicking fires. Say both, in order.
+      el.chantStatus.textContent = 'Name a spell — release Shift to bind, click to cast';
       // Focus synchronously, then once more on the next frame. Focusing an
       // element inside a `visibility: hidden` subtree is a no-op in some
       // browsers, so we retry after the overlay has begun to appear.
@@ -616,6 +722,12 @@ export function createHud() {
     setFps(value) {
       el.fps.textContent = value;
     },
+
+    /** Supply (or replace) the spell names the composer recognises. */
+    setNameSources,
+
+    /** `exact` / `partial` / `none` for the chant as it stands. */
+    chantOutcome,
 
     /** Live preview of the analysis while composing. */
     updateLivePreview(live) {

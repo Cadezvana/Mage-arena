@@ -222,12 +222,12 @@ const WORD_LOOKUP = (() => {
   const map = new Map();
   for (const el of ELEMENTS) {
     for (const w of LEXICON[el].core) {
-      if (!map.has(w)) map.set(w, { element: el, tier: 'core', weight: 1 });
+      if (!map.has(w)) map.set(w, { lexicon: w, element: el, tier: 'core', weight: 1 });
     }
   }
   for (const el of ELEMENTS) {
     for (const w of LEXICON[el].secondary) {
-      if (!map.has(w)) map.set(w, { element: el, tier: 'secondary', weight: 0.5 });
+      if (!map.has(w)) map.set(w, { lexicon: w, element: el, tier: 'secondary', weight: 0.5 });
     }
   }
   return map;
@@ -280,6 +280,8 @@ function lookupWord(word) {
       bestDist = dist;
       best = entry;
     }
+    // `lexicon` is the dictionary spelling, so a caller can say what the slip
+    // was read as ("burnning" -> "burning") instead of echoing the typo back.
     if (best) best = { ...best, typo: bestDist };
   }
 
@@ -617,6 +619,7 @@ export function analyzeChant(text, { named = false } = {}) {
     let element = null;
     let weight = 0.1;
     let typo = 0;
+    let lexicon = null;
 
     const uses = (wordUses.get(t.word) || 0) + 1;
     wordUses.set(t.word, uses);
@@ -627,6 +630,7 @@ export function analyzeChant(text, { named = false } = {}) {
       type = hit.tier;
       element = hit.element;
       typo = hit.typo || 0;
+      lexicon = hit.lexicon || t.word;
       // A guessed word is worth a little less than a correctly spelled one.
       weight = (typo ? Math.max(0.15, hit.weight * 0.75) : hit.weight) * repeat;
       elementScores[element] += weight;
@@ -651,6 +655,9 @@ export function analyzeChant(text, { named = false } = {}) {
       element,
       weight,
       typo,
+      // The dictionary spelling this word resolved to (only meaningful when
+      // `typo` is set), so the composer can name the correction.
+      lexicon,
       // How much of this word's value survived the repeat rule (1 for the first
       // use, decaying after). Everything downstream scales by this.
       repeat,

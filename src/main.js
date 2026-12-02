@@ -114,7 +114,28 @@ const progression = createProgression({ tree: TREE, storage });
 let spellbook = [];
 function refreshSpellbook() {
   spellbook = boundSpells(progression);
+  // The composer paints real spell names, so it needs the same list the game
+  // resolves against — plus the five basics, which are castable before any
+  // point is spent and are the first names a new player will type.
+  hud.setNameSources?.(nameCatalogue());
   return spellbook;
+}
+
+/**
+ * Every spell the player can name, as a flat list for the composer.
+ *
+ * Basics are given `id` and `name` fields in the shape the name matcher expects;
+ * their `words` aliases are folded in so "water orb" lights up like "waterball".
+ */
+function nameCatalogue() {
+  const basics = BASIC_SPELLS.map((sp) => ({
+    id: sp.id,
+    name: sp.name,
+    tier: 'basic',
+    element: sp.element,
+    aliases: sp.words.filter((w) => w !== sp.name.toLowerCase()),
+  }));
+  return [...basics, ...spellbook];
 }
 refreshSpellbook();
 // The coach column asks the game what to suggest; install the callback once both
@@ -1191,13 +1212,27 @@ window.addEventListener('keydown', (e) => {
 });
 
 /**
- * Shift released: cancel the chant, whatever was in it.
+ * Shift released: submit if the words name a real spell, cancel if they do not.
  *
- * Shift is the *holding breath* of a chant, not the trigger. Letting go closes
- * the composer and throws the words away; binding a spell is a deliberate act
- * (a left-click) taken while the words are still on screen. Submitting on
- * release meant a half-typed chant became a spell the moment your finger
- * slipped, and there was no way to back out of one.
+ * Shift is the *holding breath* of a chant. Letting go is the statement that you
+ * have finished speaking, so it has to do one of two definite things and never
+ * a third:
+ *
+ *   - The chant names a spell the player actually has. Store it, and raise it
+ *     into the hand so the next click fires it immediately. This is the whole
+ *     point of the composer: speak, let go, fire.
+ *   - Anything else — a half-finished name, a misspelling, plain prose, or an
+ *     empty box — is thrown away. Not filed as a weak approximation: a chant
+ *     that resolved to nothing should cost nothing and store nothing, and the
+ *     player should be able to tell the difference at a glance.
+ *
+ * The "did it name a spell" question is answered by the same matcher that paints
+ * the composer, so what the words glowed as while typing is exactly what
+ * happens when Shift is released. There is no second opinion to disagree with.
+ *
+ * Pressing Shift again from the belt starts a fresh chant, and 1 / 2 / 3 raise
+ * a stored card back into the hand — so the loop is speak, fire, or speak,
+ * switch, fire.
  */
 function releaseShift() {
   if (!state.shiftDown) return;
@@ -1206,9 +1241,35 @@ function releaseShift() {
 
   if (!hud.typing) return;
 
-  // Keep the player's hand on the wand: cancelling should not leave the composer
-  // open waiting for words that are no longer coming.
-  cancelChant({ quiet: true });
+  const outcome = hud.chantOutcome?.() || { state: 'none' };
+
+  if (outcome.state !== 'exact') {
+    // Nothing was named: close quietly and keep nothing. A partial name gets a
+    // nudge first, because "you were nearly there" is worth one line of text.
+    if (outcome.state === 'partial') {
+      hud.toast('Half a name — finish it to bind the spell', 'info', 1600);
+    }
+    cancelChant({ quiet: true });
+    return;
+  }
+
+  const text = hud.el.chantInput.value;
+  const stored = submitChant(text);
+  if (!stored) {
+    // The name was real but the spell could not be filed. Keep the words so they
+    // are not silently lost.
+    hud.refocus?.();
+    return;
+  }
+
+  /*
+   * Raising the spell into the hand is what "equip it so you can instantly fire"
+   * means. `submitChant` deliberately empties the grip so the card is the only
+   * way to cast it; on this path the player has *just* spoken the name and is
+   * waiting to fire, so the card goes straight back up.
+   */
+  const index = slots.all().findIndex((c) => c && c.text === String(text).trim());
+  if (index >= 0) recallSlot(index);
 }
 
 // Capture phase so the composer textarea can't swallow the Shift release.
