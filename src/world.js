@@ -381,15 +381,37 @@ export function createWorld(scene) {
     const r = 120 + hash(i, 171) * 170;
     cloud.position.set(Math.cos(a) * r, 82 + hash(i, 172) * 40, Math.sin(a) * r);
     cloudGroup.add(cloud);
-    clouds.push({ cloud, speed: 1.0 + hash(i, 173) * 1.6 });
+    clouds.push({ cloud, speed: 0.30 + hash(i, 173) * 0.42 });
   }
 
+  /*
+   * Clouds drift at a constant ground speed, integrated from real elapsed time.
+   *
+   * `dt` arrives clamped (the main loop caps it at 0.05s so a stalled tab cannot
+   * teleport the player), which means at low frame rates the clouds advance less
+   * per second than at high ones — so a frame-rate dip reads as clouds that
+   * suddenly speed up or stall. Integrating from a monotonic clock instead keeps
+   * the drift identical at any frame rate.
+   */
+  const MAX_CLOUD_SPEED = 0.75; // units/s — a slow, even drift across the sky.
+  const cloudClock = { t: null };
   updaters.push((dt) => {
+    const now = performance.now() / 1000;
+    if (cloudClock.t === null) cloudClock.t = now;
+    // Never integrate a wild jump (tab resumed after minutes in the background).
+    const step = Math.min(0.25, Math.max(0, now - cloudClock.t));
+    cloudClock.t = now;
+
     for (const { cloud, speed } of clouds) {
-      cloud.position.x += speed * dt;
+      // Hard ceiling: no cloud may ever outrun the calm band, whatever a future
+      // edit does to `speed`. This is the guard that keeps "they just accelerate
+      // and become way too fast" from ever being true again.
+      const v = Math.min(speed, MAX_CLOUD_SPEED);
+      cloud.position.x += v * step;
       // Wrap well past the farthest visible radius so clouds never pop in view.
       if (cloud.position.x > 340) cloud.position.x = -340;
     }
+    void dt;
   });
 
   // ------------------------------------------------------------------ birds

@@ -36,69 +36,38 @@ export function createPlayer(camera, domElement) {
     shakeDecay: 6,
   };
 
-  let forward = 0;
-  let strafe = 0;
+  /*
+   * Input state is a *set of held keys*, not a running total.
+   *
+   * These used to be counters incremented on every keydown and decremented on
+   * keyup. An operating system repeats keydown while a key is held, so holding W
+   * pushed `forward` up to 2, 5, 30... and releasing it ran the counter down by one
+   * per keyup, which cannot get back to zero. The character then walked forever in
+   * whatever direction was last pressed. Held keys in a Set are idempotent: a
+   * repeated keydown is a no-op, and one keyup always clears the key.
+   */
+  const held = new Set();
   let wantJump = false;
-  let sprinting = false;
+
+  const FORWARD_KEYS = new Set(['KeyW', 'ArrowUp', 'KeyS', 'ArrowDown']);
+  const STRAFE_KEYS = new Set(['KeyA', 'ArrowLeft', 'KeyD', 'ArrowRight']);
 
   const handlers = {};
 
   // ------------------------------------------------------------------ input
   function onKeyDown(e) {
-    if (!player.enabled) return;
-    switch (e.code) {
-      case 'KeyW':
-      case 'ArrowUp':
-        forward += 1;
-        break;
-      case 'KeyS':
-      case 'ArrowDown':
-        forward -= 1;
-        break;
-      case 'KeyA':
-      case 'ArrowLeft':
-        strafe -= 1;
-        break;
-      case 'KeyD':
-      case 'ArrowRight':
-        strafe += 1;
-        break;
-      case 'Space':
-        wantJump = true;
-        e.preventDefault();
-        break;
-      case 'ShiftLeft':
-      case 'ShiftRight':
-        sprinting = true;
-        break;
-      default:
-        break;
+    // Auto-repeat must not re-trigger a jump, and must not matter at all to
+    // direction, which is derived from the held set.
+    const repeat = e.repeat === true;
+    if (!repeat) held.add(e.code);
+    if (e.code === 'Space') {
+      if (!repeat) wantJump = true;
+      e.preventDefault();
     }
   }
 
   function onKeyUp(e) {
-    switch (e.code) {
-      case 'KeyW':
-      case 'ArrowUp':
-        forward = Math.max(0, forward - 1);
-        break;
-      case 'KeyS':
-      case 'ArrowDown':
-        forward = Math.min(0, forward + 1);
-        break;
-      case 'KeyA':
-        strafe = Math.min(0, strafe + 1);
-        break;
-      case 'KeyD':
-        strafe = Math.max(0, strafe - 1);
-        break;
-      case 'ShiftLeft':
-      case 'ShiftRight':
-        sprinting = false;
-        break;
-      default:
-        break;
-    }
+    held.delete(e.code);
   }
 
   function onMouseMove(e) {
@@ -110,10 +79,21 @@ export function createPlayer(camera, domElement) {
   }
 
   function releaseAll() {
-    forward = 0;
-    strafe = 0;
-    sprinting = false;
+    held.clear();
     wantJump = false;
+  }
+
+  /** Forward/strafe axis from the held set: -1, 0 or 1. */
+  function axis() {
+    let forward = 0;
+    let strafe = 0;
+    for (const code of held) {
+      if (code === 'KeyW' || code === 'ArrowUp') forward += 1;
+      else if (code === 'KeyS' || code === 'ArrowDown') forward -= 1;
+      else if (code === 'KeyA' || code === 'ArrowLeft') strafe -= 1;
+      else if (code === 'KeyD' || code === 'ArrowRight') strafe += 1;
+    }
+    return { forward: Math.max(-1, Math.min(1, forward)), strafe: Math.max(-1, Math.min(1, strafe)) };
   }
 
   window.addEventListener('keydown', onKeyDown);
@@ -138,18 +118,27 @@ export function createPlayer(camera, domElement) {
 
   player.update = (dt) => {
     const t = performance.now() / 1000;
+    /*
+     * Whenever movement is not allowed, forget the held keys. Without this, a key
+     * held at the moment you start typing (or pause) stays "down" forever and the
+     * character walks off the moment input resumes — the same runaway symptom
+     * from a different direction.
+     */
+    if (!player.enabled && held.size) releaseAll();
 
     // Movement vectors on the ground plane.
     forwardVec.set(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
     rightVec.set(Math.cos(player.yaw), 0, -Math.sin(player.yaw));
 
+    const ax = axis();
     desired.set(0, 0, 0);
     if (player.enabled) {
-      desired.addScaledVector(forwardVec, forward);
-      desired.addScaledVector(rightVec, strafe);
+      desired.addScaledVector(forwardVec, ax.forward);
+      desired.addScaledVector(rightVec, ax.strafe);
     }
 
     const moving = desired.lengthSq() > 0.0001;
+    const sprinting = held.has('ShiftLeft') || held.has('ShiftRight');
     const maxSpeed = sprinting ? SPRINT_SPEED : WALK_SPEED;
     if (moving) desired.normalize().multiplyScalar(maxSpeed);
 
