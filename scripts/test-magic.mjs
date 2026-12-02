@@ -22,6 +22,14 @@ import {
   regenDone,
 } from '../src/basics.js';
 import { SHIELD_REDUCTION, damageMultiplier } from '../src/shield.js';
+import {
+  COSMETICS,
+  COSMETIC_GROUPS,
+  DEFAULT_LOOK,
+  resolveLook,
+  findCosmetic,
+  cosmeticSwatch,
+} from '../src/cosmetics.js';
 
 let passed = 0;
 let failed = 0;
@@ -603,6 +611,110 @@ test('a chant with no spell name selects no basic spell', () => {
   for (const text of ['I call the ancient flame', 'let the sea rise', 'a storm gathers']) {
     assert.equal(basicForChant(text), null, text);
   }
+});
+
+// ---------------------------------------------------------------- cosmetics
+section('Cosmetics');
+
+test('there is a cosmetic group for each body surface', () => {
+  const ids = COSMETIC_GROUPS.map((g) => g.id);
+  assert.deepEqual(ids, ['robe', 'wand', 'sigil']);
+});
+
+test('every group offers a real choice, not a single option', () => {
+  for (const group of COSMETIC_GROUPS) {
+    const list = COSMETICS[group.id];
+    assert.ok(Array.isArray(list), `${group.id} has no list`);
+    assert.ok(list.length >= 5, `${group.id} only offers ${list.length}`);
+  }
+});
+
+test('every cosmetic has a unique id, a name and a blurb', () => {
+  for (const group of COSMETIC_GROUPS) {
+    const seen = new Set();
+    for (const c of COSMETICS[group.id]) {
+      assert.ok(c.id, `${group.id} has an entry with no id`);
+      assert.ok(!seen.has(c.id), `${group.id} repeats the id ${c.id}`);
+      seen.add(c.id);
+      assert.ok(c.name && c.name.length > 2, `${group.id}/${c.id} needs a name`);
+      assert.ok(c.blurb && c.blurb.length > 10, `${group.id}/${c.id} needs a blurb`);
+    }
+  }
+});
+
+test('the default look names a cosmetic that exists', () => {
+  for (const group of COSMETIC_GROUPS) {
+    assert.ok(findCosmetic(group.id, DEFAULT_LOOK[group.id]), `${group.id} default is missing`);
+  }
+});
+
+test('an empty or missing look resolves to the defaults', () => {
+  const plain = resolveLook({});
+  for (const key of ['robe', 'robeDark', 'trim', 'wood', 'binding', 'sigil']) {
+    assert.equal(typeof plain[key], 'number', `resolveLook is missing ${key}`);
+  }
+  assert.deepEqual(resolveLook(), plain);
+  assert.deepEqual(resolveLook(undefined), plain);
+});
+
+test('an unknown id falls back rather than leaving a hole', () => {
+  const plain = resolveLook({});
+  assert.deepEqual(resolveLook({ robe: 'not-a-thing' }), plain);
+  assert.deepEqual(resolveLook({ wand: '', sigil: null }), plain);
+});
+
+test('groups are independent: a robe choice cannot move the wand', () => {
+  const a = resolveLook({ robe: 'ember' });
+  const plain = resolveLook({});
+  assert.equal(a.robe, findCosmetic('robe', 'ember').robe);
+  // Wood and binding come from the wand group, which was not touched.
+  assert.equal(a.wood, plain.wood);
+  assert.equal(a.binding, plain.binding);
+});
+
+test('picking a sigil changes only the sigil colour', () => {
+  const plain = resolveLook({});
+  const lit = resolveLook({ sigil: 'dawn' });
+  assert.equal(lit.sigil, findCosmetic('sigil', 'dawn').sigil);
+  assert.equal(lit.robe, plain.robe);
+  assert.equal(lit.trim, plain.trim);
+  assert.equal(lit.wood, plain.wood);
+});
+
+test('every combination of robe and wand resolves to real colours', () => {
+  // Guards against a preset that forgot a field: the resolved look must always
+  // be complete, whichever pair is chosen.
+  for (const robe of COSMETICS.robe) {
+    for (const wand of COSMETICS.wand) {
+      const look = resolveLook({ robe: robe.id, wand: wand.id, sigil: 'common' });
+      for (const key of ['robe', 'robeDark', 'trim', 'wood', 'binding', 'sigil']) {
+        assert.equal(typeof look[key], 'number', `${robe.id}+${wand.id} missing ${key}`);
+      }
+    }
+  }
+});
+
+test('cosmetics never touch a gameplay number', () => {
+  // The whole promise of the cosmetics panel: a different outfit is the same
+  // mage. resolveLook returns colours and nothing else.
+  const keys = Object.keys(resolveLook({ robe: 'gilded', wand: 'brass', sigil: 'dawn' })).sort();
+  assert.deepEqual(keys, ['binding', 'robe', 'robeDark', 'sigil', 'trim', 'wood']);
+});
+
+test('swatches are valid css colours', () => {
+  for (const group of COSMETIC_GROUPS) {
+    for (const c of COSMETICS[group.id]) {
+      const s = cosmeticSwatch(group.id, c.id);
+      assert.match(s.primary, /^#[0-9a-f]{6}$/, `${group.id}/${c.id} primary`);
+      assert.match(s.secondary, /^#[0-9a-f]{6}$/, `${group.id}/${c.id} secondary`);
+    }
+  }
+});
+
+test('an unknown swatch returns something rather than throwing', () => {
+  const s = cosmeticSwatch('robe', 'nope');
+  assert.ok(s.primary && s.secondary);
+  assert.ok(cosmeticSwatch('nonsense', 'x'));
 });
 
 // ---------------------------------------------------------------- the guard

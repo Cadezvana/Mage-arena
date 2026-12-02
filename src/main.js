@@ -20,6 +20,8 @@ import { createDummies } from './dummies.js';
 import { createHud } from './hud.js';
 import { createSettings, QUALITY_PRESETS } from './settings.js';
 import { createSettingsUi } from './settings-ui.js';
+import { createCosmeticsUi } from './cosmetics-ui.js';
+import { resolveLook } from './cosmetics.js';
 import { createProgression, TREE } from './skills/index.js';
 import { createSkillTreeUi } from './skills/tree-screen.js';
 import { createAudio } from './audio.js';
@@ -65,6 +67,9 @@ const hud = createHud();
 const audio = createAudio();
 const settings = createSettings();
 const settingsUi = createSettingsUi(settings);
+// The wardrobe. Cosmetic picks are applied by `applyLook`, which the settings
+// listener below already calls, so the UI has nothing to wire up itself.
+const cosmeticsUi = createCosmeticsUi(settings);
 
 // Progression persists to localStorage; the tree UI is opened from the title
 // page and from the pause menu.
@@ -657,6 +662,21 @@ function castBasic(spell, { quiet = false } = {}) {
 // Settings
 // ---------------------------------------------------------------------------
 
+/**
+ * Push the chosen cosmetics onto the things that show them.
+ *
+ * Cosmetic values never enter a damage or mana calculation; this function and
+ * the two applyLook methods are the only places the colours are used.
+ */
+function applyLook() {
+  const look = resolveLook(settings.get('look') || {});
+  character.applyLook(look);
+  wand.applyLook(look);
+  // The circle's resting accent is the sigil colour; a chant still overrides it.
+  magicCircle.setRestingAccent?.(look.sigil);
+  return look;
+}
+
 function applyQuality() {
   const preset = QUALITY_PRESETS[settings.get('quality')] || QUALITY_PRESETS.high;
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, preset.pixelRatio));
@@ -675,6 +695,7 @@ settings.onChange((state, changed) => {
   if (changed.includes('invertY')) player.invertY = state.invertY;
   if (changed.includes('volume')) audio.setVolume(state.volume);
   if (changed.includes('quality')) applyQuality();
+  if (changed.includes('look')) applyLook();
 });
 
 // Push the loaded settings into the systems that care.
@@ -682,6 +703,7 @@ player.sensitivity = settings.get('sensitivity');
 player.invertY = settings.get('invertY');
 audio.setVolume(settings.get('volume'));
 applyQuality();
+applyLook();
 
 // ---------------------------------------------------------------------------
 // Chant / input flow
@@ -1236,6 +1258,7 @@ window.__mageArena = {
   wand,
   hud,
   shield,
+  cosmeticsUi,
   slots,
   castBasic,
   BASIC_SPELLS,

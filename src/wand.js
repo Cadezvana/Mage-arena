@@ -163,6 +163,19 @@ export function createWand(camera) {
   return {
     group: root,
 
+    /**
+     * Repaint the wand from a resolved cosmetic look.
+     *
+     * Wood and grip only. The brass ferrules and the crystal are the wand's
+     * construction, and the crystal already takes the colour of whatever is
+     * being channelled, so neither belongs to the cosmetic.
+     */
+    applyLook(look) {
+      if (!look) return;
+      if (typeof look.wood === 'number') wood.color.setHex(look.wood);
+      if (typeof look.binding === 'number') leather.color.setHex(look.binding);
+    },
+
     /** elementInfo from magic.js, or null for the neutral arcane look. */
     setElement(info) {
       targetTint.set(info ? info.css : '#bfefff');

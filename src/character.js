@@ -135,5 +135,19 @@ export function buildCharacter() {
     setHeadVisible(v) {
       head.visible = v;
     },
+
+    /**
+     * Repaint the robe from a resolved cosmetic look.
+     *
+     * Only the cloth materials change — skin, belt and the rest of the body are
+     * part of the character, not the outfit. Mutating the existing materials
+     * rather than building new ones means changing robe never leaks geometry.
+     */
+    applyLook(look) {
+      if (!look) return;
+      if (typeof look.robe === 'number') robeMat.color.setHex(look.robe);
+      if (typeof look.robeDark === 'number') robeDarkMat.color.setHex(look.robeDark);
+      if (typeof look.trim === 'number') trimMat.color.setHex(look.trim);
+    },
   };
 }

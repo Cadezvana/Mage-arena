@@ -178,6 +178,14 @@ export function createMagicCircle(camera) {
   const color = new THREE.Color(CIRCLE_COLORS.arcane.base);
   const accent = new THREE.Color(CIRCLE_COLORS.arcane.accent);
 
+  /*
+   * The resting arcane colour is cosmetic: it is what the circle shows when no
+   * chant is defining an element. Keeping it in its own slot means a sigil
+   * choice never leaks into the six real schools — a Fire chant still burns
+   * orange whatever colour you picked.
+   */
+  let arcaneBase = CIRCLE_COLORS.arcane.base;
+
   // --- core bloom (billboarded)
   const glowTex = glowTexture();
   const glowMat = addMat({ map: glowTex, color: color.clone(), opacity: 0 });
@@ -293,7 +301,8 @@ export function createMagicCircle(camera) {
   function setAnalysis(analysis) {
     const el = analysis.element || 'arcane';
     const palette = CIRCLE_COLORS[el] || CIRCLE_COLORS.arcane;
-    circleColor.set(palette.base);
+    // Only the arcane resting state takes the cosmetic colour.
+    circleColor.set(el === 'arcane' ? arcaneBase : palette.base);
     circleAccent.set(palette.accent);
     analysisState.active = !!analysis.wordCount;
     analysisState.element = analysis.element;
@@ -428,6 +437,19 @@ export function createMagicCircle(camera) {
     update,
     setAnalysis,
     burst,
+
+    /**
+     * Set the colour the circle rests at when nothing is being chanted.
+     *
+     * Cosmetic only: it is replaced the moment a chant names a real element.
+     */
+    setRestingAccent(hex) {
+      if (typeof hex !== 'number') return;
+      arcaneBase = hex;
+      if (analysisState.element === 'arcane' || !analysisState.active) {
+        circleColor.setHex(arcaneBase);
+      }
+    },
     state: analysisState,
     get charge() {
       return charge;

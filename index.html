@@ -226,6 +226,7 @@
                     <div class="tp-actions">
                       <button id="start-button" class="cast-button">ENTER THE ARENA</button>
                       <button id="open-tree-button" class="quiet-button">Skill Tree</button>
+                      <button id="open-cosmetics-button" class="quiet-button" data-cosmetics-open>Cosmetics</button>
                     </div>
 
                     <dl class="tp-keys">
@@ -292,10 +293,36 @@
                   <div class="pause-actions">
                     <button id="resume-button" class="cast-button">RETURN TO THE ARENA</button>
                     <button id="pause-tree-button" class="quiet-button">Skill Tree · <b id="pause-points">0</b> pts · Lv <b id="pause-level">1</b></button>
+                    <button id="pause-cosmetics-button" class="quiet-button" data-cosmetics-open>Cosmetics</button>
                   </div>
                 </div>
               </div>
 
+
+              <!-- ============================ COSMETICS ========================= -->
+              <!--
+                A drawer rather than a screen: it slides in over whatever menu is
+                already open, so picking a robe never costs you the pause menu. It
+                is a sibling of the overlay screens for the same reason they are
+                siblings of #ui — nothing inside a pointer-events:none layer can
+                get the mouse back.
+              -->
+              <div id="cosmetics-panel" aria-hidden="true" aria-label="Cosmetics">
+                <div class="cos-shell">
+                  <header class="cos-top">
+                    <div>
+                      <p class="cos-eyebrow">Wardrobe</p>
+                      <h2>Cosmetics</h2>
+                    </div>
+                    <button type="button" id="cosmetics-close" class="cos-close" aria-label="Close cosmetics">×</button>
+                  </header>
+                  <div id="cosmetics-body" class="cos-body"></div>
+                  <footer class="cos-foot">
+                    <p>Cosmetics change how you look and nothing else. No damage, no mana, no advantage.</p>
+                    <button type="button" id="cosmetics-reset" class="link-button">Reset to defaults</button>
+                  </footer>
+                </div>
+              </div>
 
               <!-- ============================ SKILL TREE ========================= -->
               <div id="skill-screen" class="overlay-screen hidden" aria-hidden="true">

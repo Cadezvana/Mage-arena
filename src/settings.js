@@ -12,6 +12,9 @@ export const DEFAULTS = {
   volume: 0.5, // 0..1, master gain
   quality: 'high', // 'high' | 'balanced' | 'performance'
   invertY: false,
+  // Cosmetics are kept beside the settings because they persist the same way,
+  // but they never touch gameplay numbers — see src/cosmetics.js.
+  look: { robe: 'scholar', wand: 'oak', sigil: 'common' },
 };
 
 const QUALITY = {
@@ -38,6 +41,15 @@ function load() {
     if (typeof saved.volume === 'number') state.volume = clamp(saved.volume, 0, 1);
     if (saved.quality in QUALITY) state.quality = saved.quality;
     if (typeof saved.invertY === 'boolean') state.invertY = saved.invertY;
+    if (saved.look && typeof saved.look === 'object') {
+      // Only accept strings; cosmetics.resolveLook() validates the ids
+      // themselves and falls back per group, so a partial save is fine.
+      const look = {};
+      for (const key of ['robe', 'wand', 'sigil']) {
+        if (typeof saved.look[key] === 'string') look[key] = saved.look[key];
+      }
+      state.look = { ...state.look, ...look };
+    }
   } catch {
     /* a corrupt or unavailable store just means defaults */
   }
@@ -73,17 +85,33 @@ export function createSettings() {
       let next = value;
       if (key === 'sensitivity') next = clamp(value, 0.0004, 0.008);
       if (key === 'volume') next = clamp(value, 0, 1);
+      if (key === 'look') next = { ...state.look, ...value };
       if (state[key] === next) return;
       state[key] = next;
       persist();
       emit([key]);
     },
 
+    /**
+     * Change one cosmetic without disturbing the others.
+     *
+     * Grouped separately from `set` so the menu can say "the robe changed"
+     * rather than "the whole look changed", which is what subscribers need to
+     * repaint only the part that moved.
+     */
+    setCosmetic(group, id) {
+      if (!['robe', 'wand', 'sigil'].includes(group)) return;
+      if (state.look[group] === id) return;
+      state.look = { ...state.look, [group]: id };
+      persist();
+      emit(['look', group]);
+    },
+
     /** Restore defaults and notify everything. */
     reset() {
-      Object.assign(state, DEFAULTS);
+      Object.assign(state, DEFAULTS, { look: { ...DEFAULTS.look } });
       persist();
-      emit(Object.keys(DEFAULTS));
+      emit([...Object.keys(DEFAULTS), 'look']);
     },
 
     onChange(fn) {
