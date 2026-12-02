@@ -30,6 +30,7 @@ import { createAudio } from './audio.js';
 import { createWand } from './wand.js';
 import { buildCharacter } from './character.js';
 import { analyzeChant, ELEMENT_INFO } from './magic.js';
+import { chantStrength } from './chant-power.js';
 import { createSlots, slotForKey } from './slots.js';
 import { createShield, damageMultiplier } from './shield.js';
 import {
@@ -202,7 +203,6 @@ const state = {
   composing: true, // composer overlays unlocked
   heldSpell: null, // analysis held ready after releasing Shift
   lastSubmittedText: '',
-  autoSubmitted: false,
   shiftDown: false,
   castCooldown: 0,
   time: 0,
@@ -342,61 +342,58 @@ function recallSlot(index) {
   hud.toast(`Slot ${index + 1} · ${card.title}`, card.element, 1200);
 }
 
-/** Turn the current chant into a held spell (does not fire). */
-function submitChant(text, { auto = false } = {}) {
-  const analysis = analyzeChant(text);
-  state.autoSubmitted = auto;
+/**
+ * Turn a typed chant into a stored spell.
+ *
+ * This is the whole of the "store first" rule: submitting files the spell onto
+ * the belt and does nothing else. It does not fire, and it does not resolve a
+ * self-buff — a heal you chanted but never fired has not healed you. Firing is a
+ * separate act, either by clicking with the card in hand or pressing its slot.
+ *
+ * Returns the card, or null if the words did not make a spell.
+ */
+function submitChant(text) {
+  const raw = String(text || '');
+  /*
+   * A named basic spell is captured with its chant-strength receipt, so the
+   * words that named it decide how hard it hits: bare "fireball" is half a
+   * spell, the same name inside a line is a whole one.
+   */
+  const named = basicForChant(raw);
+  const analysis = named
+    ? basicAnalysis(named, {
+        damageMultiplier: progression.passives().damage,
+        strength: chantStrength(raw, { named: true }),
+      })
+    : analyzeChant(raw);
 
-  if (!analysis.wordCount) {
+  if (!analysis.wordCount && !named) {
     hud.toast('Your chant is empty — speak words of power', 'warn');
     audio.deny();
     return null;
   }
-  /*
-   * Naming one of the five basic spells summons it by name, even if the words
-   * around it carry no elemental weight. "I cast fireball" should fire a
-   * fireball rather than being refused for lacking poetic fire vocabulary.
-   */
-  const named = basicForChant(text);
-  if (named) {
-    const basic = basicAnalysis(named, { damageMultiplier: progression.passives().damage });
-    if (named.kind === 'regen') {
-      // Healing is a self-buff: it resolves immediately instead of being held.
-      const ok = castBasic(named);
-      if (!ok) return null;
-      hud.registerCast({ power: named.power });
-      hud.setTyping(false);
-      document.exitPointerLock?.();
-      hud.toast(`${named.name} — regeneration begun`, named.element, 1600);
-      fileSpell(basic, text);
-      return basic;
-    }
-    state.heldSpell = basic;
-    state.lastSubmittedText = text;
-    hud.registerCast(basic);
-    hud.setTyping(false);
-    document.exitPointerLock?.();
-    showPreview(basic);
-    hud.setHeldSpell(basic);
-    hud.toast(`${basic.title} held — left-click to cast`, basic.element, 1600);
-    fileSpell(basic, text);
-    return basic;
-  }
 
-  if (!analysis.element || analysis.element === 'arcane') {
+  if (!named && (!analysis.element || analysis.element === 'arcane')) {
     hud.toast('No element found — name a force: fire, water, air or earth', 'warn', 2400);
     audio.deny();
     return null;
   }
 
   state.heldSpell = analysis;
-  state.lastSubmittedText = text;
+  state.lastSubmittedText = raw;
 
   hud.registerCast(analysis);
   const info = analysis.elementInfo;
 
+  /* Explain the arithmetic, because a player who typed one word deserves to know
+     why the fireball was small rather than to guess at it. */
+  const strength = analysis.chantStrength || (named ? chantStrength(raw, { named: true }) : null);
   hud.toast(
-    auto ? `${analysis.title} — auto-cast!` : `${analysis.title} held · ${analysis.power.toFixed(2)}×`,
+    strength && strength.bare
+      ? `${analysis.title} stored · bare name, half strength`
+      : strength
+        ? `${analysis.title} stored · ×${strength.multiplier.toFixed(2)}`
+        : `${analysis.title} stored`,
     analysis.element,
     1600,
   );
@@ -410,25 +407,58 @@ function submitChant(text, { auto = false } = {}) {
   audio.hold(analysis.element);
   if (analysis.rhymePairs > 0) setTimeout(() => audio.rhyme(), 120);
 
-  // The circle stays charged, displaying the held spell.
-  showPreview(analysis);
-  hud.setHeldSpell(analysis);
+  /*
+   * Nothing is left in the hand. Submitting files the spell and empties your
+   * grip: the card on the belt is now the only way to cast it, which is what
+   * "stored first, then fired" means. The circle previews the card that just
+   * landed so the player can see what they made.
+   */
+  const filed = fileSpell(analysis, raw);
+  refreshBelt();
+  state.heldSpell = null;
+  activeSlot = -1;
+  hud.setHeldSpell(null);
+  hud.resetChant();
+  showPreview(filed.ok ? cardAnalysis(filed.card) : analyzeChant(''));
 
-  // Every bound chant is kept: the belt is the record of what you have spoken,
-  // so letting go of Shift or pausing can never lose a chant you worked for.
-  fileSpell(analysis, text);
+  return filed.ok ? filed.card : analysis;
+}
 
-  return analysis;
+/**
+ * Rebuild a stored card into the analysis the circle previews.
+ *
+ * Only the presentation fields matter here — this never fires anything.
+ */
+function cardAnalysis(card) {
+  const spell = card.basicId ? BASIC_SPELLS.find((sp) => sp.id === card.basicId) : null;
+  if (spell) {
+    return basicAnalysis(spell, {
+      damageMultiplier: progression.passives().damage,
+      strength: chantStrength(card.text, { named: true }),
+    });
+  }
+  return analyzeChant(card.text);
 }
 
 function fireHeldSpell() {
   if (state.castCooldown > 0) return;
   const analysis = state.heldSpell;
   if (!analysis) {
-    // Gentle feedback: no spell ready.
+    /*
+     * Nothing in hand. A chant on the belt has to be recalled first: clicking
+     * with empty hands should teach that, not silently do nothing.
+     */
     magicCircle.burst(0.4);
     audio.deny();
-    hud.toast('Nothing held — hold Shift and name a spell', 'warn', 1400);
+    const belt = slots.all();
+    const first = belt.findIndex((c) => !!c);
+    hud.toast(
+      first >= 0
+        ? `Nothing in hand — press ${first + 1} to ready ${belt[first].title}`
+        : 'Nothing in hand — hold Shift and name a spell',
+      'warn',
+      1700,
+    );
     state.castCooldown = 0.3;
     return;
   }
@@ -440,7 +470,14 @@ function fireHeldSpell() {
   if (analysis.basic) {
     const spell = BASIC_SPELLS.find((sp) => sp.id === analysis.basicId);
     if (spell) {
-      const fired = castBasic(spell);
+      /*
+       * The stored analysis already carries the chant's strength as a plain
+       * multiplier; hand it back so a bare "fireball" fires at half and a
+       * "burning fireball" fires whole. Firing must not re-derive it from the
+       * card's text alone, because a heal named on two lines carries more.
+       */
+      const carried = analysis.strength != null ? { multiplier: analysis.strength, bare: analysis.bare, lines: 1, words: 0, lineMultiplier: analysis.strength, keywordMultiplier: 1, keywords: [] } : null;
+      const fired = castBasic(spell, { strength: carried });
       if (!fired) return;
       if (activeSlot >= 0) {
         slots.take(activeSlot);
@@ -567,8 +604,9 @@ function fireHeldSpell() {
  * are the floor the skill tree is built on, so they must always work, and they
  * must never be lost by spending a card or cancelling a chant.
  */
-function castBasic(spell, { quiet = false } = {}) {
+function castBasic(spell, { quiet = false, strength = null } = {}) {
   if (!spell || state.paused || !state.started) return false;
+  const carriedStrength = strength;
 
   const now = state.time;
   const readyAt = state.basicCooldowns[spell.id] || 0;
@@ -579,7 +617,15 @@ function castBasic(spell, { quiet = false } = {}) {
   }
 
   const bonuses = progression.passives();
-  const analysis = basicAnalysis(spell, { damageMultiplier: bonuses.damage });
+  /*
+   * A basic spell fired from a stored card keeps the strength its words earned;
+   * one pressed from the bar (there are no keys any more, but a test or a future
+   * UI may call this directly) is bare and therefore half.
+   */
+  const analysis = basicAnalysis(spell, {
+    damageMultiplier: bonuses.damage,
+    strength: carriedStrength,
+  });
   const info = analysis.elementInfo;
   const manaCost = Math.max(1, Math.round(spell.mana * bonuses.manaCost));
 
@@ -596,10 +642,14 @@ function castBasic(spell, { quiet = false } = {}) {
   if (spell.kind === 'regen') {
     // Regeneration is an effect over time, not an instant top-up. A second cast
     // replaces the first rather than stacking, so it cannot be spammed to full.
-    state.regen = createRegen(spell.healTotal, spell.healDuration);
-    audio.cast(spell.element, spell.power);
+    state.regen = createRegen(analysis.healTotal, spell.healDuration);
+    audio.cast(spell.element, analysis.power);
     hud.flashScreen(info.css);
-    hud.toast(`${spell.name} · ${spell.healTotal} health over ${spell.healDuration}s`, spell.element, 1800);
+    hud.toast(
+      `${spell.name} · ${analysis.healTotal} health over ${spell.healDuration}s`,
+      spell.element,
+      1800,
+    );
     magicCircle.burst(0.7);
     wand.kick(0.5);
     return true;
@@ -729,7 +779,6 @@ function beginTyping() {
   hud.setTyping(true);
   hud.setLockHint(false);
   audio.openChant();
-  state.autoSubmitted = false;
   lastRhymePairs = 0;
   lastChargeBucket = -1;
 }
@@ -750,7 +799,6 @@ function cancelChant({ quiet = false } = {}) {
 
   state.shiftDown = false;
   state.chanting = false;
-  state.autoSubmitted = false;
 
   hud.setTyping(false);
   hud.el.chantInput.value = '';

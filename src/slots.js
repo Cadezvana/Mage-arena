@@ -36,6 +36,10 @@ export function slotEntry(analysis, text = '') {
     element,
     power: analysis.power,
     damage: analysis.damage,
+    // Heals carry their whole payload in healTotal rather than damage, so a heal
+    // filed without it reads as a zero-damage blank on the belt. Kept so the card
+    // can state the amount it will actually restore.
+    healTotal: analysis.healTotal || 0,
     tier: analysis.tier,
     wordCount: analysis.wordCount,
     rhymePairs: analysis.rhymePairs || 0,

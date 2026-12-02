@@ -1,24 +1,42 @@
 /**
  * MAGE ARENA — the summon sequence.
  *
- * The reveal is the point, so it is deliberately slow and staged rather than a
- * toast: an astral tear opens, a column of light answers, the rarity announces
- * itself in colour, and only then does the skin resolve out of the light. The
- * whole thing is CSS-driven on one overlay so it can be skipped, and so the
- * game loop is never blocked by it.
+ * A summon is the most expensive thing a player does with fragments, so it gets
+ * an actual sequence rather than a toast. It runs in five beats:
+ *
+ *   1. gather   fragments are pulled out of the dark into the centre
+ *   2. tear     a rift opens, cracks spreading from a point of light
+ *   3. call     a column of light answers and the rings lock into place
+ *   4. burst    everything collapses inward, then detonates
+ *   5. reveal   the card resolves out of the light, and the rarity is named
+ *
+ * The whole thing is CSS-driven on one overlay, with only the beat classes
+ * sequenced from JS. That keeps it skippable at any instant without leaving a
+ * half-drawn state behind — the animation must never be load-bearing.
  *
  * The animation never decides anything. `wardrobe.summon()` has already run and
  * returned what was found; this only performs it.
  */
 
-const STAGE_MS = {
-  tear: 900, // the rift opens
-  call: 1100, // light answers, fragments gather
-  reveal: 900, // the rarity is named
-  settle: 400, // the card resolves
+/** When each beat begins, in ms from the start of the sequence. */
+const BEATS = [
+  { name: 'gather', at: 0 },
+  { name: 'tear', at: 820 },
+  { name: 'call', at: 1700 },
+  { name: 'burst', at: 2950 },
+  { name: 'reveal', at: 3350 },
+];
+
+/** How long after the reveal the sequence closes itself, per rarity. */
+const HOLD_MS = {
+  common: 1500,
+  rare: 1750,
+  epic: 2100,
+  legendary: 2600,
+  mythic: 3200,
 };
 
-const RARITY_STARS = { common: 3, rare: 4, epic: 5, legendary: 6 };
+const RARITY_STARS = { common: 3, rare: 4, epic: 5, legendary: 6, mythic: 7 };
 
 export function createSummonUi() {
   const overlay = document.getElementById('summon-overlay');
@@ -39,11 +57,27 @@ export function createSummonUi() {
     timers.push(setTimeout(fn, ms));
   }
 
+  /** Set the text the reveal will show. Done up front so a skip is never blank. */
+  function fill(result) {
+    if (!stage) return;
+    const info = result.item || {};
+    const rarity = result.rarity || 'common';
+    const slotName = String(result.slot || '').toUpperCase();
+
+    stage.querySelector('.sum-slot').textContent = slotName;
+    stage.querySelector('.sum-name').textContent = info.name || 'Unknown';
+    stage.querySelector('.sum-rarity').textContent = rarity;
+    stage.querySelector('.sum-stars').textContent = '✦'.repeat(RARITY_STARS[rarity] || 3);
+    stage.querySelector('.sum-dup').textContent = result.duplicate
+      ? `Already in your collection · ${result.refund} Astral Fragments returned`
+      : 'Added to your collection';
+  }
+
   /**
    * Play the sequence for a summon result.
    *
-   * Resolves when the sequence finishes or the player skips it, so the caller
-   * can re-enable the summon button at the right moment.
+   * Resolves when it finishes or the player skips, so the caller can re-enable
+   * the summon button at the right moment.
    */
   function play(result) {
     return new Promise((resolve) => {
@@ -56,33 +90,22 @@ export function createSummonUi() {
       clearTimers();
 
       const rarity = result.rarity || 'common';
-      const info = result.item || {};
       overlay.dataset.rarity = rarity;
-      overlay.classList.remove('running', 'done');
-      overlay.classList.add('running');
+      overlay.className = 'running';
       overlay.setAttribute('aria-hidden', 'false');
       document.body.classList.add('summoning');
+      fill(result);
 
-      if (stage) {
-        stage.querySelector('.sum-name').textContent = info.name || 'Unknown';
-        stage.querySelector('.sum-slot').textContent = result.slot || '';
-        stage.querySelector('.sum-rarity').textContent = rarity;
-        stage.querySelector('.sum-stars').textContent = '✦'.repeat(RARITY_STARS[rarity] || 3);
-        stage.querySelector('.sum-dup').textContent = result.duplicate
-          ? `Already in your collection · ${result.refund} Astral Fragments returned`
-          : 'Added to your collection';
+      // Reflow so re-running the sequence restarts every animation rather than
+      // resuming the previous one mid-frame.
+      void overlay.offsetWidth;
+
+      for (const beat of BEATS) {
+        later(() => overlay.classList.add(`beat-${beat.name}`), beat.at);
       }
 
-      // Drive the stage with a class per beat so each one can be styled and
-      // timed separately.
-      later(() => overlay.classList.add('beat-tear'), 30);
-      later(() => overlay.classList.add('beat-call'), STAGE_MS.tear);
-      later(() => overlay.classList.add('beat-reveal'), STAGE_MS.tear + STAGE_MS.call);
-      later(() => overlay.classList.add('beat-settle'), STAGE_MS.tear + STAGE_MS.call + STAGE_MS.reveal);
-      later(
-        () => finish(),
-        STAGE_MS.tear + STAGE_MS.call + STAGE_MS.reveal + STAGE_MS.settle + 900,
-      );
+      const revealAt = BEATS[BEATS.length - 1].at;
+      later(() => finish(), revealAt + (HOLD_MS[rarity] || 1500));
     });
   }
 
@@ -101,26 +124,35 @@ export function createSummonUi() {
 
   skip?.addEventListener('click', finish);
   overlay?.addEventListener('click', (e) => {
-    // Clicking anywhere outside the card skips; clicking the card itself does
-    // not, so a stray click does not cut the reveal short mid-way.
+    // Clicking the card itself does not skip: a stray click should not cut the
+    // reveal short at the moment it finally arrives.
     if (card && card.contains(e.target)) return;
     finish();
   });
-  window.addEventListener('keydown', (e) => {
-    if (!running) return;
-    if (e.key === 'Escape' || e.key === ' ' || e.key === 'Enter') {
-      e.preventDefault();
-      /*
-       * While the reveal is playing it owns the keyboard. `stopImmediatePropagation`
-       * rather than `stopPropagation`: the wardrobe behind it also listens for
-       * Escape on `window`, and in the capture phase that listener is a sibling,
-       * not a descendant — so stopping the bubble is not enough to keep the
-       * drawer open when the player skips the animation.
-       */
-      e.stopImmediatePropagation();
-      finish();
-    }
-  }, true);
+
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (!running) return;
+      if (e.key === 'Escape' || e.key === ' ' || e.key === 'Enter') {
+        e.preventDefault();
+        /*
+         * While the reveal is playing it owns the keyboard.
+         *
+         * The wardrobe behind it listens for Escape on `window` too, in the same
+         * capture phase, where `stopPropagation()` does nothing between sibling
+         * listeners — only `stopImmediatePropagation()` stops both. This has to
+         * happen *before* finish() runs, because finish() clears the `summoning`
+         * body class, and the wardrobe reads that class to decide whether to
+         * stand down. Finishing first would let the same Escape close the menu
+         * underneath the animation.
+         */
+        e.stopImmediatePropagation();
+        finish();
+      }
+    },
+    true,
+  );
 
   return {
     play,

@@ -44,6 +44,7 @@ import {
   SUMMON_SLOTS,
 } from '../src/wardrobe.js';
 import { regenStep, REGEN_PER_SECOND, REGEN_DELAY, MAX_HEALTH } from '../src/hud.js';
+import { chantStrength, keywordMultiplier, countLines, powerWordsIn } from '../src/chant-power.js';
 
 let passed = 0;
 let failed = 0;
@@ -454,6 +455,28 @@ test('clear empties one slot or all of them', () => {
   assert.equal(belt.isEmpty(), true);
 });
 
+test('a filed heal carries its heal amount, not just a zero damage', () => {
+  // A heal has no damage to speak of, so without healTotal on the card the belt
+  // showed a blank zero and the amount was lost between chant and recall.
+  const heal = BASIC_SPELLS.find((sp) => sp.id === 'heal');
+  const bare = slotEntry(basicAnalysis(heal, { strength: chantStrength('heal', { named: true }) }));
+  assert.equal(bare.healTotal, 15, 'bare heal files at half');
+  assert.equal(bare.damage, 0, 'and still carries no damage');
+
+  const full = slotEntry(
+    basicAnalysis(heal, { strength: chantStrength('I call the healing light forth') }),
+  );
+  assert.equal(full.healTotal, 30, 'a full line restores the full heal');
+  assert.ok(full.healTotal > bare.healTotal, 'the filed card keeps the chant behind it');
+});
+
+test('a filed damage spell carries no phantom heal', () => {
+  const fireball = BASIC_SPELLS.find((sp) => sp.id === 'fireball');
+  const card = slotEntry(basicAnalysis(fireball, { strength: chantStrength('fireball', { named: true }) }));
+  assert.equal(card.healTotal, 0);
+  assert.equal(card.damage, 17);
+});
+
 test('slotEntry refuses the arcane placeholder', () => {
   assert.equal(slotEntry(fireChant('')), null);
   assert.equal(slotEntry(null), null);
@@ -526,9 +549,21 @@ test('a basic spell analyses into the shape the game expects', () => {
   assert.equal(a.basicId, 'fireball');
   assert.equal(a.element, 'fire');
   assert.equal(a.title, 'Fireball');
-  assert.equal(a.damage, 34);
+  // Spoken bare, a basic spell is half strength — this is the round's rule, not
+  // an accident of the default argument.
+  assert.equal(a.damage, 17);
+  assert.equal(a.bare, true);
   assert.ok(a.elementInfo, 'analysis must carry element info for the HUD');
   assert.equal(a.wordCount, 1);
+});
+
+test('a basic spell at full strength is exactly double its bare form', () => {
+  for (const spell of BASIC_SPELLS) {
+    if (!spell.damage) continue;
+    const bare = basicAnalysis(spell);
+    const whole = basicAnalysis(spell, { strength: chantStrength(`I call the ${spell.words[0]} forth`, { named: true }) });
+    assert.equal(bare.damage * 2, whole.damage, `${spell.id} is not doubled`);
+  }
 });
 
 test('passives scale basic spell damage', () => {
@@ -757,6 +792,118 @@ test('an unknown swatch returns something rather than throwing', () => {
   const s = cosmeticSwatch('robe', 'nope');
   assert.ok(s.primary && s.secondary);
   assert.ok(cosmeticSwatch('nonsense', 'x'));
+});
+
+// ------------------------------------------------------- chant strength
+section('Chant strength: bare names, lines and words of power');
+
+test('a bare spell name is exactly half strength', () => {
+  for (const name of ['fireball', 'Fireball', 'water ball', 'rock throw', 'wind cutter', 'heal']) {
+    const r = chantStrength(name, { named: true });
+    assert.equal(r.multiplier, 0.5, `${name} should be a half-strength bare name`);
+    assert.equal(r.bare, true);
+  }
+});
+
+test('one line makes a named spell whole', () => {
+  const r = chantStrength('I cast fireball', { named: true });
+  assert.equal(r.bare, false);
+  assert.equal(r.multiplier, 1, `one line should be 1x, got ${r.multiplier}`);
+});
+
+test('a named spell inside verse is at least as strong as one line', () => {
+  const oneLine = chantStrength('I hurl a fireball at the sky', { named: true });
+  assert.ok(oneLine.multiplier >= 1, `got ${oneLine.multiplier}`);
+});
+
+test('more lines are worth more, and the climb is monotonic', () => {
+  const one = chantStrength('fire', {}).multiplier;
+  const two = chantStrength('fire\nburn', {}).multiplier;
+  const three = chantStrength('fire\nburn\nash', {}).multiplier;
+  assert.ok(two > one, `${two} should beat ${one}`);
+  assert.ok(three > two, `${three} should beat ${two}`);
+});
+
+test('a bare element word is weaker than a whole line', () => {
+  assert.ok(chantStrength('fire', {}).multiplier < 1);
+});
+
+test('keywords multiply, and more keywords multiply more', () => {
+  const none = chantStrength('fire', {});
+  const one = chantStrength('burning fire', {});
+  const two = chantStrength('burning frozen fire', {});
+  const three = chantStrength('burning frozen sundering fire', {});
+  assert.ok(one.multiplier > none.multiplier);
+  assert.ok(two.multiplier > one.multiplier);
+  assert.ok(three.multiplier > two.multiplier);
+});
+
+test('keywords have diminishing returns, not runaway growth', () => {
+  // Fifteen words of power should be strong, not a hundred times stronger.
+  const many = chantStrength(
+    'burning frozen sundering howling radiant ancient eternal absolute supreme true pure astral voidborn cataclysmic unmaking',
+    {},
+  );
+  assert.ok(many.multiplier < 5, `fifteen keywords gave ${many.multiplier}`);
+  assert.ok(many.multiplier > 1.5, `fifteen keywords gave only ${many.multiplier}`);
+});
+
+test('repeating one keyword does not pay repeatedly', () => {
+  const once = chantStrength('burning fire', {});
+  const thrice = chantStrength('burning burning burning fire', {});
+  assert.equal(once.words, 1);
+  assert.equal(thrice.words, 1, 'the same word three times is still one idea');
+  assert.equal(once.multiplier, thrice.multiplier);
+});
+
+test('power words are found regardless of case and punctuation', () => {
+  assert.equal(chantStrength('BURNING, FIRE!', {}).words, 1);
+  assert.equal(chantStrength('burning fire', {}).words, 1);
+  assert.deepEqual(chantStrength('by the light, burning', {}).keywords.includes('burning'), true);
+});
+
+test('keywords lift the same chant regardless of which element it names', () => {
+  // The rule has to hold for every spell, not just fire.
+  for (const el of ['fire', 'water', 'earth', 'air', 'light', 'dark']) {
+    const plain = analyzeChant(`${el} strike`);
+    const boosted = analyzeChant(`burning ${el} strike`);
+    assert.ok(boosted.power > plain.power, `${el} did not benefit from a keyword`);
+  }
+});
+
+test('a whole line beats a bare name, for every basic spell', () => {
+  for (const spell of BASIC_SPELLS) {
+    const name = spell.words[0];
+    const bare = chantStrength(name, { named: true });
+    const line = chantStrength(`I call the ${name} forth`, { named: true });
+    assert.equal(bare.multiplier, 0.5);
+    assert.ok(line.multiplier >= 1, `${spell.id}: ${line.multiplier}`);
+  }
+});
+
+test('length and keywords compound rather than override', () => {
+  const short = analyzeChant('burning fire');
+  const long = analyzeChant('burning fire\nsundering flame\neternal ember\nancient ash');
+  assert.ok(long.power > short.power * 1.5, `${short.power} -> ${long.power} is too flat`);
+});
+
+test('a bare name never out-damages the same name in a line', () => {
+  for (const spell of BASIC_SPELLS) {
+    if (!spell.damage) continue;
+    const bare = basicAnalysis(spell, { strength: chantStrength(spell.words[0], { named: true }) });
+    const line = basicAnalysis(spell, {
+      strength: chantStrength(`I call the ${spell.words[0]} forth`, { named: true }),
+    });
+    assert.ok(line.damage > bare.damage, `${spell.id} is flat`);
+  }
+});
+
+test('healing obeys the same curve as damage', () => {
+  const heal = basicById('heal');
+  const bare = basicAnalysis(heal, { strength: chantStrength('heal', { named: true }) });
+  const whole = basicAnalysis(heal, { strength: chantStrength('I call the heal forth', { named: true }) });
+  assert.equal(bare.healTotal, 15, 'a bare heal is half of 30');
+  assert.equal(whole.healTotal, 30);
 });
 
 // ------------------------------------------------------- astral fragments

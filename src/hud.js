@@ -444,7 +444,10 @@ export function createHud() {
 
       const bits = [card.tier];
       if (card.rhymePairs) bits.push(`${card.rhymePairs} rhyme${card.rhymePairs > 1 ? 's' : ''}`);
-      bits.push(`${card.rhymePairs ? card.damage : Math.round(card.damage)} dmg`);
+      // A heal has no damage to show; state what it restores instead, so the
+      // card never reads as a useless zero.
+      if (card.healTotal > 0) bits.push(`${card.healTotal} heal`);
+      else bits.push(`${card.rhymePairs ? card.damage : Math.round(card.damage)} dmg`);
       meta.textContent = bits.join(' · ');
 
       node.setAttribute('title', `${card.title} — ${card.text || 'no words kept'}`);

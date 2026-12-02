@@ -169,10 +169,18 @@ export function regenDone(regen) {
  * The spell system and HUD both speak `analysis`, so a basic spell is dressed
  * as one rather than teaching every caller about a second shape.
  */
-export function basicAnalysis(spell, { damageMultiplier = 1 } = {}) {
+export function basicAnalysis(spell, { damageMultiplier = 1, strength = null } = {}) {
   if (!spell) return null;
   const info = ELEMENT_INFO[spell.element] || ELEMENT_INFO.arcane;
-  const damage = Math.round(spell.damage * damageMultiplier);
+  /*
+   * A basic spell spoken bare is a half-strength spell; sung inside a line it is
+   * whole, and a longer chant pushes it past that. `strength` is the chant-power
+   * receipt for the words that named the spell, so the same rule that governs a
+   * poetic chant governs a named one — the name is not a way round the wage.
+   */
+  const mul = strength ? strength.multiplier : 0.5;
+  const damage = Math.round(spell.damage * damageMultiplier * mul);
+  const healTotal = spell.healTotal ? Math.round(spell.healTotal * mul) : 0;
   return {
     basic: true,
     basicId: spell.id,
@@ -180,13 +188,16 @@ export function basicAnalysis(spell, { damageMultiplier = 1 } = {}) {
     title: spell.name,
     element: spell.element,
     elementInfo: info,
-    power: spell.power,
+    power: Math.round(spell.power * mul * 100) / 100,
     charge: 0.5,
     damage,
     tier: 'Cantrip',
     wordCount: 1,
     rhymePairs: 0,
-    healTotal: spell.healTotal || 0,
+    // The strength receipt, so the HUD can say why a fireball hit for 17.
+    strength: mul,
+    bare: !strength || strength.bare,
+    healTotal,
     healDuration: spell.healDuration || 0,
     manaCost: spell.mana,
     cooldown: spell.cooldown,

@@ -11,6 +11,8 @@
  *  - Spell names ("I cast fireball") are detected for auto-submit.
  */
 
+import { chantStrength } from './chant-power.js';
+
 // Order matters: it breaks weight ties, and it is the order the UI lists them.
 export const ELEMENTS = ['fire', 'water', 'earth', 'air', 'light', 'dark'];
 
@@ -591,7 +593,7 @@ function tokenize(text) {
  * @param {string} text
  * @returns {object} analysis
  */
-export function analyzeChant(text) {
+export function analyzeChant(text, { named = false } = {}) {
   const raw = String(text || '');
   const analysis = emptyAnalysis();
   const tokens = tokenize(raw);
@@ -732,13 +734,24 @@ export function analyzeChant(text) {
   const rhymeFactor = pairs.length ? 1 - Math.exp(-rhymeScore / 0.85) : 0;
   const rhymePts = 1.4 * rhymeFactor;
 
-  let power = 1 + lengthPts + elementPts + offPts + rhymePts;
+  /*
+   * Chant craft: a bare name is half a spell, one line makes it whole, and every
+   * line and word of power after that compounds. `rawPower` is what the words
+   * themselves scored; `power` is what the arena actually deals.
+   */
+  const rawPower = 1 + lengthPts + elementPts + offPts + rhymePts;
+  const strength = chantStrength(raw, { named });
+  // The half-power case scales the scored power rather than replacing it, so a
+  // bare name is still a spell — just a weak one.
+  let power = rawPower * strength.multiplier;
   power = Math.min(8.5, Math.round(power * 100) / 100);
 
   const tier = powerTier(power);
   const title = `${info.name} ${tier}`;
 
   analysis.power = power;
+  analysis.rawPower = Math.round(rawPower * 100) / 100;
+  analysis.chantStrength = strength;
   analysis.charge = Math.min(1, (power - 1) / 6.2);
   analysis.damage = Math.round(12 * Math.pow(power, 1.7));
   analysis.element = element;
