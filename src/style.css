@@ -3074,38 +3074,57 @@ body.chanting-words .chant-breakdown {
   stroke: rgba(206, 182, 134, 0.34);
   vector-effect: none;
   stroke-linecap: round;
-  /* Dash lengths are in world units: SVG dashes scale with the path when a
-     stroke is non-scaling. Sized for the 7-160 unit edge range the layout
-     produces, so every branch reads as a row of dots. */;
-  transition: stroke 0.2s ease, stroke-width 0.2s ease;
+  /*
+   * Dash lengths are in world units, and world units shrink as you zoom, so the
+   * dash pattern has to be divided by the camera scale to stay a constant size
+   * on screen. The map publishes that reciprocal once per frame as --k on the
+   * plane; every edge multiplies its own base pattern by it here. Doing it in
+   * CSS means a zoom is one custom-property write instead of 288 inline style
+   * writes, which is the difference between a smooth wheel and a stuttering one.
+   */
+  stroke-dasharray: calc(var(--on, 3) * var(--k, 1)) calc(var(--off, 6) * var(--k, 1));
+  stroke-width: calc(var(--w, 1.6) * var(--k, 1));
+  transition: stroke 0.2s ease;
 }
 
 /* From a school core into the first branch. */
 .me.root {
   stroke: rgba(234, 208, 158, 0.5);
-  stroke-width: 1.6;
+  --on: 3.2;
+  --off: 6.2;
+  --w: 2;
 }
 
 /* The chain outward: the stem. */
 .me.chain {
   stroke: rgba(206, 182, 134, 0.34);
+  --on: 2.6;
+  --off: 6.6;
+  --w: 1.6;
 }
 
 /* Capstones: the payoff, so their connector is denser and warmer. */
 .me.capstone {
   stroke: rgba(240, 212, 158, 0.44);
+  --on: 2.8;
+  --off: 5.8;
+  --w: 1.7;
 }
 
 /* Element core to hybrid cluster: the "two schools merging" tether. */
 .me.seam {
   stroke: rgba(236, 208, 156, 0.46);
-  stroke-width: 1.5;
+  --on: 3.4;
+  --off: 5.4;
+  --w: 1.9;
 }
 
 /* Core to a triple: the furthest reach of the tree. */
 .me.secret {
   stroke: rgba(236, 212, 162, 0.26);
-  stroke-width: 1.1;
+  --on: 2.2;
+  --off: 7.4;
+  --w: 1.4;
 }
 
 /* A grown branch: you already walked this line. */

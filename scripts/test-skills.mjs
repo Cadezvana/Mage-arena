@@ -25,6 +25,7 @@ import {
 import { TIERS } from '../src/skills/engine.js';
 import { layoutSchool, layoutPair, NODE_RADIUS } from '../src/skills/radial.js';
 import { layoutWorld, seamAngle, resolveSeams, CORE_ANGLE, SCHOOL_ORDER } from '../src/skills/world.js';
+import { isDrag, TAP_SLOP, pressTravel } from '../src/skills/tap.js';
 import { TYPE_GLYPH, TIER_TICKS } from '../src/skills/nodeface.js';
 
 let passed = 0;
@@ -591,6 +592,36 @@ test('capstones hang off their own branch master', () => {
     prog.unlock(id);
   }
   assert.equal(prog.checkUnlock('fire-kindling').ok, true, 'kindling should open');
+});
+
+// ---------------------------------------------------------------------------
+// Tap vs pan
+// ---------------------------------------------------------------------------
+//
+// A click that does not register reads as a broken tree, so this deserves a test
+// of its own rather than being left to a Playwright run.
+
+test('a small drift while pressing still selects', () => {
+  // 2-3px is ordinary mouse drift; it must never swallow a click.
+  assert.equal(isDrag({ x: 100, y: 100 }, { x: 102, y: 101 }), false);
+  assert.equal(isDrag({ x: 100, y: 100 }, { x: 103, y: 103 }), false);
+  assert.equal(isDrag({ x: 100, y: 100 }, { x: 107, y: 105 }), false, '8px should still tap');
+});
+
+test('a deliberate pan is not a tap', () => {
+  assert.equal(isDrag({ x: 100, y: 100 }, { x: 178, y: 140 }), true);
+  assert.equal(isDrag({ x: 0, y: 0 }, { x: 200, y: 200 }), true);
+});
+
+test('the tap threshold leaves room for human hands', () => {
+  assert.ok(TAP_SLOP >= 8, 'below 8px ordinary clicks get swallowed');
+  // ...but a real pan must always exceed it.
+  assert.ok(TAP_SLOP <= 24, 'past ~24px pans start registering as clicks');
+});
+
+test('a gesture with no recorded travel still selects', () => {
+  assert.equal(isDrag(null, null), false);
+  assert.equal(isDrag({ x: 1, y: 1 }, null), false);
 });
 
 // ---------------------------------------------------------------------------

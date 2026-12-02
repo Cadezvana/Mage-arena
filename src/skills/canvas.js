@@ -20,6 +20,7 @@
 import { NODE_RADIUS } from './world.js';
 import { buildFace, buildEdge } from './nodeface.js';
 import { buildSigil } from './sigils.js';
+import { isDrag } from './tap.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const MIN_ZOOM = 0.12;
@@ -115,8 +116,15 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
     b.style.setProperty('--d', `${node.r * 2}px`);
     b.append(buildFace(node));
     b.addEventListener('click', (e) => {
-      // A click that lands at the end of a drag is not a selection.
-      if (moved) return;
+      /*
+       * Judge this press, not a global flag. The old check consulted a `moved`
+       * flag that any pointer movement anywhere set, and that only cleared on a
+       * setTimeout that raced the synthesized click. Two pixels of hand jitter
+       * was therefore enough to swallow the click — and once the flag stuck, it
+       * swallowed every click after it too, which read as "clicking does
+       * nothing". Press distance is recorded per gesture below.
+       */
+      if (pressDragged) return;
       e.stopPropagation();
       onSelect(node);
     });
@@ -174,7 +182,16 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
    */
   const maxZoom = () => (refScale ? refScale * MAX_ZOOM_FACTOR : MAX_ZOOM_FACTOR * 4);
   const clampScale = (v) => Math.max(MIN_ZOOM, Math.min(maxZoom(), v));
-  let moved = false;
+  /**
+   * True when the *current* press travelled far enough to be a pan rather than a
+   * tap. Set on pointerup from the press origin, so it never carries over from an
+   * earlier gesture.
+   */
+  let pressDragged = false;
+  /*
+   * Movement below the tap threshold still counts as a tap. The threshold and the
+   * measurement both live in tap.js so they can be tested without a DOM.
+   */
 
   let onCamera = null;
 
@@ -187,25 +204,22 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
    * So: the design asks for "a dot every ~9 screen pixels", and this converts
    * that to world units for the current scale.
    */
-  // Stroke geometry scales with the plane (no vector-effect), so both the dash
-  // pattern and the stroke width are expressed as "screen pixels divided by
-  // the current scale". That keeps dots the same size on screen at every zoom.
-  const DASH = {
-    // [dash length, gap length, stroke width] in screen pixels
-    root: [3.2, 6.2, 2],
-    chain: [2.6, 6.6, 1.6],
-    capstone: [2.8, 5.8, 1.7],
-    seam: [3.4, 5.4, 1.9],
-    secret: [2.2, 7.4, 1.4],
-  };
+  /*
+   * Dash patterns live in CSS, one base pattern per edge kind, each multiplied by
+   * --k (the reciprocal of the camera scale) so dots stay the same size on screen
+   * at every zoom. They cannot be set here per-edge: that was 288 synchronous
+   * style writes per wheel tick.
+   */
 
+  /**
+   * Publish the reciprocal of the camera scale. Every edge's dash pattern is
+   * `base × --k` in CSS, so this single custom-property write replaces a loop
+   * that used to touch 288 <path> elements' inline styles on every wheel tick.
+   */
   function applyDashPatterns() {
-    for (const { line, edge } of edgeEls) {
-      const [on, off, w] = DASH[edge.kind] || DASH.chain;
-      const k = 1 / scale;
-      line.style.strokeDasharray = `${on * k} ${off * k}`;
-      line.style.strokeWidth = String(w * k);
-    }
+    plane.style.setProperty('--k', String(1 / scale));
+    // The dash pattern is a length calc, so --k needs a unitless-safe type; see
+    // the .me rule. No further per-edge work happens here.
   }
 
   /**
@@ -223,6 +237,11 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
     }
   }
 
+  /**
+   * Write the camera to the DOM. Wheel events fire faster than the display
+   * refreshes, so a burst of them would otherwise force several full style
+   * recalculations per frame; `scheduleTransform` collapses them into one.
+   */
   function applyTransform() {
     plane.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
     // Labels and glyphs are inverse-scaled so text stays readable at any zoom,
@@ -232,6 +251,16 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
     root.classList.toggle('very-far', scale < fitScale * 0.75);
     applyDashPatterns();
     onCamera?.(zoomedTo());
+  }
+
+  let transformQueued = false;
+  function scheduleTransform() {
+    if (transformQueued) return;
+    transformQueued = true;
+    requestAnimationFrame(() => {
+      transformQueued = false;
+      applyTransform();
+    });
   }
 
   function viewportRect() {
@@ -291,14 +320,15 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
   }
 
   /** Zoom about a point in viewport coordinates. */
-  function zoomAt(nextScale, px, py) {
+  function zoomAt(nextScale, px, py, coalesce = false) {
     const clamped = clampScale(nextScale);
     if (clamped === scale) return;
     const k = clamped / scale;
     tx = px - (px - tx) * k;
     ty = py - (py - ty) * k;
     scale = clamped;
-    applyTransform();
+    if (coalesce) scheduleTransform();
+    else applyTransform();
   }
 
   function zoomAtCentre(factor) {
@@ -340,7 +370,7 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
       const py = e.clientY - rect.top;
       // Trackpad pinch arrives as ctrl+wheel with small deltas.
       const factor = Math.exp(-e.deltaY * (e.ctrlKey ? 0.012 : 0.0016));
-      zoomAt(scale * factor, px, py);
+      zoomAt(scale * factor, px, py, true);
     },
     { passive: false },
   );
@@ -355,7 +385,7 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
   viewport.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
     dragging = true;
-    moved = false;
+    pressDragged = false;
     lastX = downX = e.clientX;
     lastY = downY = e.clientY;
     /*
@@ -381,7 +411,6 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
     const dy = e.clientY - lastY;
     lastX = e.clientX;
     lastY = e.clientY;
-    if (Math.abs(e.clientX - downX) + Math.abs(e.clientY - downY) > 3) moved = true;
     tx += dx;
     ty += dy;
     applyTransform();
@@ -396,10 +425,8 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
     } catch {
       /* pointer already gone */
     }
-    // Let the click handler see `moved` before it is cleared on the next frame.
-    setTimeout(() => {
-      moved = false;
-    }, 0);
+    // Measured here, before the click is synthesized: was this press a drag?
+    pressDragged = isDrag({ x: downX, y: downY }, { x: e.clientX, y: e.clientY });
   };
   viewport.addEventListener('pointerup', endDrag);
   viewport.addEventListener('pointercancel', endDrag);
