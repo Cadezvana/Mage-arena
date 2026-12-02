@@ -204,7 +204,7 @@
             </div>
             <div class="pause-actions">
               <button id="resume-button" class="cast-button">RETURN TO THE ARENA</button>
-              <button id="pause-tree-button" class="quiet-button">Skill Tree · <b id="pause-points">0</b></button>
+              <button id="pause-tree-button" class="quiet-button">Skill Tree · <b id="pause-points">0</b> pts · Lv <b id="pause-level">1</b></button>
             </div>
           </div>
         </div>
@@ -228,9 +228,10 @@
                   <span class="th-num" id="tree-bound">0<span class="th-of">/250</span></span>
                   <span class="th-label">nodes bound</span>
                 </div>
-                <div class="th-stat">
-                  <span class="th-num" id="tree-build">Seeker</span>
-                  <span class="th-label">current path</span>
+                <div class="th-stat th-level">
+                  <span class="th-num">Level <b id="tree-level">1</b></span>
+                  <span class="th-label"><span id="tree-xp-into">0</span> / <span id="tree-xp-need">90</span> xp</span>
+                  <span class="th-meter" aria-hidden="true"><i id="tree-xp-bar"></i></span>
                 </div>
               </div>
 

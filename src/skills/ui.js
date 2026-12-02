@@ -59,7 +59,10 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
   const detail = $('#tree-detail');
   const pointsEl = $('#tree-points');
   const boundEl = $('#tree-bound');
-  const buildEl = $('#tree-build');
+  const levelEl = $('#tree-level');
+  const xpIntoEl = $('#tree-xp-into');
+  const xpNeedEl = $('#tree-xp-need');
+  const xpBarEl = $('#tree-xp-bar');
   const stageEl = $('#tree-stage');
   const hintEl = $('#tree-hint');
   const legendEl = $('#map-legend');
@@ -108,16 +111,13 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
     stateOf,
     colorOf,
     onSelect: (node) => {
-      if (node.kind === 'core') {
-        // A school core is a camera target as well as a readable label.
-        const school = TREE.schools.find((s) => s.id === node.element);
-        selectedId = school ? school.branches[0].nodes[0].id : null;
-        map.focus(node, undefined);
-        renderDetail();
-        paintMap();
-        return;
-      }
-      selectedId = node.id;
+      /*
+       * A core is a landmark, not an ability, so it gets its own panel: what the
+       * school is for, how attuned you are, and a way in to its first circle.
+       * Jumping straight to an arbitrary ability hid the school behind a random
+       * spell and made the six cores feel like decoration.
+       */
+      selectedId = node.kind === 'core' ? node.id : node.id;
       renderDetail();
       paintMap();
     },
@@ -153,6 +153,65 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
   }
 
   // ---------------------------------------------------------- detail panel
+  /**
+   * The panel for a school core: what the element is, how far it is attuned, and
+   * the first circle of each of its four branches as a way in.
+   */
+  function renderCoreDetail(core) {
+    const meta = ELEMENT_META[core.element];
+    const school = TREE.schools.find((s) => s.id === core.element);
+    if (!meta) return;
+
+    const head = el('div', 'dt-head dt-core-head');
+    head.style.setProperty('--el', colorOf(core));
+    head.append(el('span', 'dt-type', 'School'));
+    head.append(el('h3', null, meta.name));
+    head.append(el('span', 'dt-owner', `${school ? school.branches.length : 4} branches`));
+    detail.append(head);
+
+    detail.append(el('p', 'dt-desc', meta.blurb));
+
+    const level = progression.masteryOf(core.element);
+    const lp = progression.masteryProgress(core.element);
+    const dl = el('dl', 'dt-stats');
+    dl.append(el('dt', null, 'Mastery'));
+    dl.append(el('dd', null, `${level} / ${MAX_MASTERY}`));
+    dl.append(el('dt', null, 'Bound here'));
+    dl.append(el('dd', null, String(progression.unlockedIn(core.element))));
+    dl.append(el('dt', null, 'Next'));
+    dl.append(el('dd', null, lp.level >= MAX_MASTERY ? 'Mastered' : `${lp.need - lp.into} xp`));
+    detail.append(dl);
+
+    // A way in: the opening circle of each branch, so a school is never a dead
+    // end you can only leave by hunting the map.
+    const entries = el('div', 'dt-req');
+    entries.append(el('span', 'dt-sub', 'Branches'));
+    const ul = el('ul');
+    for (const branch of school?.branches || []) {
+      const first = branch.nodes[0];
+      if (!first) continue;
+      const li = el('li', 'clickable', `${branch.name}`);
+      li.addEventListener('click', () => {
+        const target = world.nodes.find((n) => n.id === first.id);
+        if (target) map.focus(target, undefined);
+        selectedId = first.id;
+        renderDetail();
+        paintMap();
+      });
+      ul.append(li);
+    }
+    entries.append(ul);
+    detail.append(entries);
+
+    const action = el('button', 'tree-bind');
+    action.textContent = 'Centre on school';
+    action.addEventListener('click', () => {
+      map.frameElements();
+      paintMap();
+    });
+    detail.append(action);
+  }
+
   function renderDetail() {
     detail.replaceChildren();
     if (!selectedId) {
@@ -161,8 +220,15 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
       );
       return;
     }
-    const node = progression.node(selectedId);
+    // Cores are layout landmarks, not ability records: they are not in the
+    // progression index, so they resolve against the placed world instead.
+    const node = progression.node(selectedId) || world.nodes.find((n) => n.id === selectedId);
     if (!node) return;
+
+    if (node.kind === 'core') {
+      renderCoreDetail(node);
+      return;
+    }
 
     const unlocked = progression.isUnlocked(node.id);
     const check = progression.checkUnlock(node.id);
@@ -225,6 +291,17 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
     // Requirements --------------------------------------------------------
     const reqBox = el('div', 'dt-req');
     reqBox.append(el('span', 'dt-sub', unlocked ? 'Bound' : 'To bind'));
+    if (!unlocked) {
+      const need = node.requiredLevel ?? 1;
+      const ok = progression.level >= need;
+      reqBox.append(
+        el(
+          'p',
+          ok ? 'dt-level met' : 'dt-level',
+          `Level ${need}${ok ? '' : ` — you are level ${progression.level}`}`,
+        ),
+      );
+    }
     if (node.requires && node.requires.length) {
       const ul = el('ul');
       for (const r of node.requires) {
@@ -263,7 +340,8 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
         }
       });
     } else {
-      action.textContent = 'Locked';
+      const need = node.requiredLevel ?? 1;
+      action.textContent = progression.level < need ? `Unlocks at level ${need}` : 'Locked';
       action.disabled = true;
     }
     detail.append(action);
@@ -276,7 +354,13 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
       document.createTextNode(String(progression.unlocked().length)),
       Object.assign(el('span', 'th-of'), { textContent: `/${stats.total}` }),
     );
-    buildEl.textContent = progression.buildIdentity().label;
+
+    // Character level: one wallet shared by all six schools.
+    const lp = progression.levelProgress();
+    if (levelEl) levelEl.textContent = String(lp.level);
+    if (xpIntoEl) xpIntoEl.textContent = lp.max ? 'MAX' : String(lp.into);
+    if (xpNeedEl) xpNeedEl.textContent = lp.max ? 'MAX' : String(lp.need);
+    if (xpBarEl) xpBarEl.style.width = `${Math.round(lp.ratio * 100)}%`;
   }
 
   /** Pick the first affordable node so the panel is never empty on open. */

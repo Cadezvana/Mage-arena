@@ -294,6 +294,12 @@ export {
   MAX_MASTERY,
   masteryStepCost,
   masteryTotalCost,
+  // Character level: the account-wide track beside per-school mastery.
+  MAX_LEVEL,
+  STARTING_SKILL_POINTS,
+  levelStepCost,
+  levelTotalCost,
+  pointsAtLevel,
   pairId,
   allPairs,
   PAIR_STAGE_REQUIREMENTS,

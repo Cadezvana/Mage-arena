@@ -19,6 +19,7 @@
  */
 import { NODE_RADIUS } from './world.js';
 import { buildFace, buildEdge } from './nodeface.js';
+import { buildSigil } from './sigils.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const MIN_ZOOM = 0.12;
@@ -119,30 +120,41 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
       e.stopPropagation();
       onSelect(node);
     });
+
+    // Pointing at a circle names it. The map prints no ability names by default,
+    // so this is how you find out what a circle is before committing to it.
+    if (node.kind !== 'core') {
+      b.addEventListener('pointerenter', () => {
+        hovered = node.id;
+        syncLabels();
+      });
+      b.addEventListener('pointerleave', () => {
+        if (hovered === node.id) hovered = null;
+        syncLabels();
+      });
+    }
     nodesLayer.append(b);
     nodeEls.set(node.id, { el: b, node });
 
-    // Name labels. Core names always show; every other label is materialised so
-    // that zooming in reveals them, and CSS hides them when the map is framed
-    // wide enough that they would be unreadable mush.
-    const isCore = node.kind === 'core';
-    const label = el('span', isCore ? 'map-core-label' : 'map-label', node.name);
-    label.style.left = `${node.x}px`;
-    // Core names sit inside their circle; ability names sit under theirs.
-    label.style.top = isCore ? `${node.y}px` : `${node.y + node.r + 1.1}px`;
-    if (isCore) {
-      // Sized relative to the circle, with a floor so the six school names are
-      // readable even in the fully zoomed-out overview.
-      label.style.fontSize = `${Math.max(node.r * 0.78, 15)}px`;
+    // Ability names are not printed on the map at all: the tree reads as circles
+    // and stems, and a name appears when you point at one (or select it, in the
+    // panel). Labels are still built so the paint pass can toggle their state,
+    // but only the hovered/selected one is ever shown.
+    if (node.kind !== 'core') {
+      const label = el('span', 'map-label', node.name);
+      label.style.left = `${node.x}px`;
+      label.style.top = `${node.y + node.r + 1.1}px`;
+      labelsLayer.append(label);
+      nodeEls.get(node.id).label = label;
     }
-    labelsLayer.append(label);
-    nodeEls.get(node.id).label = label;
   }
 
   // -------------------------------------------------------------- camera state
   let scale = 1;
   let tx = 0;
   let ty = 0;
+  let hovered = null;
+  let selected = null;
   let fitScale = 1;
 
   /*
@@ -193,6 +205,21 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
       const k = 1 / scale;
       line.style.strokeDasharray = `${on * k} ${off * k}`;
       line.style.strokeWidth = String(w * k);
+    }
+  }
+
+  /**
+   * Only one ability name is visible at a time: the hovered one, or the selected
+   * one when nothing is hovered. Everything else stays a clean circle.
+   */
+  function syncLabels() {
+    const shown = hovered || selected;
+    for (const { el: b, node, label } of nodeEls.values()) {
+      if (!label) continue;
+      label.classList.toggle('show', node.id === shown);
+    }
+    for (const { el: b, node } of nodeEls.values()) {
+      b.classList.toggle('named', node.id === shown);
     }
   }
 
@@ -331,7 +358,20 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
     moved = false;
     lastX = downX = e.clientX;
     lastY = downY = e.clientY;
-    viewport.setPointerCapture(e.pointerId);
+    /*
+     * Capture must not start on a node. setPointerCapture retargets every later
+     * pointer event — including the synthesized click — to the capturing element,
+     * so capturing the viewport on pointerdown meant a click on a circle never
+     * reached that circle's own handler. Nodes are click targets; the empty map
+     * is the drag surface.
+     */
+    if (!e.target.closest('.mnode')) {
+      try {
+        viewport.setPointerCapture(e.pointerId);
+      } catch {
+        /* pointer already gone */
+      }
+    }
     root.classList.add('dragging');
   });
 
@@ -468,6 +508,7 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
       b.classList.toggle('available', !s.bound && s.available);
       b.classList.toggle('locked', !s.bound && !s.available);
       b.classList.toggle('selected', s.selected);
+      if (s.selected) selected = node.id;
       b.classList.toggle('core', node.kind === 'core');
       b.classList.toggle('secret', node.kind === 'secret');
       b.classList.toggle('hybrid', node.kind === 'fusion');
@@ -480,6 +521,8 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
         label.classList.toggle('locked', !s.bound && !s.available);
       }
     }
+
+    syncLabels();
 
     // unlocked() returns a list of node *ids* (strings), not node objects.
     const boundIds = new Set(progression.unlocked());

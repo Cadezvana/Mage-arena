@@ -111,6 +111,47 @@ export function masteryTotalCost(level) {
   return total;
 }
 
+// ---------------------------------------------------------------------------
+// Character level
+// ---------------------------------------------------------------------------
+//
+// Mastery is per-school and earned by casting that school. Character level is
+// separate and account-wide: the six schools share it, so the tree has one
+// wallet the player reads at the top of the screen.
+
+export const MAX_LEVEL = 30;
+
+/** Skill points handed out for reaching the character level 1. */
+export const STARTING_SKILL_POINTS = 10;
+
+/** XP needed to step from `level` to `level + 1`. */
+export function levelStepCost(level) {
+  return Math.round(90 * Math.pow(level, 1.42));
+}
+
+/** Total XP needed to reach `level` from zero. */
+export function levelTotalCost(level) {
+  let total = 0;
+  for (let i = 1; i < level; i++) total += levelStepCost(i);
+  return total;
+}
+
+/**
+ * Skill points granted *by* reaching `level`.
+ *
+ * Level 1 pays the opening purse of 10. After that the pace tightens as you
+ * climb — early levels come fast and buy real decisions, later ones are worth
+ * more because the abilities they unlock cost more.
+ */
+export function pointsAtLevel(level) {
+  if (level <= 1) return STARTING_SKILL_POINTS;
+  if (level >= 20) return 5;
+  if (level >= 15) return 4;
+  if (level >= 10) return 3;
+  if (level >= 5) return 2;
+  return 1;
+}
+
 /** Skill points granted for reaching `level` in a school. */
 function pointsForLevel(level) {
   // 1 point at levels 1–3, 2 at 4–6, 3 at 7–9, 4 at 10.
@@ -221,8 +262,11 @@ function blankProgression() {
   const mastery = {};
   for (const el of ELEMENTS) mastery[el] = { xp: 0, level: 0 };
   return {
-    version: 1,
-    points: 6, // a small starting purse so the first choices are real choices
+    version: 2,
+    // Level 1 opens the tree with ten points — enough for two real branches.
+    level: 1,
+    xp: 0,
+    points: STARTING_SKILL_POINTS,
     spent: 0,
     unlocked: [],
     ranks: {},
@@ -233,7 +277,11 @@ function blankProgression() {
   };
 }
 
-export function createProgression({ tree, storage = null, startingPoints = 6 } = {}) {
+export function createProgression({
+  tree,
+  storage = null,
+  startingPoints = STARTING_SKILL_POINTS,
+} = {}) {
   const index = tree.__index || indexTree(tree);
   const state = blankProgression();
   state.points = startingPoints;
@@ -250,6 +298,13 @@ export function createProgression({ tree, storage = null, startingPoints = 6 } =
         }
         if (saved.ranks && typeof saved.ranks === 'object') state.ranks = saved.ranks;
         if (Number.isFinite(saved.points)) state.points = Math.max(0, saved.points);
+        if (Number.isFinite(saved.level)) state.level = Math.max(1, Math.min(MAX_LEVEL, Math.round(saved.level)));
+        if (Number.isFinite(saved.xp)) state.xp = Math.max(0, saved.xp);
+        // A save from before character leveling existed has no level. Its purse
+        // was a flat 6, so rebuilding it from "everything ever spent" would pay
+        // out level points that were already spent. Keep the purse as saved and
+        // start the player at level 1 instead of retro-awarding anything.
+        if (!Number.isFinite(saved.level)) state.level = 1;
         if (Number.isFinite(saved.spent)) state.spent = saved.spent;
         if (Number.isFinite(saved.casts)) state.casts = saved.casts;
         if (Array.isArray(saved.secretsFound)) state.secretsFound = saved.secretsFound;
@@ -324,6 +379,14 @@ export function createProgression({ tree, storage = null, startingPoints = 6 } =
       }
     }
 
+    // Character level ----------------------------------------------------
+    // The whole tree shares one character level, so a tier is a promise about
+    // when it opens rather than a second currency to grind.
+    const levelNeeded = nd.requiredLevel ?? 1;
+    if (state.level < levelNeeded) {
+      blockers.push(`Requires level ${levelNeeded} (you are ${state.level}).`);
+    }
+
     // School mastery -----------------------------------------------------
     const masteryNeeded = nd.mastery ?? TIERS[nd.tier].mastery;
     const schools = nd.kind === 'fusion' ? nd.tiers : nd.element ? [nd.element] : [];
@@ -383,6 +446,46 @@ export function createProgression({ tree, storage = null, startingPoints = 6 } =
     unlocked.clear();
     persist();
     return { ok: true };
+  }
+
+  // ------------------------------------------------------------------ level
+  /**
+   * Award character XP. Returns how many levels were crossed and how many skill
+   * points that paid, so the caller can celebrate without re-deriving anything.
+   */
+  function grantCharacterXp(amount) {
+    if (!(amount > 0)) return { levels: 0, points: 0, level: state.level };
+    if (state.level >= MAX_LEVEL) return { levels: 0, points: 0, level: state.level };
+    state.xp += amount;
+    let levels = 0;
+    let points = 0;
+    while (state.level < MAX_LEVEL && state.xp >= levelTotalCost(state.level + 1)) {
+      state.level += 1;
+      levels += 1;
+      const p = pointsAtLevel(state.level);
+      points += p;
+      state.points += p;
+    }
+    if (levels) persist();
+    return { levels, points, level: state.level };
+  }
+
+  /** Progress toward the next character level. */
+  function levelProgress() {
+    if (state.level >= MAX_LEVEL) {
+      return { level: state.level, into: 0, need: 0, ratio: 1, max: true };
+    }
+    const base = levelTotalCost(state.level);
+    const next = levelTotalCost(state.level + 1);
+    const into = state.xp - base;
+    const need = next - base;
+    return {
+      level: state.level,
+      into: Math.max(0, into),
+      need,
+      ratio: need > 0 ? Math.max(0, Math.min(1, into / need)) : 0,
+      max: false,
+    };
   }
 
   // ---------------------------------------------------------------- mastery
@@ -599,9 +702,24 @@ export function createProgression({ tree, storage = null, startingPoints = 6 } =
       state.casts += 1;
       const xp = Math.round(14 + power * 11);
       const res = grantXp(elementId, xp);
+      // Casting feeds the character as well as the school. Mastery is the deep
+      // per-school track; character level is the account-wide wallet.
+      res.character = grantCharacterXp(xp);
       persist();
       return res;
     },
+
+    // ---------------------------------------------------------- character level
+    /** Current character level, 1-based. */
+    get level() {
+      return state.level;
+    },
+    /** Raw character XP. */
+    get xp() {
+      return state.xp;
+    },
+    levelProgress,
+    grantCharacterXp,
 
     /** Save without changing anything (after external tweaks). */
     save: persist,

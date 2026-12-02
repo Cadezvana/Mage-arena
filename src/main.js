@@ -92,6 +92,9 @@ function syncSkillCounters() {
   const pausePoints = document.getElementById('pause-points');
   if (pausePoints) pausePoints.textContent = String(progression.points);
 
+  const pauseLevel = document.getElementById('pause-level');
+  if (pauseLevel) pauseLevel.textContent = String(progression.level);
+
   const chipPoints = document.getElementById('pc-points');
   const chipBuild = document.getElementById('pc-build');
   const chip = document.getElementById('path-chip');
@@ -284,6 +287,17 @@ function fireHeldSpell() {
   // Mastery is earned by casting, not bought.
   const beforeLevel = progression.masteryOf(element);
   const gain = progression.recordCast(element, power);
+  // Character level is the account-wide track; a level is a burst of points and
+  // a reason to go back to the tree, so it is announced on its own line.
+  const charGain = gain.character;
+  if (charGain && charGain.levels > 0) {
+    hud.toast(
+      `Level ${charGain.level} · +${charGain.points} skill point${charGain.points === 1 ? '' : 's'}`,
+      'info',
+      3200,
+    );
+    audio.rhyme();
+  }
   if (gain.levels > 0) {
     hud.toast(
       `${ELEMENT_INFO[element].name} mastery ${gain.level} · +${gain.points} skill point${gain.points === 1 ? '' : 's'}`,

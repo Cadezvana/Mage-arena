@@ -18,6 +18,8 @@
  * units) so a circle looks the same at every zoom level.
  */
 
+import { buildSigil } from './sigils.js';
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 /** Glyph per ability type. */
@@ -65,6 +67,29 @@ export function buildFace(node) {
 
   // Outer halo: a soft ring that only appears once the ability is bound.
   face.append(el('span', 'mn-halo'));
+
+  /*
+   * Cores are not abilities, so they get a different face altogether: a pair of
+   * slowly counter-rotating etched rings and a plinth. No tier dial, no type
+   * glyph — those encode cost and category, both meaningless for a landmark.
+   */
+  if (node.kind === 'core') {
+    face.append(el('span', 'mn-orbit'));
+    face.append(el('span', 'mn-orbit inner'));
+    face.append(el('span', 'mn-plinth'));
+    /*
+     * The school's name is its sigil. It lives on the face, not in the label
+     * layer, so it inherits the button's scale for free: the mark is sized in
+     * --d like every other face layer and grows and shrinks with the circle
+     * without any inverse-scaling arithmetic.
+     */
+    if (node.element) {
+      const mark = el('span', 'mn-sigil');
+      mark.append(buildSigil(node.element, 24));
+      face.append(mark);
+    }
+    return face;
+  }
 
   // Tier ticks around the rim, like a clock dial.
   const ticks = TIER_TICKS[node.tier] ?? 1;

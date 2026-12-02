@@ -14,6 +14,11 @@ import {
   FUSION_STAGES,
   MAX_MASTERY,
   masteryTotalCost,
+  levelTotalCost,
+  levelStepCost,
+  MAX_LEVEL,
+  STARTING_SKILL_POINTS,
+  pointsAtLevel,
   masteryStepCost,
   allPairs,
 } from '../src/skills/index.js';
@@ -531,6 +536,10 @@ function attune(prog, level) {
       prog.grantXp(el, Math.max(1, need));
     }
   }
+  // Tiers are also gated on character level, and a real player raises the two
+  // tracks together by casting. Tests that want "this tier is reachable" have
+  // to say so on both tracks, or they would be asserting an unreachable state.
+  while (prog.level < level && prog.level < 40) prog.grantCharacterXp(levelTotalCost(prog.level + 1) - prog.xp);
   return prog;
 }
 
@@ -574,13 +583,111 @@ test('a node cannot be unlocked twice', () => {
 });
 
 test('capstones hang off their own branch master', () => {
-  const prog = attune(fresh(), 10);
+  // A capstone is a transformation-tier ability: mastery 10 *and* level 18.
+  const prog = attune(fresh(), 18);
   assert.equal(prog.checkUnlock('fire-kindling').ok, false);
   // The capstone belongs to the Heat branch, so that is the chain to walk.
   for (const id of ['fire-ember-lash', 'fire-inner-furnace', 'fire-heat-haze', 'fire-combustion-theory']) {
     prog.unlock(id);
   }
   assert.equal(prog.checkUnlock('fire-kindling').ok, true, 'kindling should open');
+});
+
+// ---------------------------------------------------------------------------
+// Character level
+// ---------------------------------------------------------------------------
+
+test('a new character starts at level 1 with ten skill points', () => {
+  const prog = createProgression({ tree: TREE });
+  assert.equal(prog.level, 1);
+  assert.equal(prog.points, STARTING_SKILL_POINTS);
+  assert.equal(STARTING_SKILL_POINTS, 10);
+  const lp = prog.levelProgress();
+  assert.equal(lp.level, 1);
+  assert.equal(lp.into, 0);
+  assert.ok(lp.need > 0, 'level 1 must need xp to advance');
+});
+
+test('the level curve is monotonic and capped', () => {
+  let previous = 0;
+  for (let level = 2; level <= 30; level++) {
+    const total = levelTotalCost(level);
+    assert.ok(total > previous, `level ${level} must cost more than level ${level - 1}`);
+    previous = total;
+  }
+  // A level must always be worth at least one point.
+  for (let level = 1; level <= MAX_LEVEL; level++) {
+    assert.ok(pointsAtLevel(level) >= 1, `level ${level} must pay a point`);
+  }
+});
+
+test('crossing a level pays its skill points', () => {
+  const prog = createProgression({ tree: TREE });
+  const before = prog.points;
+  const res = prog.grantCharacterXp(levelTotalCost(2) - prog.xp);
+  assert.equal(res.levels, 1);
+  assert.equal(prog.level, 2);
+  assert.equal(prog.points, before + res.points);
+  assert.equal(res.points, pointsAtLevel(2));
+});
+
+test('a single award can cross several levels at once', () => {
+  const prog = createProgression({ tree: TREE });
+  const res = prog.grantCharacterXp(levelTotalCost(4));
+  assert.equal(res.levels, 3, 'level 1 to 4 is three steps');
+  assert.equal(prog.level, 4);
+  assert.equal(res.points, pointsAtLevel(2) + pointsAtLevel(3) + pointsAtLevel(4));
+});
+
+test('level and xp survive a save round trip', () => {
+  const store = new Map();
+  const storage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, v),
+  };
+  const a = createProgression({ tree: TREE, storage });
+  a.grantCharacterXp(levelTotalCost(5) + 40);
+  const b = createProgression({ tree: TREE, storage });
+  assert.equal(b.level, a.level);
+  assert.equal(b.xp, a.xp);
+  assert.equal(b.points, a.points);
+});
+
+test('a save from before leveling starts at level 1 without retro-pay', () => {
+  const store = new Map();
+  const legacy = { version: 1, points: 3, spent: 9, unlocked: ['fire-spark'], ranks: {}, mastery: {}, casts: 4 };
+  store.set('mage-arena.skills.v1', JSON.stringify(legacy));
+  const storage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, v),
+  };
+  const prog = createProgression({ tree: TREE, storage });
+  assert.equal(prog.level, 1);
+  // The saved purse wins: the player already spent what they spent.
+  assert.equal(prog.points, 3);
+  assert.ok(prog.isUnlocked('fire-spark'));
+});
+
+test('character level gates the higher tiers', () => {
+  const prog = createProgression({ tree: TREE, startingPoints: 9999 });
+  // A basic is level 1 and open; a transformation is level 18 and is not.
+  assert.ok(!prog.checkUnlock('fire-kindling').ok);
+  assert.ok(prog.checkUnlock('fire-kindling').blockers.some((b) => b.includes('level 18')));
+  prog.grantCharacterXp(levelTotalCost(18));
+  assert.equal(prog.level, 18);
+  assert.ok(!prog.checkUnlock('fire-kindling').blockers.some((b) => b.includes('Requires level')));
+});
+
+test('level points are spendable on the tree', () => {
+  const prog = createProgression({ tree: TREE });
+  // Level 1 hands out ten points, which must actually buy real nodes.
+  assert.equal(prog.points, 10);
+  let bound = 0;
+  for (const id of ['fire-spark', 'water-water-bolt', 'earth-stone-skin', 'air-gust']) {
+    if (prog.unlock(id).ok) bound++;
+  }
+  assert.ok(bound >= 3, `ten points should buy real basics, bound ${bound}`);
+  assert.ok(prog.points >= 0, 'the purse must never go negative');
 });
 
 // ---------------------------------------------------------------------------
@@ -601,8 +708,8 @@ test('mastery 3 in both schools opens the pair to stage 1', () => {
 });
 
 test('compatibility requires high mastery and four nodes in each school', () => {
-  // Mastery 6 so the master-block node in each branch is itself reachable.
-  const prog = attune(fresh(), 6);
+  // Level 10 clears every non-capstone tier, so mastery is what is under test.
+  const prog = attune(fresh(), 10);
   assert.equal(prog.pairStage('fire+water'), 1, 'still only stage 1 with no branches');
   for (const id of ['fire-spark', 'fire-fireball', 'fire-flame-burst', 'fire-inferno']) prog.unlock(id);
   for (const id of ['water-water-bolt', 'water-whip', 'water-geyser', 'water-riptide']) prog.unlock(id);
@@ -610,7 +717,7 @@ test('compatibility requires high mastery and four nodes in each school', () => 
 });
 
 test('binding a hybrid advances the pair to stage 3', () => {
-  const prog = attune(fresh(), 6);
+  const prog = attune(fresh(), 10);
   for (const id of ['fire-spark', 'fire-fireball', 'fire-flame-burst', 'fire-inferno']) prog.unlock(id);
   for (const id of ['water-water-bolt', 'water-whip', 'water-geyser', 'water-riptide']) prog.unlock(id);
   const r = prog.unlock('fire-water-1');
@@ -619,7 +726,7 @@ test('binding a hybrid advances the pair to stage 3', () => {
 });
 
 test('an advanced hybrid raises the pair to stage 4', () => {
-  const prog = attune(fresh(), 7);
+  const prog = attune(fresh(), 10);
   // mastery 7 clears every branch block
   for (const id of ['fire-spark', 'fire-fireball', 'fire-flame-burst', 'fire-inferno']) prog.unlock(id);
   for (const id of ['water-water-bolt', 'water-whip', 'water-geyser', 'water-riptide']) prog.unlock(id);
@@ -628,7 +735,8 @@ test('an advanced hybrid raises the pair to stage 4', () => {
 });
 
 test('a fully bound pair at mastery 8 reaches hybrid mastery', () => {
-  const prog = attune(fresh(), 8);
+  // The top of a hybrid cluster is ultimate tier, which unlocks at level 14.
+  const prog = attune(fresh(), 14);
   for (const id of ['fire-spark', 'fire-fireball', 'fire-flame-burst', 'fire-inferno']) prog.unlock(id);
   for (const id of ['water-water-bolt', 'water-whip', 'water-geyser', 'water-riptide']) prog.unlock(id);
   for (let i = 1; i <= 6; i++) prog.unlock(`fire-water-${i}`);
@@ -662,7 +770,7 @@ test('triple-element abilities cannot be bought with points alone', () => {
 });
 
 test('a triple reveals itself once its hybrids are bound', () => {
-  const prog = attune(fresh(), 8);
+  const prog = attune(fresh(), 14);
   assert.ok(!prog.discoverableSecrets().some((s) => s.id === 'triple-cataclysmic-storm'));
 
   // Compatibility needs a branch open in each school as well as mastery.

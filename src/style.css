@@ -2331,6 +2331,48 @@ body.chanting-words .chant-breakdown {
 }
 
 .tf-hint,
+/* ---------------------------------------------------- character level meter */
+.th-level {
+  align-items: flex-end;
+  gap: 2px;
+  min-width: 108px;
+}
+
+.th-level .th-num b {
+  font-weight: 400;
+  color: var(--gold, #e8cd94);
+}
+
+.th-meter {
+  display: block;
+  width: 100%;
+  height: 1px;
+  margin-top: 5px;
+  background: rgba(196, 172, 122, 0.22);
+  position: relative;
+}
+
+.th-meter i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0%;
+  background: linear-gradient(90deg, rgba(232, 205, 148, 0.5), #e8cd94);
+  transition: width 0.3s ease;
+}
+
+/* Level gate inside the detail panel: a promise, not a scolding. */
+.dt-level {
+  margin: 4px 0 0;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: rgba(232, 205, 148, 0.62);
+}
+
+.dt-level.met {
+  color: rgba(196, 172, 122, 0.45);
+}
+
 .tf-progress {
   font-family: var(--font-mono);
   font-size: 8px;
@@ -3179,8 +3221,48 @@ body.chanting-words .chant-breakdown {
  * Name labels. They are positioned in world space but inverse-scaled, so a
  * label stays the same size on screen however far you zoom in.
  */
+/* ------------------------------------------------------ elemental sigils */
+/*
+ * The six cores are named with drawn marks rather than words. The mark sits on
+ * the node face and is sized in --d, so it scales with its circle: no font, no
+ * inverse scaling, and no re-fitting at any zoom.
+ */
+.mn-sigil {
+  position: absolute;
+  inset: 24%;
+  display: grid;
+  place-items: center;
+  color: #f7ecd4;
+  filter: drop-shadow(0 0 5px color-mix(in srgb, var(--el, #e8cd94) 70%, transparent));
+}
+
+.mn-sigil > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.mn-sigil .msigil-line {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.92;
+}
+
+.mn-sigil .msigil-fill {
+  fill: currentColor;
+  opacity: 0.3;
+}
+
 .map-label {
   position: absolute;
+  /* Hidden by default: the map is circles and stems, not a wall of type. */
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.14s ease;
   transform: translate(-50%, 0) scale(var(--inv, 1));
   transform-origin: 50% 0;
   font-family: var(--font-ui);
@@ -3191,6 +3273,14 @@ body.chanting-words .chant-breakdown {
   color: rgba(240, 230, 208, 0.72);
   pointer-events: none;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+}
+
+/* One name at a time: the circle under the pointer, or the selected one. */
+.map-label.show {
+  opacity: 1;
+  visibility: visible;
+  color: rgba(252, 246, 232, 0.95);
+  letter-spacing: 0.02em;
 }
 
 .map-label.bound {
@@ -3228,7 +3318,55 @@ body.chanting-words .chant-breakdown {
 
 /* Zoomed out, per-node names would be unreadable mush — hide them. */
 .map-root.very-far .map-label,
-.map-root.far .map-label {
+.map-root.far /* ------------------------------------------------------ elemental sigils */
+/*
+ * The six cores are named with drawn marks rather than words. They are sized in
+ * world units by --sigil and inverse-scaled alongside the labels, so a sigil is
+ * the same apparent size at every zoom and never needs re-fitting.
+ */
+.map-sigil {
+  position: absolute;
+  transform: translate(-50%, -50%) scale(var(--inv, 1));
+  transform-origin: 50% 50%;
+  width: var(--sigil, 26px);
+  height: var(--sigil, 26px);
+  pointer-events: none;
+  color: #f6ead0;
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--el, #e8cd94) 55%, transparent));
+  opacity: 0.95;
+}
+
+.map-sigil .msigil-line {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.86;
+}
+
+.map-sigil .msigil-fill {
+  fill: currentColor;
+  opacity: 0.28;
+}
+
+/*
+ * A core's sigil is sized in world units, so the label layer's inverse scale is
+ * cancelled out: the mark then grows and shrinks with its circle instead of
+ * staying a fixed pixel size while the wheel zooms.
+ */
+.map-sigil.fixed {
+  transform: translate(-50%, -50%) scale(calc(1 / var(--inv, 1)));
+  width: var(--sigil, 26px);
+  height: var(--sigil, 26px);
+}
+
+.map-sigil > svg {
+  display: block;
+  overflow: visible;
+}
+
+.map-label {
   display: none;
 }
 
