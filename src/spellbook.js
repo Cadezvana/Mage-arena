@@ -20,6 +20,7 @@
  * Nothing here mutates the tree. It is a read-only view of it plus some maths.
  */
 import { ELEMENT_INFO } from './magic.js';
+import { substanceOf } from './substance.js';
 
 /** Every attribute the spell system knows how to draw. */
 export const DELIVERY = {
@@ -42,17 +43,51 @@ export const DELIVERY = {
  * guess than inferring from a verb. These are matched against lowercased text.
  */
 const SHAPE_RULES = [
-  { delivery: DELIVERY.SLASH, words: ['slash', 'cutter', 'cut', 'lacerat', 'blade', 'scythe', 'sweep', 'carve'] },
-  { delivery: DELIVERY.BEAM, words: ['beam', 'ray', 'lance', 'pierc', 'laser'] },
+  { delivery: DELIVERY.SLASH, words: ['slash', 'cutter', 'cut', 'lacerat', 'blade', 'scythe', 'sweep', 'carve', 'nightcut', 'cleave'] },
+  { delivery: DELIVERY.BEAM, words: ['beam', 'ray', 'lance', 'pierc', 'laser', 'jet', 'focus'] },
   { delivery: DELIVERY.CHAIN, words: ['chain', 'cascade', 'arc', 'ricochet', 'fork', 'branch'] },
   { delivery: DELIVERY.CONE, words: ['cone', 'fan', 'wave', 'gust', 'breath', 'spray', 'shockwave', 'shout'] },
-  { delivery: DELIVERY.NOVA, words: ['nova', 'burst around', 'detonates around', 'everything in a', 'explodes around', 'aura of', 'pulse', 'ring out', 'in a radius', 'wide area', 'around you', 'sphere'] },
-  { delivery: DELIVERY.ZONE, words: ['field', 'zone', 'ground', 'rain', 'storm', 'pool', 'cloud', 'area over time', 'linger', 'column of fire', 'vortex', 'cyclone', 'twister', 'wall', 'cage', 'traps', 'follows the nearest'] },
+  {
+    delivery: DELIVERY.NOVA,
+    words: [
+      'nova', 'burst', 'burst around', 'detonates around', 'everything in a',
+      'explodes around', 'aura of', 'pulse', 'ring out', 'in a radius',
+      'wide area', 'around you', 'sphere',
+      // A ring that sweeps as it turns, and anything that lands on *you* first.
+      'halo', 'rotating ring', 'large radius', 'nearby enemies',
+    ],
+  },
+  {
+    delivery: DELIVERY.ZONE,
+    words: [
+      'field', 'zone', 'ground', 'rain', 'storm', 'pool', 'cloud', 'area over time',
+      'linger', 'column of fire', 'vortex', 'cyclone', 'twister', 'wall', 'cage',
+      'traps', 'follows the nearest',
+      // Things that stay where they are put rather than flying at a target.
+      'fissure', 'vent', 'gate', 'cairn', 'fissures', 'patch of', 'in place',
+      'persist', 'erupts', 'pulls enemies', 'roots a target',
+    ],
+  },
   { delivery: DELIVERY.SPEAR, words: ['spear', 'spike', 'lance of stone', 'shard', 'stake', 'pillar'] },
   // Self is checked last and only on the ability's own name, because almost
   // every combat line mentions a shield, a ward or a veil in passing — "a cone
   // that shatters wards" is not a self-buff.
-  { delivery: DELIVERY.SELF, words: ['enchant', 'harden', 'regenerat', 'cloak yourself', 'veil yourself', 'mantle', 'sanctuary', 'aegis'], nameOnly: true },
+  /*
+   * Wards, shells and cloaks land on the caster. They were reaching `bolt` by
+   * falling all the way through the list, so a spell called "Dawn Ward" fired a
+   * projectile at the enemy — the opposite of what its own description said.
+   * `nameOnly` keeps this from stealing any spell that merely mentions a ward
+   * in its flavour text.
+   */
+  {
+    delivery: DELIVERY.SELF,
+    words: [
+      'enchant', 'harden', 'regenerat', 'cloak yourself', 'veil yourself', 'mantle',
+      'sanctuary', 'aegis', 'ward', 'shell', 'cloak', 'shroud', 'veil', 'bulwark',
+      'shield', 'guard', 'fortress', 'armour', 'armor',
+    ],
+    nameOnly: true,
+  },
 ];
 
 /** Words that mean the ability lands on the caster whether or not it has range. */
@@ -100,6 +135,12 @@ const SCHOOL_ORDER = ['fire', 'water', 'earth', 'air', 'light', 'dark'];
 export function schoolsOf(node) {
   if (!node) return [];
   if (node.kind === 'fusion' && Array.isArray(node.tiers)) return node.tiers;
+  // A secret (a great work that names three or more schools) carries
+  // `elements: []` rather than a single `element`, so it had no school at all
+  // and fell through to arcane — which then had no substance to draw with.
+  if (Array.isArray(node.elements) && node.elements.length) return node.elements;
+  if (Array.isArray(node.tiers) && node.tiers.length) return node.tiers;
+  if (typeof node.pair === 'string' && node.pair.includes('+')) return node.pair.split('+');
   return node.element ? [node.element] : [];
 }
 
@@ -142,6 +183,18 @@ export function deliveryOf(node) {
    * caster even if the shape words did not catch it.
    */
   if ((node.effect?.range || 0) <= 0 && (node.effect?.radius || 0) <= 0) return DELIVERY.SELF;
+
+  /*
+   * A heal is a self-cast even when the spell also lists a range.
+   *
+   * `SELF_NAME` above catches the obvious ones, but it bails out whenever the
+   * combat text mentions "throw", "bolt" or "beam" — which meant "Healing
+   * Spring" (a spring, that heals) was classed as a bolt and lobbed at the
+   * enemy. Anything that restores health has no business having a projectile.
+   */
+  if (/\b(heal|heals|healing|regenerat\w*|mend\w*|restore\w*|sooth\w*|renew\w*)\b/i.test(name)) {
+    return DELIVERY.SELF;
+  }
 
   // An ultimate with no other shape is a nova: the big ones are the ones that
   // rearrange the whole arena around the caster.
@@ -196,6 +249,13 @@ export function spellFromNode(node, { rank = 1, mastery = 0 } = {}) {
     speed: delivery === DELIVERY.BOLT || delivery === DELIVERY.SPEAR ? 34 : 0,
     blurb: node.desc || '',
     detail: node.combat || '',
+    /*
+     * What the spell is *made of*, which is not the same as its school. A water
+     * mage's "Glacier" is ice and a fire mage's "Magma Bolt" is molten rock; both
+     * read wrong in their element's plain colour. The renderer uses this to pick
+     * the body it draws and the colour it glows.
+     */
+    substance: substanceOf(node.name, element, node.combat || node.desc || ''),
     node,
   };
 }

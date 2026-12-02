@@ -45,7 +45,8 @@ import {
 } from '../src/wardrobe.js';
 import { regenStep, REGEN_PER_SECOND, REGEN_DELAY, MAX_HEALTH } from '../src/hud.js';
 import { chantStrength, keywordMultiplier, countLines, powerWordsIn } from '../src/chant-power.js';
-import { spellFromNode, namedSpellIn, boundSpells, recommendSpells, deliveryOf, DELIVERY, spellNameMatches, partialSpellName } from '../src/spellbook.js';
+import { spellFromNode, namedSpellIn, boundSpells, recommendSpells, deliveryOf, DELIVERY, spellNameMatches, partialSpellName, schoolsOf } from '../src/spellbook.js';
+import { substanceOf, SUBSTANCES } from '../src/substance.js';
 import { blockedAt, blockedAtHeight, segmentHit, COVER } from '../src/cover.js';
 import { TREE } from '../src/skills/index.js';
 import { createProgression } from '../src/skills/engine.js';
@@ -1568,6 +1569,198 @@ test('one letter is too little to guess at', () => {
 
 test('a trailing word that starts nothing yields no partial', () => {
   assert.equal(partialSpellName('burning zzz', NAMES), null);
+});
+
+// ---------------------------------------------------------------------------
+// Every delivery must be a shape that actually does something
+// ---------------------------------------------------------------------------
+
+/*
+ * `strike()` is a switch over `delivery`, and a delivery with no case falls to
+ * `default` — which spawns a flash and deals no damage. That is not a crash, it
+ * is a silent no-op, which is how the most common shape in the game (bolt, 59
+ * abilities) spent months firing fireworks at nothing.
+ *
+ * This test cannot run `strike()` itself (it needs a WebGL scene), so it asserts
+ * the weaker but still meaningful property at the data layer: every delivery the
+ * spellbook can produce is one of the shapes the renderer knows, and every
+ * castable ability resolves to a real delivery.
+ */
+const RENDERED_DELIVERIES = ['bolt', 'beam', 'slash', 'cone', 'nova', 'zone', 'spear', 'chain', 'self'];
+
+test('every delivery the spellbook can produce has a renderer', () => {
+  for (const d of Object.values(DELIVERY)) {
+    assert.ok(
+      RENDERED_DELIVERIES.includes(d),
+      `${d} is emitted by deliveryOf() but has no case in strike()`,
+    );
+  }
+});
+
+test('every castable ability resolves to a rendered delivery', () => {
+  const all = [];
+  const walk = (nodes) => {
+    for (const n of nodes || []) {
+      all.push(n);
+      if (n.nodes) walk(n.nodes);
+    }
+  };
+  for (const school of Object.values(TREE.schools)) {
+    walk(school.branches);
+    walk(school.capstones);
+  }
+  for (const fusion of Object.values(TREE.fusions)) {
+    walk(Array.isArray(fusion) ? fusion : fusion.nodes || []);
+  }
+  for (const secret of Object.values(TREE.secrets)) all.push(secret);
+
+  const castable = all.filter((n) => n.type !== 'passive' && n.type !== 'transformation');
+  assert.ok(castable.length > 100, `expected a full tree, walked ${castable.length}`);
+
+  const counts = {};
+  for (const node of castable) {
+    const d = deliveryOf(node);
+    counts[d] = (counts[d] || 0) + 1;
+    assert.ok(RENDERED_DELIVERIES.includes(d), `${node.name} -> ${d}, which has no renderer`);
+  }
+
+  // Guard the specific regression: bolt must not be able to vanish again.
+  assert.ok(counts.bolt > 0, 'some abilities are bolts');
+  for (const shape of ['slash', 'beam', 'nova', 'spear', 'cone', 'zone', 'chain']) {
+    assert.ok(counts[shape] > 0, `the tree should contain at least one ${shape}`);
+  }
+});
+
+test('"beam" abilities are beams and "cutter" abilities are slashes', () => {
+  /*
+   * The shape has to follow the *words the player was shown*. A spell called
+   * "Searing Ray" that renders as a ball of fire is the exact complaint this
+   * test exists to prevent, so the mapping is asserted on real tree nodes.
+   */
+  const all = [];
+  const walk = (nodes) => {
+    for (const n of nodes || []) {
+      all.push(n);
+      if (n.nodes) walk(n.nodes);
+    }
+  };
+  for (const school of Object.values(TREE.schools)) {
+    walk(school.branches);
+    walk(school.capstones);
+  }
+  const find = (name) => all.find((n) => n.name === name);
+
+  const lance = find('Lightning Lance');
+  assert.ok(lance, 'Lightning Lance exists');
+  assert.equal(deliveryOf(lance), DELIVERY.BEAM, 'a lance is a beam');
+
+  const cutter = find('Cutting Wind');
+  assert.ok(cutter, 'Cutting Wind exists');
+  assert.equal(deliveryOf(cutter), DELIVERY.SLASH, 'a cutting wind is a slash');
+});
+
+// ---------------------------------------------------------------------------
+// A spell looks like the thing its name says it is
+// ---------------------------------------------------------------------------
+
+test('a frost spell is made of frost, not water', () => {
+  assert.equal(substanceOf('Frost Shard', 'water').id, 'frost');
+  assert.equal(substanceOf('Glacier', 'water').id, 'frost');
+  assert.equal(substanceOf('Blizzard', 'air').id, 'frost');
+});
+
+test('a magma spell is molten rock, not plain fire', () => {
+  assert.equal(substanceOf('Magma Bolt', 'fire').id, 'magma');
+  assert.equal(substanceOf('Volcanic Vent', 'fire').id, 'magma');
+  assert.equal(substanceOf('Brimstone', 'fire').id, 'magma');
+});
+
+test('shadow spells are void and glow less than nothing else', () => {
+  const v = substanceOf('Shadow Bolt', 'dark');
+  assert.equal(v.id, 'void');
+  // Void is the one substance that swallows light rather than shedding it.
+  const fire = SUBSTANCES.find((s) => s.id === 'fire');
+  assert.ok(v.core < fire.core, 'void is darker than fire');
+});
+
+test('a storm spell is lightning even inside the air school', () => {
+  assert.equal(substanceOf('Thunderclap', 'air').id, 'lightning');
+  assert.equal(substanceOf('Static Jolt', 'air').id, 'lightning');
+  assert.equal(substanceOf('Supercell', 'air').id, 'lightning');
+});
+
+test('the name beats the description when they disagree', () => {
+  // "Frost Bite" is ice however much its flavour text talks about rivers.
+  assert.equal(substanceOf('Frost Bite', 'water', 'a cold river rises').id, 'frost');
+});
+
+test('a spell naming no substance falls back to its element', () => {
+  assert.equal(substanceOf('Fireball', 'fire').id, 'fire');
+  assert.equal(substanceOf('Gust', 'air').id, 'wind');
+  assert.equal(substanceOf('Stone Fist', 'earth').id, 'earth');
+});
+
+test('every substance a spell can resolve to has colours and a surface', () => {
+  for (const sub of SUBSTANCES) {
+    assert.ok(typeof sub.core === 'number', `${sub.id} core colour`);
+    assert.ok(typeof sub.glow === 'number', `${sub.id} glow colour`);
+    assert.ok(typeof sub.accent === 'number', `${sub.id} accent colour`);
+    assert.ok(typeof sub.roughness === 'number', `${sub.id} roughness`);
+  }
+});
+
+test('every castable ability in the tree resolves to a substance', () => {
+  /*
+   * Walk the tree's own *index*, not the raw school tables.
+   *
+   * The authored data stores a node without its element — the school is only
+   * known from which table the node sits in — and `TREE.__index` is where that
+   * gets resolved onto each node. Reading the raw tables finds nodes with no
+   * element at all, which silently resolves to arcane and then has no substance.
+   * The index is what the game itself casts from, so it is what this must test.
+   */
+  const index = TREE.__index;
+  assert.ok(index && index.nodes, 'the tree has an index');
+  let checked = 0;
+  for (const node of index.nodes.values()) {
+    if (node.type === 'passive' || node.type === 'transformation') continue;
+    if (!node.effect) continue;
+    const sp = spellFromNode(node);
+    assert.ok(sp.substance, `${node.name} has a substance`);
+    assert.ok(sp.substance.id, `${node.name} substance has an id`);
+    checked += 1;
+  }
+  assert.ok(checked > 100, `checked ${checked} abilities`);
+});
+
+test('a secret resolves to its schools even though it stores `elements`', () => {
+  /*
+   * Secrets are shaped differently from every other node: three or more schools
+   * in `elements: []` rather than one in `element`. Reading only `element` left
+   * every great work with no school at all, so it cast as arcane with no
+   * substance to draw with — a spell that had no colour.
+   */
+  const index = TREE.__index;
+  const secrets = [...index.nodes.values()].filter((n) => n.kind === 'secret');
+  assert.ok(secrets.length > 0, 'the tree has secrets');
+  for (const secret of secrets) {
+    const schools = schoolsOf(secret);
+    assert.ok(schools.length >= 3, `${secret.name} names its schools (got ${schools.length})`);
+    const sp = spellFromNode(secret);
+    assert.ok(sp.substance, `${secret.name} has a substance`);
+  }
+});
+
+test('a firestorm is fire, not lightning', () => {
+  /*
+   * The regression that made the substance list worth having: "storm" describes
+   * a shape, not a material. Keying lightning off it turned Firestorm into a
+   * blue arc and Infernal Rain into water.
+   */
+  assert.equal(substanceOf('Firestorm', 'fire', 'a storm of fire that lingers').id, 'fire');
+  assert.equal(substanceOf('Infernal Rain', 'fire', 'rain fire from the sky').id, 'magma');
+  assert.equal(substanceOf('Sandstorm', 'earth', '').id, 'earth');
+  assert.equal(substanceOf('Hailstorm', 'air', '').id, 'frost');
 });
 
 // ---------------------------------------------------------------------------

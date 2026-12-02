@@ -1783,6 +1783,134 @@ body.summoning {
  * column expressed as padding, so a rule can span the screen while the words in
  * front of it stay readable.
  */
+/* ============================== SETTINGS ============================== */
+/*
+ * The settings drawer. Deliberately the same geometry and typography as the
+ * wardrobe (see #cosmetics-panel below) — but its own stylesheet block rather
+ * than shared classes, because the two are siblings that can be open at the
+ * same time and a shared `.panel` would let one close the other by accident.
+ */
+#settings-panel {
+  position: fixed;
+  inset: 0;
+  z-index: 62;
+  display: flex;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: scale(1.012);
+  transition: opacity 0.24s ease, transform 0.36s cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 0s linear 0.36s;
+}
+
+#settings-panel.open {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: scale(1);
+  transition: opacity 0.24s ease, transform 0.36s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s;
+}
+
+.set-shell {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: linear-gradient(168deg, #2a241b 0%, #1a1611 52%, #12100c 100%);
+  color: var(--ink, #efe6d4);
+  /*
+   * The header is the wardrobe's `.cos-top`, which pads itself with
+   * `--cos-gutter` — a variable that only exists on the wardrobe's own shell.
+   * Inheriting the markup without the variable left the title jammed against the
+   * left edge, so the same column maths is declared here for the narrower form.
+   */
+  --cos-gutter: max(24px, calc((100vw - 640px) / 2));
+}
+
+/*
+ * The form column.
+ *
+ * Capped at 640px and centred, because a settings control stretched across a
+ * 1440px screen is a slider you have to drag with your whole arm, and the
+ * value output ends up a screen away from the label it belongs to.
+ */
+.set-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  width: min(640px, calc(100% - 48px));
+  margin: 0 auto;
+  padding: 8px 0 32px;
+}
+
+.set-group {
+  padding: 22px 0 10px;
+  border-top: 1px solid rgba(201, 168, 106, 0.16);
+}
+
+.set-group:first-child {
+  border-top: 0;
+  padding-top: 4px;
+}
+
+.set-group h3 {
+  margin: 0 0 4px;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: rgba(201, 168, 106, 0.85);
+}
+
+.set-shell .setting {
+  padding: 12px 0;
+}
+
+.set-shell .setting label,
+.set-shell .setting-label {
+  color: rgba(240, 232, 214, 0.92);
+}
+
+.set-shell .setting-note {
+  color: rgba(220, 208, 184, 0.5);
+}
+
+.set-shell .link-button {
+  margin-top: 10px;
+  color: rgba(220, 208, 184, 0.7);
+}
+
+/* The drawer's header and footer follow the same 640px column as the controls. */
+#settings-panel .cos-top {
+  padding: 26px var(--cos-gutter) 16px;
+}
+
+.set-foot {
+  flex: 0 0 auto;
+  display: flex;
+  justify-content: flex-end;
+  padding: 14px max(24px, calc((100vw - 640px) / 2));
+  border-top: 1px solid rgba(201, 168, 106, 0.16);
+  font-size: 12px;
+  color: rgba(220, 208, 184, 0.45);
+}
+
+.set-foot b {
+  color: rgba(220, 208, 184, 0.75);
+  font-weight: 600;
+}
+
+@media (max-width: 640px) {
+  .set-body {
+    width: calc(100% - 32px);
+  }
+  .set-shell .segmented {
+    width: 100%;
+  }
+}
+
 #cosmetics-panel {
   position: fixed;
   inset: 0;

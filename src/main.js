@@ -451,6 +451,9 @@ function abilityAnalysis(spell, text) {
     // Recognise it as an ability again at fire time.
     ability: true,
     abilityId: spell.id,
+    // What the spell is made of, so its projectile is drawn as ice, magma,
+    // void or what have you rather than as its school's default orb.
+    substance: spell.substance || null,
     delivery: spell.delivery,
     radius: spell.radius,
     range: spell.range,
@@ -1192,6 +1195,16 @@ window.addEventListener('keydown', (e) => {
   }
 
   if (e.code === 'Escape') {
+    /*
+     * A drawer eats the first Escape.
+     *
+     * The settings drawer closes itself on Escape in the capture phase; this
+     * guard is the belt-and-braces for anything that gets past it. Without it,
+     * one press closed the drawer *and* resumed the game, which is a violent
+     * surprise while reading a slider.
+     */
+    if (settingsUi?.isOpen?.() || cosmeticsUi?.isOpen?.() || skillTree.isOpen()) return;
+
     if (hud.typing) {
       hud.setTyping(false);
       showPreview(state.heldSpell || analyzeChant(''));

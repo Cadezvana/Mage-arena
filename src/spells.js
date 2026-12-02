@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { ELEMENT_INFO } from './magic.js';
 import { blockedAtHeight } from './cover.js';
+import { SUBSTANCES, substanceOf } from './substance.js';
 
 // ---------------------------------------------------------------------------
 // Shared resources
@@ -566,6 +567,187 @@ const SPELL_BUILDERS = {
   rockthrow: buildBoulder,
 };
 
+/**
+ * The travelling body of a bolt, built from its substance.
+ *
+ * `shape` changes the *silhouette* — a shard is a splinter of ice, a rocky
+ * substance is an irregular lump, an arc is a crooked bolt — while `sub` decides
+ * the colour and the surface. Both are read from the spell's own name, which is
+ * the contract: what the player reads is what they see.
+ */
+export function buildSubstanceBolt(sub, shape = 'orb') {
+  const group = new THREE.Group();
+  const shapeKind = shape || 'orb';
+
+  // ---------------------------------------------------------------- body
+  let body;
+  if (shapeKind === 'shard') {
+    // A long splinter: a narrow cone, doubled, so it reads as sharp from any
+    // angle rather than as a spike seen end-on.
+    body = new THREE.Group();
+    for (const spin of [0, Math.PI / 2]) {
+      const splinter = new THREE.Mesh(
+        new THREE.ConeGeometry(0.12, 0.72, 4),
+        standardMat({
+          color: sub.core,
+          emissive: sub.emissive,
+          emissiveIntensity: 0.9,
+          roughness: sub.roughness,
+          metalness: sub.metalness,
+          flatShading: true,
+        }),
+      );
+      splinter.rotation.x = Math.PI / 2;
+      splinter.rotation.z = spin;
+      body.add(splinter);
+    }
+  } else if (shapeKind === 'rock') {
+    const geo = new THREE.DodecahedronGeometry(0.3, 0);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const k = 0.82 + Math.random() * 0.36;
+      pos.setXYZ(i, pos.getX(i) * k, pos.getY(i) * k, pos.getZ(i) * k);
+    }
+    geo.computeVertexNormals();
+    body = new THREE.Mesh(
+      geo,
+      standardMat({
+        color: sub.core, emissive: sub.emissive, emissiveIntensity: 0.55,
+        roughness: sub.roughness, metalness: sub.metalness, flatShading: true,
+      }),
+    );
+  } else if (shapeKind === 'arc') {
+    // A crooked lightning bolt: three offset segments.
+    body = new THREE.Group();
+    for (let i = 0; i < 3; i++) {
+      const seg = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.07 - i * 0.015, 0.09 - i * 0.02, 0.28, 4),
+        additiveMat({ color: sub.core, opacity: 0.95 }),
+      );
+      seg.position.set((i - 1) * 0.075, (i - 1) * 0.05, 0);
+      seg.rotation.z = (i - 1) * 0.5;
+      body.add(seg);
+    }
+  } else {
+    // The default: an irregular crystal core inside a soft shell.
+    body = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(0.24, sub.id === 'frost' ? 0 : 1),
+      standardMat({
+        color: sub.core,
+        emissive: sub.emissive,
+        emissiveIntensity: sub.id === 'void' ? 0.25 : 0.8,
+        roughness: sub.roughness,
+        metalness: sub.metalness,
+        flatShading: sub.id === 'frost' || sub.id === 'steel',
+      }),
+    );
+  }
+  group.add(body);
+
+  // ---------------------------------------------------------------- glow
+  const glow = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: glowTex, color: sub.glow, transparent: true,
+      depthWrite: false, blending: THREE.AdditiveBlending,
+      // Void does not glow: it eats light, so its shell is dim on purpose.
+      opacity: sub.id === 'void' ? 0.45 : 0.85,
+    }),
+  );
+  glow.scale.setScalar(sub.id === 'void' ? 1.1 : 1.4);
+  group.add(glow);
+
+  // ------------------------------------------------------- substance detail
+  const bits = [];
+
+  if (sub.shards) {
+    // Splinters orbiting the core: frost should look like it will cut you.
+    for (let i = 0; i < 5; i++) {
+      const flake = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.06, 0),
+        additiveMat({ color: sub.accent, opacity: 0.75 }),
+      );
+      flake.scale.set(0.6, 1.6, 0.6);
+      group.add(flake);
+      bits.push({ mesh: flake, a: (i / 5) * 6.28, r: 0.34, axis: i % 2 ? 'x' : 'y' });
+    }
+  } else if (sub.rocky) {
+    for (let i = 0; i < 4; i++) {
+      const chip = new THREE.Mesh(
+        new THREE.TetrahedronGeometry(0.07, 0),
+        standardMat({ color: sub.core, roughness: 1, flatShading: true }),
+      );
+      group.add(chip);
+      bits.push({ mesh: chip, a: (i / 4) * 6.28, r: 0.38, axis: 'spin' });
+    }
+  } else if (sub.arcs) {
+    for (let i = 0; i < 3; i++) {
+      const fork = new THREE.Mesh(
+        new THREE.TorusGeometry(0.26, 0.012, 4, 12, Math.PI * 0.7),
+        additiveMat({ color: sub.accent, opacity: 0.85 }),
+      );
+      group.add(fork);
+      bits.push({ mesh: fork, a: (i / 3) * 6.28, r: 0.2, axis: 'flash' });
+    }
+  } else if (sub.halo) {
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(0.34, 0.016, 6, 32),
+      additiveMat({ color: sub.accent, opacity: 0.8 }),
+    );
+    ring.rotation.x = Math.PI / 2;
+    group.add(ring);
+    bits.push({ mesh: ring, axis: 'halo' });
+  } else if (sub.leafy) {
+    for (let i = 0; i < 3; i++) {
+      const leaf = new THREE.Mesh(
+        new THREE.SphereGeometry(0.07, 6, 5),
+        standardMat({ color: sub.accent, roughness: 0.9, flatShading: true }),
+      );
+      leaf.scale.set(0.5, 1.5, 0.25);
+      group.add(leaf);
+      bits.push({ mesh: leaf, a: (i / 3) * 6.28, r: 0.3, axis: 'spin' });
+    }
+  }
+
+  return {
+    group,
+    update(t) {
+      if (body.rotation) {
+        body.rotation.x += 0.05;
+        body.rotation.y += 0.07;
+      } else if (body.children) {
+        body.rotation.y += 0.06;
+      }
+      glow.scale.setScalar(1.4 + Math.sin(t * 9) * 0.12);
+      for (const b of bits) {
+        if (b.axis === 'halo') { b.mesh.rotation.z = t * 1.2; continue; }
+        if (b.axis === 'flash') { b.mesh.material.opacity = 0.3 + Math.abs(Math.sin(t * 14 + b.a)) * 0.6; continue; }
+        const a = b.a + t * 2.2;
+        b.mesh.position.set(Math.cos(a) * b.r, Math.sin(a * 1.3) * b.r, -0.18 - Math.abs(Math.sin(a)) * 0.2);
+        b.mesh.rotation.z = a * (b.axis === 'x' ? 1.6 : 1);
+      }
+    },
+    color: sub.glow,
+  };
+}
+
+/**
+ * Choose the right bolt body for a spell.
+ *
+ * `shape` is derived from the spell's delivery and name so the silhouette
+ * matches: a spear-shaped spell gets a splinter, an arcing one gets a crooked
+ * bolt, a rocky substance gets a lump, everything else an orb.
+ */
+export function boltBodyFor(spell) {
+  const sub = spell && spell.substance ? spell.substance : null;
+  const name = String((spell && spell.name) || '').toLowerCase();
+  let shape = 'orb';
+  if (/lance|spear|bolt of|shard|spike|splinter|javelin/.test(name)) shape = 'shard';
+  else if (/lightning|thunder|static|arc|jolt/.test(name)) shape = 'arc';
+  else if (sub && (sub.rocky || sub.id === 'earth')) shape = 'rock';
+  else if (sub && sub.shards) shape = 'shard';
+  return buildSubstanceBolt(sub || SUBSTANCES[0], shape);
+}
+
 // ---------------------------------------------------------------------------
 // Spell system
 // ---------------------------------------------------------------------------
@@ -602,8 +784,25 @@ export function createSpellSystem(scene, { getTargets } = {}) {
      * the element does not have: Wind Cutter is a cutting arc, not an orb, and
      * Rock Throw is a boulder rather than a die.
      */
-    const builder = (spellId && SPELL_BUILDERS[spellId]) || BUILDERS[element] || buildFireBolt;
-    const visual = builder();
+    /*
+     * Three tiers of visual, in order of how specific they are:
+     *
+     *   1. a hand-built model for a spell whose name promises a shape no
+     *      generic body can give (Wind Cutter's crescent, Rock Throw's boulder)
+     *   2. a substance body, read from the spell's own name, so "Vacuum Lance"
+     *      is a splinter of moving air and "Magma Bolt" is a lump of molten rock
+     *      rather than the same blue orb the whole air school used to share
+     *   3. the element's original bolt, which is now only reached by a spell
+     *      that names no substance at all
+     */
+    let visual;
+    if (spellId && SPELL_BUILDERS[spellId]) {
+      visual = SPELL_BUILDERS[spellId]();
+    } else if (analysis && analysis.substance) {
+      visual = boltBodyFor({ name: title, substance: analysis.substance });
+    } else {
+      visual = (BUILDERS[element] || buildFireBolt)();
+    }
     visual.group.position.copy(origin);
     scene.add(visual.group);
 
@@ -1393,7 +1592,17 @@ export function createSpellSystem(scene, { getTargets } = {}) {
     cone = Math.PI / 5,
     speed = 34,
   }) {
-    const info = ELEMENT_INFO[element] || ELEMENT_INFO.arcane;
+    /*
+     * The colour a shaped spell draws in comes from its *substance* when it has
+     * one. A frost spell cast by a water mage should be ice-pale, not the deep
+     * blue of the tide; a lightning spell should arc white, not sit in the
+     * air school's soft cyan.
+     */
+    const baseInfo = ELEMENT_INFO[element] || ELEMENT_INFO.arcane;
+    const sub = (analysis && analysis.substance) || null;
+    const info = sub
+      ? { ...baseInfo, color: sub.glow, accent: sub.accent, css: baseInfo.css }
+      : baseInfo;
     const targets = getTargets ? getTargets() : [];
     let hits = 0;
 
@@ -1419,7 +1628,61 @@ export function createSpellSystem(scene, { getTargets } = {}) {
 
     const flatPoint = (target) => target.position.clone().setY(target.position.y + 1.2);
 
+    /*
+     * Walk a straight ray and call `hit` for every target whose body it passes
+     * through.
+     *
+     * Shared because four shapes need exactly this test — a bolt, a beam, a
+     * slash's travel and a spear volley all ask "what is along this line, within
+     * this girth?" — and having three private copies of it is how the slash and
+     * the spear ended up testing distance-to-chest instead of distance-to-ray,
+     * which misses anything not dead ahead by more than a body width.
+     */
+    const hitRay = (from, dir, length, girth, hit) => {
+      const unit = dir.clone().normalize();
+      for (const target of targets) {
+        if (!target.alive) continue;
+        const point = flatPoint(target);
+        const to = point.clone().sub(from);
+        const along = to.dot(unit);
+        if (along < -0.5 || along > length) continue;
+        const perp = to.clone().addScaledVector(unit, -along).length();
+        if (perp <= girth + (target.radius || 0.9)) hit(target, point);
+      }
+    };
+
     switch (delivery) {
+      /*
+       * ------------------------------------------------------------- bolt
+       *
+       * The one shape with no case at all, which meant it fell through to
+       * `default` — a flash, a ring, and *no damage*. That silently turned the
+       * single most common shape in the game into a firework: an audit found
+       * 110 of 138 castable abilities were bolt, slash, nova or spear, and four
+       * of those five shapes did nothing when fired.
+       *
+       * A bolt is a fast, single, aimed impact. It is not a projectile — it is
+       * resolved instantly along the aim ray, because the alternative is a
+       * travelling object whose hit detection runs a frame later and misses at
+       * high speed. The visible streak below is the projectile; the damage is
+       * the ray.
+       */
+      case 'bolt': {
+        const length = Math.max(6, Math.min(range, 48));
+        hitRay(origin2, aim, length, 1.6, (target, point) => smite(target, damage, point));
+
+        // A thin streak along the ray, so the shot is legible for one frame.
+        const streakGeo = new THREE.CylinderGeometry(0.05, 0.015, length, 5, 1, true);
+        streakGeo.translate(0, length / 2, 0);
+        const streak = new THREE.Mesh(streakGeo, additiveMat({ color: info.accent, opacity: 0.75 }));
+        streak.position.copy(origin2);
+        streak.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), aim);
+        scene.add(streak);
+        abilities.push({ kind: 'line', group: streak, life: 0, maxLife: 0.16, element });
+        spawnFlash(origin2, info.color, 1.1);
+        break;
+      }
+
       // ------------------------------------------------------------- slash
       case 'slash': {
         /*
@@ -1506,7 +1769,21 @@ export function createSpellSystem(scene, { getTargets } = {}) {
 
       // -------------------------------------------------------------- nova
       case 'nova': {
-        const reach = radius > 0 ? radius : 9;
+        /*
+         * A nova is centred on *you* and reaches everything nearby. It defaulted
+         * to a 9-unit reach but was being handed `radius` from the spell node,
+         * which is usually 0 or 2 — so the burst drew a ring you could see and
+         * then found nothing inside it. The floor is the point: a nova that does
+         * not reach the enemy standing next to you is not a nova.
+         */
+        /*
+         * 11 units, not 7.5. The old floor was smaller than the training yard's
+         * own standing distance, so a nova fired at a dummy nine paces away
+         * found nothing — the ring drew, the flash lit, and no number appeared.
+         * A radial burst that cannot reach the nearest target in the room is
+         * indistinguishable from a broken spell.
+         */
+        const reach = Math.max(radius > 0 ? radius : 0, 11);
         spawnRing(origin2.clone().setY(groundHeightAt(origin2.x, origin2.z) + 0.2), info.color, reach, 0.7, { flat: true, thickness: 0.14 });
         spawnRing(origin2, info.accent, reach * 0.8, 0.5);
         spawnFlash(origin2, info.color, 2);
@@ -1528,14 +1805,43 @@ export function createSpellSystem(scene, { getTargets } = {}) {
 
       // -------------------------------------------------------------- zone
       case 'zone': {
-        const reach = radius > 0 ? radius : 3.5;
-        // The field lands where the caster is aiming, out to a sensible range.
-        const centre = origin2.clone().addScaledVector(aim, Math.min(range * 0.6, 16));
+        const reach = Math.max(radius > 0 ? radius : 0, 3.5);
+        /*
+         * The field lands where the caster is aiming — but *at the thing* they
+         * are aiming at, not at a fixed fraction of the spell's maximum range.
+         *
+         * Dropping it at `range * 0.6` meant a zone cast at a dummy eight paces
+         * away landed fourteen paces away, behind it: the patch appeared, ticked
+         * for three seconds, and damaged nothing. The distance now snaps to the
+         * aim point when the crosshair is within reach of a target, and only
+         * falls back to a fixed throw when the player is aiming at empty ground.
+         */
+        let placeAt = Math.min(range || 16, 16);
+        let bestAlong = Infinity;
+        for (const target of targets) {
+          if (!target.alive) continue;
+          const to = flatPoint(target).sub(origin2);
+          const along = to.dot(aim);
+          if (along <= 0.5 || along > (range || 16)) continue;
+          const perp = to.clone().addScaledVector(aim, -along).length();
+          if (perp < 4 && along < bestAlong) bestAlong = along;
+        }
+        if (bestAlong < Infinity) placeAt = bestAlong;
+        const centre = origin2.clone().addScaledVector(aim, placeAt);
         centre.y = groundHeightAt(centre.x, centre.z);
         spawnRing(centre.clone().setY(centre.y + 0.12), info.color, reach, 1.1, { flat: true, thickness: 0.1 });
         abilities.push({
           kind: 'zone', group: null, centre, reach, life: 0,
           maxLife: 3.2, element, info, tick: 0,
+          /*
+           * The damage lived nowhere. The tick loop below reads `a.damage` to
+           * work out each pulse, but the object was pushed with no `damage` at
+           * all — so every tick computed `Math.round(undefined * 0.22)`, which
+           * is NaN, and `Math.max(0, hp - NaN)` wrote NaN straight into the
+           * target's health. A zone did not merely fail to hurt anything: it
+           * made the target's hp unreadable, which is why the bar vanished too.
+           */
+          damage,
         });
 
         for (const target of targets) {
@@ -1548,17 +1854,34 @@ export function createSpellSystem(scene, { getTargets } = {}) {
 
       // ------------------------------------------------------------ spear
       case 'spear': {
-        // A volley of shards, each its own small projectile: a spear is a
-        // narrow fast thing, so three in a tight fan read better than one ball.
+        /*
+         * A volley of three narrow shards in a tight fan.
+         *
+         * This used to hand off to `cast()`, which spawns travelling projectiles
+         * — but `strike()` is the shaped path, and its caller has already
+         * decided this cast is instant. The projectiles flew, drew themselves
+         * into the world, and were never added to the collision pass that
+         * `strike` owns, so a spear dealt nothing. The shards are now resolved
+         * on the same frame they are fired, one ray each, with the visual left
+         * to sell the travel.
+         */
+        const shardLen = Math.min(range || 30, 40);
         for (let i = -1; i <= 1; i++) {
           const spread = aim.clone();
-          spread.applyAxisAngle(new THREE.Vector3(0, 1, 0), i * 0.045);
-          cast({
-            element, power: 1.2, damage: Math.round(damage / 2.4),
-            origin: origin2.clone(), direction: spread, speed: speed * 1.25,
-            title, analysis,
-          });
+          spread.applyAxisAngle(new THREE.Vector3(0, 1, 0), i * 0.05);
+          hitRay(origin2, spread, shardLen, 0.8, (target, point) =>
+            smite(target, damage / 2.6, point),
+          );
+
+          const geo = new THREE.CylinderGeometry(0.1, 0.01, 2.4, 5, 1, true);
+          geo.translate(0, 1.2, 0);
+          const shard = new THREE.Mesh(geo, additiveMat({ color: info.accent, opacity: 0.95 }));
+          shard.position.copy(origin2).addScaledVector(spread, shardLen * 0.82);
+          shard.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), spread);
+          scene.add(shard);
+          abilities.push({ kind: 'line', group: shard, life: 0, maxLife: 0.3, element });
         }
+        spawnFlash(origin2, info.color, 1.5);
         break;
       }
 

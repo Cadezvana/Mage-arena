@@ -325,6 +325,7 @@
                     <button id="resume-button" class="cast-button">RETURN TO THE ARENA</button>
                     <button id="pause-tree-button" class="quiet-button">Skill Tree · <b id="pause-points">0</b> pts · Lv <b id="pause-level">1</b></button>
                     <button id="pause-cosmetics-button" class="quiet-button" data-cosmetics-open>Cosmetics</button>
+                    <button id="pause-settings-button" class="quiet-button" data-settings-open>Settings</button>
                   </div>
                 </div>
               </div>
@@ -382,6 +383,87 @@
                 siblings of #ui — nothing inside a pointer-events:none layer can
                 get the mouse back.
               -->
+              <!-- ============================ SETTINGS ========================== -->
+              <!--
+                A drawer in the same idiom as the wardrobe: it slides over
+                whatever menu is open rather than replacing it, so changing the
+                volume mid-arena never costs you the pause menu. It exists
+                because the settings used to live only in the title page's right
+                column, which meant a player who was already in the arena had to
+                quit to change their mouse sensitivity.
+              -->
+              <div id="settings-panel" aria-hidden="true" aria-label="Settings">
+                <div class="set-shell">
+                  <header class="cos-top">
+                    <div>
+                      <p class="cos-eyebrow">Options</p>
+                      <h2>Settings</h2>
+                    </div>
+                    <button type="button" id="settings-close" class="cos-close" aria-label="Close settings">×</button>
+                  </header>
+
+                  <div class="set-body">
+                    <section class="set-group">
+                      <h3>Look and feel</h3>
+
+                      <div class="setting">
+                        <label for="m-set-sensitivity">
+                          Mouse sensitivity
+                          <output id="m-out-sensitivity">2.1</output>
+                        </label>
+                        <input id="m-set-sensitivity" type="range" min="4" max="80" step="1" value="21" />
+                        <p class="setting-note">How far the view turns per pixel of mouse movement.</p>
+                      </div>
+
+                      <div class="setting setting-row">
+                        <span class="setting-label">Invert vertical look</span>
+                        <button type="button" id="m-set-invert" class="toggle" role="switch" aria-checked="false">
+                          <span class="toggle-knob"></span>
+                        </button>
+                      </div>
+                    </section>
+
+                    <section class="set-group">
+                      <h3>Sound</h3>
+                      <div class="setting">
+                        <label for="m-set-volume">
+                          Master volume
+                          <output id="m-out-volume">50%</output>
+                        </label>
+                        <input id="m-set-volume" type="range" min="0" max="100" step="1" value="50" />
+                        <p class="setting-note">Silences everything, including the chant; 0% is a mute, not a pause.</p>
+                      </div>
+                    </section>
+
+                    <section class="set-group">
+                      <h3>Graphics</h3>
+                      <div class="setting">
+                        <span class="setting-label">Quality</span>
+                        <div class="segmented" id="m-set-quality" role="radiogroup" aria-label="Graphics quality">
+                          <button type="button" data-q="high" role="radio">High</button>
+                          <button type="button" data-q="balanced" role="radio">Balanced</button>
+                          <button type="button" data-q="performance" role="radio">Fast</button>
+                        </div>
+                        <p class="setting-note" id="m-quality-note">Full detail</p>
+                      </div>
+                    </section>
+
+                    <section class="set-group">
+                      <h3>Progress</h3>
+                      <p class="setting-note">
+                        Your level, skill points and bound nodes save automatically after every
+                        change. Cosmetics and settings are stored on this device.
+                      </p>
+                      <button type="button" id="m-set-reset" class="link-button">Restore defaults</button>
+                    </section>
+                  </div>
+
+                  <footer class="set-foot">
+                    <span><b>Esc</b> closes this panel</span>
+                  </footer>
+                </div>
+              </div>
+
               <div id="cosmetics-panel" aria-hidden="true" aria-label="Cosmetics">
                 <div class="cos-shell">
                   <header class="cos-top">
