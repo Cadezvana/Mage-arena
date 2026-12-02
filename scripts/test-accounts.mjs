@@ -230,6 +230,47 @@ test('unlocking is per profile, not per device', () => {
 });
 
 // ---------------------------------------------------------------------------
+// Resetting an account
+// ---------------------------------------------------------------------------
+
+test('removing a profile deletes its saves, not just its name', () => {
+  /*
+   * The reset button goes through here. A delete that leaves the save keys
+   * behind is a delete that lies: the next profile of the same name would
+   * inherit the old unlocks, which is exactly the bug this guard is for.
+   */
+  const storage = memoryStorage();
+  const accounts = createAccounts({ storage });
+  accounts.create('Amelia');
+  accounts.storage().setItem('mage-arena.skills.v1', '{"unlocked":["a"]}');
+  accounts.storage().setItem('mage-arena.wardrobe.v1', '{"owned":["hat:one"]}');
+
+  const savedKeys = () => [...storage._map.keys()].filter((k) => k.startsWith('mage-arena.save.'));
+  assert.equal(savedKeys().length, 2, 'the profile saved something to delete');
+
+  assert.equal(accounts.remove('Amelia'), true);
+  assert.equal(accounts.active, null, 'the deleted profile is no longer active');
+  assert.deepEqual(savedKeys(), [], 'every save key belonging to the profile is gone');
+});
+
+test('a deleted profile does not come back on reload', () => {
+  const storage = memoryStorage();
+  const first = createAccounts({ storage });
+  first.create('Amelia');
+  first.remove('Amelia');
+  const reopened = createAccounts({ storage });
+  assert.equal(reopened.active, null);
+  assert.equal(reopened.isAdmin(), false, 'the owner flag went with it');
+});
+
+test('removing a profile that is not there is a no-op', () => {
+  const accounts = createAccounts({ storage: memoryStorage() });
+  accounts.create('Amelia');
+  assert.equal(accounts.remove('Nobody'), false);
+  assert.equal(accounts.active.name, 'Amelia', 'an unknown name must not clear the session');
+});
+
+// ---------------------------------------------------------------------------
 // Chat input
 // ---------------------------------------------------------------------------
 

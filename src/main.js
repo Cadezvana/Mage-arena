@@ -2222,6 +2222,82 @@ const ownerCodeInput = document.getElementById('owner-code');
 const ownerGoButton = document.getElementById('owner-go');
 const ownerNote = document.getElementById('owner-note');
 
+const accountResetRow = document.getElementById('account-reset-row');
+const accountResetButton = document.getElementById('account-reset');
+const accountResetNote = document.getElementById('account-reset-note');
+
+/*
+ * Resetting an account is the one unrecoverable action in the game, so it takes
+ * two clicks: the first arms the button and says exactly what will be lost, the
+ * second carries it out. Anything else is a click away from deleting a save that
+ * may be hours old — and the button sits directly under the name field, which is
+ * where a hand already is.
+ *
+ * Arming expires on its own, so a button left armed and forgotten about cannot be
+ * finished off by a stray click ten minutes later.
+ */
+let resetArmedUntil = 0;
+/*
+ * Twelve seconds, not the six it started as.
+ *
+ * The window exists so a button left armed cannot be finished off by a stray
+ * click much later — but it also has to survive a person reading the sentence
+ * that appears next to it, which costs a few seconds on its own. Six was short
+ * enough that a careful player timed out and the button silently re-armed
+ * instead of confirming, which reads as the button being broken.
+ */
+const RESET_ARM_MS = 12000;
+
+function disarmReset() {
+  resetArmedUntil = 0;
+  accountResetButton?.classList.remove('is-armed');
+  if (accountResetNote) {
+    accountResetNote.textContent = '';
+    accountResetNote.classList.remove('is-warning');
+  }
+}
+
+/**
+ * Delete the active profile and everything saved under it.
+ *
+ * The tree, wardrobe and spellbook were all built against the old profile, so
+ * they are rebuilt rather than trusted: leaving them holding another profile's
+ * unlocks is how a fresh save appears to start with someone else's spells.
+ */
+function resetAccount() {
+  const active = accounts.active;
+  if (!active) return false;
+
+  const now = Date.now();
+  if (now > resetArmedUntil) {
+    resetArmedUntil = now + RESET_ARM_MS;
+    accountResetButton?.classList.add('is-armed');
+    if (accountResetNote) {
+      accountResetNote.textContent =
+        `Deletes “${active.name}” and every save under it. Click again to confirm.`;
+      accountResetNote.classList.add('is-warning');
+    }
+    audio.deny?.();
+    return false;
+  }
+
+  disarmReset();
+  const name = active.name;
+  accounts.remove(name);
+
+  // Everything downstream was holding the deleted profile's state.
+  progression.reload?.();
+  wardrobe.reload?.();
+  refreshSpellbook?.();
+  hud.setNameSources?.(nameCatalogue());
+  if (accountNameInput) accountNameInput.value = '';
+  if (accountNote) accountNote.textContent = 'Your progress is saved on this device under your name.';
+  refreshAccountUi();
+  hud.toast(`Account “${name}” deleted.`, 'info', 2600);
+  audio.ui?.();
+  return true;
+}
+
 /**
  * Unlock the owner code.
  *
@@ -2266,6 +2342,12 @@ function refreshAccountUi() {
       ? 'Owner powers unlocked · /kick and /ban are live in chat.'
       : 'Only the arena owner needs this.';
   }
+  /*
+   * There is nothing to reset before a profile exists, and a disabled-looking
+   * control under the name field reads as a step you have failed to complete.
+   */
+  if (accountResetRow) accountResetRow.classList.toggle('hidden', !active);
+  if (!active) disarmReset();
   if (active) grantAdminPowers();
 }
 
@@ -2315,6 +2397,26 @@ ownerCodeInput?.addEventListener('keydown', (e) => {
   }
 });
 ownerCodeInput?.addEventListener('keyup', (e) => e.stopPropagation());
+
+accountResetButton?.addEventListener('click', (e) => {
+  e.preventDefault();
+  resetAccount();
+});
+/*
+ * Do not disarm on blur.
+ *
+ * Blurring was the obvious way to cancel, and it is wrong: pressing a button
+ * with a pointer focuses it on mousedown, and the click then arrives after that
+ * focus change. A blur handler therefore cancels the very click that was meant
+ * to confirm, and the button looks broken — it arms, then silently disarms
+ * before the confirming click is read. The timer and any other click that lands
+ * elsewhere are enough to cancel, and both are handled.
+ */
+document.addEventListener('pointerdown', (e) => {
+  if (!resetArmedUntil) return;
+  if (e.target === accountResetButton) return;
+  disarmReset();
+}, true);
 
 refreshAccountUi();
 

@@ -317,6 +317,21 @@
                     <p id="account-current" class="acct-current hidden"></p>
 
                     <!--
+                      Reset account.
+
+                      Hidden until a profile is active, because there is nothing
+                      to reset before then. It deletes the profile and every save
+                      under it, so it asks first — a destructive button that
+                      cannot be undone should never be one stray click away.
+                    -->
+                    <div id="account-reset-row" class="acct-reset-row hidden">
+                      <button id="account-reset" class="link-button acct-reset">
+                        Reset account
+                      </button>
+                      <p id="account-reset-note" class="acct-note"></p>
+                    </div>
+
+                    <!--
                       The owner code.
 
                       A separate line from the name on purpose: the name is who

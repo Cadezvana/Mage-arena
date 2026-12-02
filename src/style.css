@@ -2146,6 +2146,59 @@ body.summoning {
   color: rgba(214, 202, 180, 0.34);
 }
 
+/*
+ * Reset account.
+ *
+ * Sits under the profile line, quiet, and only appears once a profile exists.
+ * It is a deleting action, so it is deliberately not styled as a primary
+ * button — a filled control under the name field is the shape of "continue".
+ * The armed state is the one exception: once the player has been asked to
+ * confirm, the control turns red so the second click cannot be a misread.
+ */
+.acct-reset-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  margin: 2px 0 10px;
+}
+
+.acct-reset {
+  color: rgba(214, 186, 128, 0.4);
+  border-bottom-color: rgba(214, 186, 128, 0.18);
+}
+
+.acct-reset:hover {
+  color: rgba(238, 214, 164, 0.8);
+}
+
+.acct-reset.is-armed,
+.acct-reset.is-armed:hover {
+  color: rgba(230, 130, 118, 0.95);
+  border-bottom-color: rgba(230, 130, 118, 0.5);
+}
+
+.acct-reset-row .acct-note {
+  font-size: 9px;
+  max-width: 340px;
+  color: rgba(214, 202, 180, 0.34);
+}
+
+.acct-reset-row .acct-note.is-warning {
+  color: rgba(230, 130, 118, 0.8);
+}
+
+/*
+ * `.hidden` is opt-in in this sheet — each surface declares its own rule rather
+ * than sharing a global utility, so a new element carrying the class is visible
+ * until it is added here. This row starts hidden and is revealed by the account
+ * layer once a profile exists; without this line it showed on the title screen
+ * with nothing to reset.
+ */
+.acct-reset-row.hidden {
+  display: none;
+}
+
 /* Once unlocked the line stops being an invitation and becomes a receipt. */
 .owner-gate.is-owner {
   border-color: rgba(232, 205, 148, 0.34);
