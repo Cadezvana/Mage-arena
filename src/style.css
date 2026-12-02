@@ -2102,6 +2102,229 @@ body.summoning {
   max-width: calc(100vw - 24px);
 }
 
+/* ============================ ACCOUNT GATE ============================ */
+
+.account-gate {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 18px 0 4px;
+  padding: 14px 16px;
+  border-radius: 2px;
+  border: 1px solid rgba(214, 186, 128, 0.22);
+  border-left: 2px solid rgba(214, 186, 128, 0.55);
+  background: rgba(6, 12, 20, 0.55);
+  max-width: 380px;
+}
+
+.account-gate.hidden {
+  display: none;
+}
+
+.acct-label {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: rgba(226, 214, 186, 0.62);
+}
+
+.acct-row {
+  display: flex;
+  gap: 7px;
+}
+
+.acct-input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 11px;
+  border-radius: 2px;
+  border: 1px solid rgba(214, 186, 128, 0.34);
+  background: rgba(3, 8, 14, 0.8);
+  color: #f4ecda;
+  font-family: var(--font-display);
+  font-size: 14px;
+  letter-spacing: 0.05em;
+  outline: none;
+}
+
+.acct-input:focus {
+  border-color: rgba(255, 233, 168, 0.7);
+  box-shadow: 0 0 0 3px rgba(255, 233, 168, 0.09);
+}
+
+.acct-input::placeholder {
+  color: rgba(226, 214, 186, 0.3);
+}
+
+.acct-button {
+  padding: 8px 16px;
+  border-radius: 2px;
+  border: 1px solid rgba(255, 233, 168, 0.45);
+  background: rgba(255, 233, 168, 0.12);
+  color: #ffe9a8;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.acct-button:hover {
+  background: rgba(255, 233, 168, 0.22);
+}
+
+.acct-note {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  line-height: 1.5;
+  letter-spacing: 0.04em;
+  color: rgba(226, 214, 186, 0.46);
+}
+
+.acct-current {
+  margin: 14px 0 0;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgba(168, 240, 208, 0.8);
+}
+
+.acct-current.hidden {
+  display: none;
+}
+
+/* ============================== CHAT ================================= */
+
+/*
+ * Bottom-left, above the belt. Chat is worth a glance, not a glance's worth of
+ * attention: it sits where peripheral vision already lands when you are not
+ * aiming, and the compose box is only present while you are actually typing.
+ */
+#chat-panel {
+  position: absolute;
+  left: 22px;
+  bottom: 96px;
+  width: min(360px, 34vw);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: none;
+  z-index: 8;
+}
+
+#chat-log {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 34vh;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  /* The log never eats clicks: it is a readout, not a control. */
+  pointer-events: none;
+}
+
+.chat-line {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  color: rgba(238, 232, 218, 0.9);
+  padding: 2px 7px;
+  border-radius: 2px;
+  background: rgba(6, 12, 20, 0.62);
+  backdrop-filter: blur(3px);
+  /* Wrapped rather than clipped: a long line you cannot finish reading is worse
+     than two lines you can. */
+  overflow-wrap: anywhere;
+  transition: opacity 0.5s linear;
+}
+
+.chat-from {
+  color: rgba(168, 240, 208, 0.95);
+  font-weight: 600;
+}
+
+.chat-mine .chat-from {
+  color: rgba(255, 233, 168, 0.95);
+}
+
+.chat-system {
+  color: rgba(226, 214, 186, 0.78);
+  font-style: italic;
+  background: rgba(6, 12, 20, 0.42);
+}
+
+.chat-command {
+  color: #ffd9a0;
+  border-left: 2px solid rgba(255, 180, 90, 0.6);
+}
+
+#chat-compose {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  border-radius: 2px;
+  border: 1px solid rgba(168, 240, 208, 0.4);
+  background: rgba(6, 12, 20, 0.86);
+  backdrop-filter: blur(6px);
+  pointer-events: auto;
+}
+
+#chat-compose.hidden {
+  display: none;
+}
+
+.chat-prompt {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: rgba(168, 240, 208, 0.9);
+}
+
+#chat-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: #f4ecda;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.02em;
+}
+
+#chat-input::placeholder {
+  color: rgba(226, 214, 186, 0.35);
+}
+
+.chat-hint {
+  margin: 0;
+  padding-left: 3px;
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgba(226, 214, 186, 0.3);
+  pointer-events: none;
+}
+
+.chat-hint.hidden {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  #chat-panel {
+    width: min(300px, 58vw);
+    bottom: 88px;
+  }
+}
+
 /* ========================== STATUS EFFECTS ============================ */
 
 /*

@@ -27,6 +27,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import {
   ARENA_LIMIT,
+  MAX_NAME_LENGTH,
   MSG,
   PROTOCOL_VERSION,
   STARTING_HP,
@@ -127,6 +128,59 @@ const http = createServer((req, res) => {
 
 /** @type {Map<string, Room>} */
 const rooms = new Map();
+
+/**
+ * The name that owns admin powers.
+ *
+ * Verified on the server rather than trusted from the client: a `chat` frame
+ * carrying "/ban" is only obeyed if the *connection* is joined under this name,
+ * so editing the client cannot grant powers. It is a LAN game with no passwords,
+ * so the honest claim this makes is "this name is the owner", not "this is
+ * secure against a determined friend".
+ */
+/**
+ * The one public room.
+ *
+ * The game used to be code-based: someone hosted, read out a five-character
+ * code, and everyone else typed it in. That is a LAN-party flow, and it made
+ * "play with other people" a chore — most sessions had nobody to join because
+ * nobody had started a room.
+ *
+ * Now there is exactly one arena, always open, joined by pressing Enter. The code
+ * is a fixed string so it is stable across server restarts and shows up clearly
+ * in the lobby UI.
+ */
+const PUBLIC_ROOM_CODE = 'ARENA';
+const PUBLIC_ROOM_NAME = 'The Arena';
+const MAX_PLAYERS = 8;
+
+const ADMIN_NAME = 'monochromebutterfly';
+
+/**
+ * Bans, per room and surviving that room being emptied.
+ *
+ * Keyed by normalised name rather than by connection, because a banned player
+ * can simply reconnect — banning the socket would be a kick with extra steps.
+ */
+const bans = new Map(); // roomCode -> Set(normalisedName)
+
+const normaliseName = (name) => String(name || '').trim().toLowerCase();
+
+function isAdmin(ws) {
+  const room = rooms.get(ws.roomId);
+  const player = room && room.players.get(ws.playerId);
+  if (!player) return false;
+  const name = normaliseName(player.name);
+  // The name travels over the wire, where it is capped. Match the owner on the
+  // full name or on any prefix of it that a shorter cap could have produced,
+  // so a name-length change can never silently lock the owner out.
+  return name === ADMIN_NAME || (name.length >= 12 && ADMIN_NAME.startsWith(name));
+}
+
+/** The one place a chat line is fanned out to a room. */
+function roomMessage(room, payload) {
+  broadcast(room, MSG.MESSAGE, payload);
+}
 let nextId = 1;
 
 const now = () => Date.now() / 1000;
@@ -207,6 +261,46 @@ function createRoom(hostWs, name) {
   return { room, player };
 }
 
+/**
+ * The public room, created on first use and kept alive forever.
+ *
+ * A normal room is deleted when its last player leaves, which is right for a
+ * private duel and wrong for a lobby: the arena would vanish under anyone
+ * sitting on the title screen waiting for people to arrive. This one is never
+ * reaped — see `leaveRoom`.
+ */
+function publicRoom() {
+  let room = rooms.get(PUBLIC_ROOM_CODE);
+  if (!room) {
+    room = {
+      id: PUBLIC_ROOM_CODE,
+      name: PUBLIC_ROOM_NAME,
+      public: true,
+      hostId: null,
+      players: new Map(),
+      roundStartedAt: 0,
+      roundOver: false,
+      createdAt: now(),
+    };
+    rooms.set(PUBLIC_ROOM_CODE, room);
+  }
+  return room;
+}
+
+/** Put a connection into the public arena, creating its player record. */
+function enterPublicRoom(ws, name) {
+  const room = publicRoom();
+  if (room.players.size >= MAX_PLAYERS) {
+    return { error: `The arena is full (${MAX_PLAYERS} mages).` };
+  }
+  const player = makePlayer(ws, name);
+  room.players.set(player.id, player);
+  if (!room.hostId) room.hostId = player.id;
+  ws.roomId = room.id;
+  ws.playerId = player.id;
+  return { room, player };
+}
+
 function joinRoom(code, ws, name) {
   const room = rooms.get(code);
   if (!room) return { error: 'No room with that code.' };
@@ -232,7 +326,11 @@ function leaveRoom(ws) {
   });
 
   if (room.players.size === 0) {
-    rooms.delete(room.id);
+    // The public arena outlives its players; a private duel does not.
+    if (!room.public) rooms.delete(room.id);
+    pushRoom(room);
+    ws.roomId = null;
+    ws.playerId = null;
     return;
   }
   // The host leaving hands the room to whoever is left rather than closing it.
@@ -333,6 +431,10 @@ wss.on('connection', (ws) => {
 
     if (msg.t === MSG.CREATE) {
       leaveRoom(ws);
+      if (typeof msg.name === 'string' && msg.name.trim().length > MAX_NAME_LENGTH) {
+        send(ws, MSG.ERROR, { message: `Names are ${MAX_NAME_LENGTH} characters or fewer.` });
+        return;
+      }
       const name = sanitizeName(msg.name);
       const { room, player } = createRoom(ws, name);
       send(ws, MSG.WELCOME, {
@@ -345,14 +447,63 @@ wss.on('connection', (ws) => {
       return;
     }
 
+    /*
+     * Entering the arena: no code, no host, no readiness dance. The player is put
+     * into the single public room, and the reply is the same WELCOME a code join
+     * sends, so the client does not need two paths.
+     */
+    if (msg.t === MSG.PUBLIC) {
+      leaveRoom(ws);
+      if (typeof msg.name === 'string' && msg.name.trim().length > MAX_NAME_LENGTH) {
+        send(ws, MSG.ERROR, { message: `Names are ${MAX_NAME_LENGTH} characters or fewer.` });
+        return;
+      }
+      const name = sanitizeName(msg.name);
+      const banned = bans.get(PUBLIC_ROOM_CODE);
+      if (banned && banned.has(normaliseName(name))) {
+        send(ws, MSG.ERROR, { message: 'You are banned from the arena.' });
+        return;
+      }
+      const joined = enterPublicRoom(ws, name);
+      if (joined.error) {
+        send(ws, MSG.ERROR, { message: joined.error });
+        return;
+      }
+      send(ws, MSG.WELCOME, {
+        version: PROTOCOL_VERSION,
+        you: joined.player.id,
+        room: joined.room.id,
+        roomName: joined.room.name,
+        public: true,
+        hp: STARTING_HP,
+      });
+      pushRoom(joined.room);
+      return;
+    }
+
     if (msg.t === MSG.JOIN) {
       const code = String(msg.room || '').toUpperCase();
       if (!isRoomCode(code)) {
         send(ws, MSG.ERROR, { message: 'That is not a room code.' });
         return;
       }
+      if (typeof msg.name === 'string' && msg.name.trim().length > MAX_NAME_LENGTH) {
+        send(ws, MSG.ERROR, { message: `Names are ${MAX_NAME_LENGTH} characters or fewer.` });
+        return;
+      }
       leaveRoom(ws);
       const name = sanitizeName(msg.name);
+      /*
+       * A ban has to be checked *here*, on the way in, or it is only ever a kick:
+       * the banned player reconnects and walks straight back into the room. This
+       * is the difference between the two commands, and it is the whole reason
+       * both exist.
+       */
+      const banned = bans.get(code);
+      if (banned && banned.has(normaliseName(name))) {
+        send(ws, MSG.ERROR, { message: 'You are banned from this room.' });
+        return;
+      }
       const result = joinRoom(code, ws, name);
       if (result.error) {
         send(ws, MSG.ERROR, { message: result.error });
@@ -465,6 +616,126 @@ wss.on('connection', (ws) => {
 
     if (msg.t === MSG.LEAVE) {
       leaveRoom(ws);
+    }
+
+    /*
+     * Chat, and the admin commands that travel through it.
+     *
+     * Ordinary text is broadcast to the room. A slash command from the admin is
+     * acted on here and announced, because a kick that only happened on the
+     * sender's screen is not a kick. Everyone else's slash commands are refused
+     * visibly — silently ignoring them makes the feature look broken rather than
+     * forbidden.
+     */
+    if (msg.t === MSG.CHAT) {
+      const raw = typeof msg.text === 'string' ? msg.text.slice(0, 200) : '';
+      const text = raw.trim();
+      if (!text) return;
+
+      const playerName = player.name;
+      if (!text.startsWith('/')) {
+        roomMessage(room, {
+          kind: 'chat',
+          from: playerName,
+          id: player.id,
+          text,
+          at: now(),
+        });
+        return;
+      }
+
+      const [word, ...rest] = text.slice(1).split(/\s+/);
+      const arg = rest.join(' ').trim().replace(/^@/, '');
+      const command = word.toLowerCase();
+
+      if (!isAdmin(ws)) {
+        // The admin name is never revealed here: that would turn "you may not do
+        // that" into "here is the name to impersonate".
+        send(ws, MSG.MESSAGE, {
+          kind: 'system',
+          text: 'Only the arena owner can use commands.',
+          at: now(),
+        });
+        return;
+      }
+
+      if (command === 'bans') {
+        const list = [...(bans.get(room.id) || [])];
+        send(ws, MSG.MESSAGE, {
+          kind: 'system',
+          text: list.length ? `Banned: ${list.join(', ')}` : 'Nobody is banned.',
+          at: now(),
+        });
+        return;
+      }
+
+      if (command === 'unban') {
+        const set = bans.get(room.id);
+        const key = normaliseName(arg);
+        if (!set || !set.has(key)) {
+          send(ws, MSG.MESSAGE, { kind: 'system', text: `${arg || 'That name'} was not banned.`, at: now() });
+          return;
+        }
+        set.delete(key);
+        roomMessage(room, { kind: 'system', text: `${arg} may rejoin.`, at: now() });
+        return;
+      }
+
+      if (command === 'kick' || command === 'ban') {
+        const key = normaliseName(arg);
+        if (!key) {
+          send(ws, MSG.MESSAGE, { kind: 'system', text: `/${command} needs a name.`, at: now() });
+          return;
+        }
+        // Find the connection by name, not by id, since that is what was typed.
+        let victim = null;
+        for (const candidate of room.players.values()) {
+          if (normaliseName(candidate.name) === key) victim = candidate;
+        }
+        if (!victim) {
+          send(ws, MSG.MESSAGE, { kind: 'system', text: `No one called "${arg}" is here.`, at: now() });
+          return;
+        }
+        if (victim.id === player.id) {
+          send(ws, MSG.MESSAGE, { kind: 'system', text: 'You cannot remove yourself.', at: now() });
+          return;
+        }
+        if (command === 'ban') {
+          if (!bans.has(room.id)) bans.set(room.id, new Set());
+          bans.get(room.id).add(key);
+        }
+        // Tell them first, then close the socket: a kicked client that only sees
+        // the socket die reports "connection lost", which is not what happened.
+        const victimWs = [...wss.clients].find((c) => c.playerId === victim.id && c.roomId === room.id);
+        if (victimWs) {
+          send(victimWs, MSG.KICKED, {
+            reason: command === 'ban'
+              ? `Banned by the arena owner`
+              : `Kicked by the arena owner`,
+            by: playerName,
+          });
+          // Give the frame a moment to flush before the socket goes.
+          setTimeout(() => {
+            try {
+              victimWs.close();
+            } catch {
+              /* already gone */
+            }
+          }, 60);
+        }
+        roomMessage(room, {
+          kind: 'system',
+          text: command === 'ban' ? `${victim.name} was banned.` : `${victim.name} was kicked.`,
+          at: now(),
+        });
+        return;
+      }
+
+      send(ws, MSG.MESSAGE, {
+        kind: 'system',
+        text: `Unknown command: /${command}`,
+        at: now(),
+      });
     }
   });
 

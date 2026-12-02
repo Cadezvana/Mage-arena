@@ -156,7 +156,16 @@ export function createMultiplayer({
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const override = localStorage.getItem('mage-arena.net.url');
     if (override) return override.replace(/^http/, 'ws').replace(/\/$/, '') + '/ws';
+    /*
+     * Vite's dev server serves the game but not the socket, so under `npm run
+     * dev` the page's own origin would connect to :5173 and sit in "connecting"
+     * forever. The room server runs on 8787 in that setup, so development falls
+     * back to it explicitly. A production build is served *by* the room server,
+     * where the same origin is correct.
+     */
+    if (location.port === '5173') return `${proto}//${location.hostname}:8787/ws`;
     return `${proto}//${location.host}/ws`;
+
   }
 
   function connect() {
@@ -282,6 +291,23 @@ export function createMultiplayer({
       case MSG.ERROR:
         setStatus({ error: msg.message || 'Something went wrong.' });
         onEvent({ t: 'error', msg });
+        break;
+
+      case MSG.MESSAGE:
+        // Chat and system notices both arrive here; the shell decides how to
+        // draw them, because only the shell knows about scrollback and fade.
+        onEvent({ t: 'message', msg });
+        break;
+
+      case MSG.KICKED:
+        /*
+         * A kick is a deliberate act by another player, and it deserves to say
+         * so. Letting the socket just close produced "connection lost", which
+         * reads as a network fault and sends people looking for a problem that
+         * does not exist.
+         */
+        setStatus({ status: 'idle', room: null, error: msg.reason || 'You were removed.' });
+        onEvent({ t: 'kicked', msg });
         break;
 
       case MSG.PONG:
@@ -468,6 +494,20 @@ export function createMultiplayer({
     else if (socket) socket.addEventListener('open', announce, { once: true });
   }
 
+  /**
+   * Enter the single public arena.
+   *
+   * No code and no host: the server owns the room and always has it open, so the
+   * client only has to say who it is. This is what the title screen's Enter
+   * button calls.
+   */
+  function enterPublic(name) {
+    connect();
+    const announce = () => send({ t: MSG.PUBLIC, name: sanitizeName(name) });
+    if (socket && socket.readyState === 1) announce();
+    else if (socket) socket.addEventListener('open', announce, { once: true });
+  }
+
   /** Join by code. */
   function join(code, name) {
     connect();
@@ -500,6 +540,21 @@ export function createMultiplayer({
     });
   }
 
+  /**
+   * Send a chat line, or an admin command.
+   *
+   * One channel for both: the server decides whether a leading "/" is a command
+   * or just text, so the client never has to know the command list and cannot
+   * accidentally invoke one locally without the room seeing it.
+   */
+  function sendChat(text) {
+    if (!state.room) return false;
+    const clean = String(text || '').trim().slice(0, 200);
+    if (!clean) return false;
+    send({ t: MSG.CHAT, text: clean });
+    return true;
+  }
+
   /** Claim a hit. The server decides whether it counts. */
   function sendHit(targetId, amount, element) {
     if (!state.room || !targetId) return;
@@ -521,9 +576,11 @@ export function createMultiplayer({
     disconnect,
     host,
     join,
+    enterPublic,
     ready,
     update,
     sendCast,
+    sendChat,
     sendHit,
     remotes: remotesList,
     setServerUrl(url) {

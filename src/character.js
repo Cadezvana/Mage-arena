@@ -33,126 +33,221 @@ export function buildCharacter() {
   const skinMat = new THREE.MeshStandardMaterial({ color: SKIN, roughness: 0.75 });
   const beltMat = new THREE.MeshStandardMaterial({ color: BELT, roughness: 0.85 });
 
-  // ------------------------------------------------------------- lower robe
-  // A cone frustum: wide at the hem, narrow at the waist.
-  const skirt = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.46, 0.95, 12), robeMat);
-  skirt.position.y = 0.475;
-  skirt.castShadow = true;
-  root.add(skirt);
-
-  // Gold hem trim.
-  const hem = new THREE.Mesh(new THREE.TorusGeometry(0.455, 0.018, 6, 16), trimMat);
-  hem.rotation.x = Math.PI / 2;
-  hem.position.y = 0.012;
-  root.add(hem);
-
+  // ------------------------------------------------------------ lower robe
   /*
-   * A second layer of cloth, shorter and lighter, falling over the skirt.
+   * The robe is a bell, but a *split* one: a flared skirt to the floor, and a
+   * separate leggings block under a pair of boots that show through the front
+   * opening. The old body was one unbroken cone from waist to ground, which at
+   * any distance is a traffic cone — you could not tell which end was the head.
    *
-   * The first attempt at breaking up the cone was nine vertical fold panels,
-   * which failed twice: pinned flat they z-fought into dark slits, and lifted
-   * proud they read as fins on a rocket. Neither is a robe.
-   *
-   * What actually breaks a cone silhouette is *layering* — an overskirt ending
-   * at the knee, in a slightly different tone, with its own trim. That gives the
-   * eye a horizontal break and a second edge to catch light, and it is how real
-   * robes are cut.
+   * Splitting the hem does two things at once: it gives the eye a place to stop
+   * (the gold trim at the knee), and it puts two dark shapes at the bottom of the
+   * silhouette so the figure stands rather than tapers.
    */
-  const overSkirtMat = new THREE.MeshStandardMaterial({
-    color: ROBE,
-    roughness: 0.93,
+  /*
+   * The front gap. A narrow wedge of the darker tone set *into* the skirt, so
+   * the robe reads as slit and the legs behind it are visible. It is deliberately
+   * dark: a light wedge would read as a panel pinned to the front.
+   */
+  const slitMat = new THREE.MeshStandardMaterial({
+    color: ROBE_DARK,
+    roughness: 0.95,
     side: THREE.DoubleSide,
   });
-  const overSkirt = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.3, 0.405, 0.52, 16, 1, true),
-    overSkirtMat,
+  const slit = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.234, 0.397, 0.855, 5, 1, true, -0.1, 0.2),
+    slitMat,
   );
-  overSkirt.position.y = 0.66;
-  overSkirt.castShadow = true;
-  root.add(overSkirt);
+  slit.position.y = 0.5;
+  slit.scale.set(1, 1, 0.86);
+  root.add(slit);
 
-  // Its hem, in the same gold as the skirt's.
-  const overHem = new THREE.Mesh(new THREE.TorusGeometry(0.404, 0.012, 5, 22), trimMat);
-  overHem.rotation.x = Math.PI / 2;
-  overHem.position.y = 0.402;
-  root.add(overHem);
+  // Legs, only ever seen through that gap.
+  const bootMat = new THREE.MeshStandardMaterial({ color: 0x2a1f18, roughness: 0.95 });
+  const shinMat = new THREE.MeshStandardMaterial({ color: 0x1d2b38, roughness: 0.95 });
+  for (const side of [-1, 1]) {
+    const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.055, 0.36, 8), shinMat);
+    shin.position.set(side * 0.085, 0.24, 0.02);
+    root.add(shin);
+
+    const boot = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.1, 0.2), bootMat);
+    boot.position.set(side * 0.085, 0.05, 0.045);
+    boot.castShadow = true;
+    root.add(boot);
+
+    // A turned-up toe, which is the whole silhouette of a boot in one wedge.
+    const toe = new THREE.Mesh(new THREE.ConeGeometry(0.058, 0.1, 6), bootMat);
+    toe.position.set(side * 0.085, 0.055, 0.16);
+    toe.rotation.x = Math.PI / 2;
+    root.add(toe);
+  }
 
   /*
-   * The opening of the overskirt: a slim wedge in the darker tone, not a gold
-   * stripe. In trim gold it read as a single bright line floating on the robe
-   * with nothing to connect to; as a shadowed gap it reads as cloth parting.
+   * The hem trim is a flat band, not a torus.
+   *
+   * It was a gold torus for two rounds, and a torus around a wide cone sits
+   * proud of the surface like a hoop dropped over the mage — from the front it
+   * hovered, because the cone's radius at that height is smaller than the tube's
+   * ring. A shallow cylinder ring in the same radius as the hem hugs it exactly,
+   * and reads as cloth bound in metal rather than as jewellery.
    */
-  const opening = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.302, 0.398, 0.51, 6, 1, true, -0.09, 0.18),
-    robeDarkMat,
-  );
-  opening.position.y = 0.665;
-  root.add(opening);
-
-  // ------------------------------------------------------------- upper body
-  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.24, 0.34, 4, 12), robeMat);
-  torso.position.y = 1.24;
-  torso.scale.set(1, 1, 0.82);
-  torso.castShadow = true;
-  root.add(torso);
-
-  // Belt at the waist.
-  const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.255, 0.255, 0.09, 12), beltMat);
-  belt.position.y = 0.96;
-  root.add(belt);
-
-  const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.07, 0.03), trimMat);
-  buckle.position.set(0, 0.96, 0.235);
-  root.add(buckle);
-
-  // ---------------------------------------------------------------- shoulders
-  // A yoke, slightly darker than the robe, to break up the silhouette.
-  const yoke = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.23, 0.2, 12), robeDarkMat);
-  yoke.position.y = 1.45;
-  yoke.scale.set(1, 1, 0.85);
-  root.add(yoke);
-
-  /*
-   * Mantle. A short cape falling off the yoke at the back and sides, open at the
-   * front so the torso and belt still show. It gives the shoulders a hard edge
-   * — the one thing a capsuled torso cannot provide — and reads as rank: this is
-   * a mage who has somewhere to be.
-   */
-  const mantle = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.285, 0.4, 0.34, 14, 1, true, Math.PI * 0.22, Math.PI * 1.56),
+  const hemTrim = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.401, 0.406, 0.05, 22, 1, true),
     new THREE.MeshStandardMaterial({
-      color: ROBE,
-      roughness: 0.92,
+      color: TRIM,
+      roughness: 0.34,
+      metalness: 0.8,
       side: THREE.DoubleSide,
     }),
   );
-  mantle.position.y = 1.32;
-  mantle.scale.set(1, 1, 0.9);
+  hemTrim.position.y = 0.04;
+  hemTrim.scale.set(1, 1, 0.86);
+  root.add(hemTrim);
+
+  /*
+   * Overskirt: a shorter, slightly proud layer of cloth ending at the knee.
+   *
+   * This is what gives the robe a waist. Without it the eye runs from shoulder
+   * to floor in one sweep and the figure has no middle.
+   */
+  // Its hem: the same shape trick, small.
+  const overHem = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.307, 0.311, 0.026, 20, 1, true),
+    new THREE.MeshStandardMaterial({
+      color: TRIM,
+      roughness: 0.34,
+      metalness: 0.8,
+      side: THREE.DoubleSide,
+    }),
+  );
+  overHem.position.y = 0.5;
+  overHem.scale.set(1, 1, 0.86);
+  root.add(overHem);
+
+  // ------------------------------------------------------------- upper body
+  /*
+   * The torso is a tapered barrel, not a capsule.
+   *
+   * A capsule is the same width at the shoulders and the waist, so with a robe
+   * over it the whole upper body was a cylinder and the mage read as a barrel on
+   * a cone. Shoulder 0.29 down to waist 0.21 gives a chest, a taper, and a waist
+   * for the belt to cinch.
+   */
+  /*
+   * The trunk is one lathed profile from the shoulders to the hem.
+   *
+   * It used to be four separate cylinders — torso, hips, skirt, overskirt —
+   * stacked so their ends met. Stacked cylinders only line up if every radius
+   * agrees to the millimetre, and with a scale on some of them and not others
+   * they never did: the waist had a step, the belt floated over it, and from the
+   * side you could see where one tube stopped and the next began. A lathe takes
+   * a single outline and revolves it, so the body is continuous by construction.
+   */
+  const trunkProfile = [
+    new THREE.Vector2(0.0, 0.0), // closed at the hem: no hole to see up
+    new THREE.Vector2(0.398, 0.0), // hem — the widest point of the figure
+    new THREE.Vector2(0.372, 0.19), // the flare easing back in
+    new THREE.Vector2(0.313, 0.46), // knee
+    new THREE.Vector2(0.268, 0.7), // thigh
+    new THREE.Vector2(0.222, 0.86), // waist (narrowest)
+    new THREE.Vector2(0.248, 0.98), // ribs
+    new THREE.Vector2(0.288, 1.13), // chest
+    new THREE.Vector2(0.278, 1.25), // upper chest
+    new THREE.Vector2(0.213, 1.33), // shoulder shelf
+    new THREE.Vector2(0.0, 1.33), // closed at the neck
+  ];
+  const torso = new THREE.Mesh(new THREE.LatheGeometry(trunkProfile, 20), robeMat);
+  torso.scale.set(1, 1, 0.86);
+  torso.castShadow = true;
+  root.add(torso);
+
+  // Chest plate: a slightly proud panel so the torso is not one smooth taper.
+  const chestMat = new THREE.MeshStandardMaterial({ color: ROBE_DARK, roughness: 0.9, side: THREE.DoubleSide });
+  const chest = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.288, 0.245, 0.26, 14, 1, true, -1.25, 2.5),
+    chestMat,
+  );
+  chest.position.y = 1.2;
+  chest.scale.set(1, 1, 0.87);
+  root.add(chest);
+
+  // Belt, cinched at the narrowest point.
+  const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.222, 0.222, 0.085, 16), beltMat);
+  belt.position.y = 0.895;
+  belt.scale.set(1, 1, 0.82);
+  root.add(belt);
+
+  const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.062, 0.026), trimMat);
+  buckle.position.set(0, 0.895, 0.185);
+  root.add(buckle);
+
+  // ---------------------------------------------------------------- shoulders
+  /*
+   * The mantle is the one hard horizontal in the whole silhouette, and the old
+   * one was a flat disc lying on the shoulders like a plate. Angling the walls
+   * outward as they fall, and stopping it well above the elbow, turns it into
+   * cloth hanging off a yoke.
+   */
+  const yoke = new THREE.Mesh(new THREE.CylinderGeometry(0.175, 0.262, 0.13, 16), robeDarkMat);
+  yoke.position.y = 1.412;
+  yoke.scale.set(1, 1, 0.84);
+  yoke.castShadow = true;
+  root.add(yoke);
+
+  /*
+   * A full ring, not a cut arc.
+   *
+   * The mantle used to be a partial cylinder open at the front, and its two cut
+   * ends sat right on the shoulders as vertical seams — at the scale the wardrobe
+   * uses, a flat wall of geometry with a hard step in it. A closed ring has no
+   * ends to show, and the "open at the front" job is done instead by the cape at
+   * the back, which is where a mantle actually hangs.
+   */
+  const mantle = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.252, 0.302, 0.185, 20),
+    new THREE.MeshStandardMaterial({
+      color: ROBE,
+      roughness: 0.9,
+      side: THREE.DoubleSide,
+    }),
+  );
+  mantle.position.y = 1.36;
+  mantle.scale.set(1, 1, 0.88);
   mantle.castShadow = true;
   root.add(mantle);
 
-  // Gold edge along the bottom of the mantle, so it catches the rim light.
+  // A thin band at the mantle's edge, not a hoop: same radius as the cloth.
   const mantleTrim = new THREE.Mesh(
-    new THREE.TorusGeometry(0.398, 0.011, 5, 22, Math.PI * 1.56),
-    trimMat,
+    new THREE.CylinderGeometry(0.309, 0.313, 0.03, 20, 1, true),
+    new THREE.MeshStandardMaterial({
+      color: TRIM,
+      roughness: 0.34,
+      metalness: 0.8,
+      side: THREE.DoubleSide,
+    }),
   );
-  mantleTrim.position.y = 1.15;
-  mantleTrim.rotation.set(Math.PI / 2, 0, -Math.PI * 0.22);
-  mantleTrim.scale.set(1, 0.9, 1);
+  mantleTrim.position.y = 1.257;
+  mantleTrim.scale.set(1, 1, 0.88);
   root.add(mantleTrim);
 
   // A clasp holding the mantle shut at the throat.
-  const clasp = new THREE.Mesh(new THREE.OctahedronGeometry(0.036, 0), trimMat);
-  clasp.position.set(0, 1.45, 0.225);
+  const clasp = new THREE.Mesh(new THREE.OctahedronGeometry(0.04, 0), trimMat);
+  clasp.position.set(0, 1.405, 0.2);
   root.add(clasp);
 
   // --------------------------------------------------------------------- head
   const head = new THREE.Group();
-  head.position.y = 1.66;
+  head.position.y = 1.665;
   root.add(head);
 
-  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.155, 14, 12), skinMat);
-  skull.scale.set(1, 1.08, 0.95);
+  /*
+   * The head was 0.155 radius on a 1.7 m body — about a 9.5-head figure, which
+   * is a fashion sketch, not a person. It read as a tiny ball on a bell. At 0.185
+   * the figure is seven and a half heads, which is the heroic-but-human range
+   * every stylised game character sits in.
+   */
+  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.185, 16, 14), skinMat);
+  skull.scale.set(1, 1.06, 0.96);
   skull.castShadow = true;
   head.add(skull);
 
@@ -165,16 +260,57 @@ export function buildCharacter() {
    * read direction at a glance, and nothing that shows in first person, where
    * the head is hidden anyway.
    */
+  // A neck, mostly hidden by the collar, so the turn of the jaw has something
+  // under it. Without one the head floats a visible gap above the shoulders.
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.098, 0.24, 10), skinMat);
+  neck.position.y = -0.2;
+  neck.scale.set(1, 1, 0.9);
+  head.add(neck);
+
+  /*
+   * A raised collar standing around the neck. This is the piece that makes a
+   * robed mage read as *wearing* a robe: without it the head appears to sprout
+   * directly from the shoulders, which is what made the old model look like a
+   * chess piece.
+   */
+  const collar = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.112, 0.138, 0.1, 16, 1, true, Math.PI * 0.58, Math.PI * 1.84),
+    new THREE.MeshStandardMaterial({ color: ROBE_DARK, roughness: 0.92, side: THREE.DoubleSide }),
+  );
+  collar.position.y = -0.225;
+  collar.scale.set(1, 1, 0.92);
+  head.add(collar);
+
   const faceMat = new THREE.MeshStandardMaterial({ color: 0x2a1a14, roughness: 0.6 });
-  const eyeGeo = new THREE.SphereGeometry(0.019, 8, 6);
+  /*
+   * The eyes are an almond of skin-tone lid set into a dark socket, with a small
+   * bright specular dot. Two flat black dots on a sphere (the old face) read as
+   * beads stuck on; an eyelid over a dark eye reads as a look.
+   */
+  const eyeGeo = new THREE.SphereGeometry(0.026, 10, 8);
+  const glintMat = new THREE.MeshBasicMaterial({ color: 0xf3ece2 });
+  const glintGeo = new THREE.SphereGeometry(0.0068, 5, 4);
   for (const side of [-1, 1]) {
     const eye = new THREE.Mesh(eyeGeo, faceMat);
-    eye.position.set(side * 0.055, 0.022, 0.132);
+    eye.position.set(side * 0.066, 0.012, 0.158);
+    eye.scale.set(1, 0.86, 0.6);
     head.add(eye);
+
+    const glint = new THREE.Mesh(glintGeo, glintMat);
+    glint.position.set(side * 0.074, 0.021, 0.182);
+    head.add(glint);
+
+    // A lower lid in skin tone catches light under the eye and stops the socket
+    // reading as a hole punched through the face.
+    const lid = new THREE.Mesh(new THREE.SphereGeometry(0.03, 9, 6, 0, Math.PI * 2, 0, Math.PI * 0.5), skinMat);
+    lid.position.set(side * 0.066, 0.001, 0.152);
+    lid.rotation.x = Math.PI;
+    lid.scale.set(1, 0.7, 0.55);
+    head.add(lid);
   }
-  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.024, 0.05, 8), skinMat);
-  nose.position.set(0, -0.018, 0.15);
-  nose.rotation.x = Math.PI / 2;
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.027, 0.058, 8), skinMat);
+  nose.position.set(0, -0.034, 0.182);
+  nose.rotation.x = Math.PI / 2.2;
   head.add(nose);
 
   /*
@@ -183,17 +319,19 @@ export function buildCharacter() {
    * rather than blank) and they catch the key light, which stops the face
    * reading as a smooth ball at turntable distance.
    */
-  const browGeo = new THREE.BoxGeometry(0.042, 0.008, 0.01);
+  const browGeo = new THREE.BoxGeometry(0.05, 0.011, 0.012);
   for (const side of [-1, 1]) {
     const brow = new THREE.Mesh(browGeo, faceMat);
-    brow.position.set(side * 0.055, 0.052, 0.138);
-    brow.rotation.z = side * -0.16;
+    brow.position.set(side * 0.066, 0.056, 0.168);
+    // Angled *down* toward the nose: the old ones tilted the other way and gave
+    // the mage a permanently worried expression.
+    brow.rotation.z = side * 0.2;
     head.add(brow);
   }
 
   // A mouth line, barely there: enough to break the jaw's silhouette.
-  const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.006, 0.008), faceMat);
-  mouth.position.set(0, -0.062, 0.146);
+  const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.007, 0.009), faceMat);
+  mouth.position.set(0, -0.104, 0.163);
   head.add(mouth);
 
   /*
@@ -201,17 +339,52 @@ export function buildCharacter() {
    * in a robe. A tapered cone under the jaw reads as one from every angle the
    * turntable uses, and it hides the join between head and shoulders.
    */
-  const beardMat = new THREE.MeshStandardMaterial({ color: 0xd8d2c4, roughness: 0.95 });
-  const beard = new THREE.Mesh(new THREE.ConeGeometry(0.105, 0.24, 10), beardMat);
-  beard.position.set(0, -0.135, 0.052);
-  beard.rotation.x = 0.16;
+  const beardMat = new THREE.MeshStandardMaterial({ color: 0xb8b2a6, roughness: 0.97 });
+  /*
+   * The beard is three overlapping cones rather than one.
+   *
+   * A single cone under the jaw is a triangle glued to a ball. Three, at
+   * different lengths and slightly different z, give a ragged lower edge — and
+   * the lower edge is the only part of a beard you actually see at distance.
+   */
+  /*
+   * A cone points *up* out of the box, so a beard built on one has its apex at
+   * the top and its wide base at the bottom — which is a pyramid, and worse, the
+   * apex disappears inside the skull so all that shows is the base, reading as a
+   * pale slice of neck. Flipping it puts the wide edge along the jaw where the
+   * hair actually starts and the point at the chin, which is a beard.
+   */
+  /*
+   * The beard is a jaw wrap plus a taper, not a cone.
+   *
+   * A cone has to be wide enough to meet the cheeks at the top, and once it is,
+   * its rim shows all the way round the face and the whole thing reads as a
+   * funnel or a lampshade — the last two attempts both did. A beard only exists
+   * on the lower half of a head, so the mass is a sphere cut to the jaw line,
+   * flattened front-to-back, with a tapered tip below it for the length.
+   */
+  const jawWrap = new THREE.Mesh(
+    new THREE.SphereGeometry(0.178, 16, 10, 0, Math.PI * 2, Math.PI * 0.56, Math.PI * 0.44),
+    beardMat,
+  );
+  jawWrap.position.set(0, -0.028, 0.016);
+  jawWrap.scale.set(0.99, 1.16, 0.94);
+  jawWrap.castShadow = true;
+  head.add(jawWrap);
+
+  // The length: a flattened taper hanging under the chin.
+  const beard = new THREE.Mesh(new THREE.ConeGeometry(0.115, 0.3, 12), beardMat);
+  beard.position.set(0, -0.315, 0.045);
+  beard.rotation.set(Math.PI - 0.08, 0, 0);
+  beard.scale.set(1, 1, 0.66);
   beard.castShadow = true;
   head.add(beard);
   // Two strands at the corners so the cone is not a perfect triangle.
   for (const side of [-1, 1]) {
-    const lock = new THREE.Mesh(new THREE.ConeGeometry(0.026, 0.13, 7), beardMat);
-    lock.position.set(side * 0.072, -0.1, 0.07);
-    lock.rotation.set(0.1, 0, side * 0.22);
+    const lock = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.22, 7), beardMat);
+    lock.position.set(side * 0.082, -0.255, 0.09);
+    lock.rotation.set(Math.PI - 0.06, 0, side * 0.16);
+    lock.scale.set(1, 1, 0.7);
     head.add(lock);
   }
 
@@ -337,9 +510,9 @@ export function buildCharacter() {
          * over the face and swallowed the eyes, which traded one bad silhouette
          * (bald head) for another (featureless egg).
          */
-        hood.position.set(0, 0.052, -0.052);
+        hood.position.set(0, 0.062, -0.038);
         hood.rotation.x = -0.22;
-        hood.scale.set(1.04, 1.06, 1.0);
+        hood.scale.set(1.06, 1.02, 1.04);
         hatGroup.add(hood);
 
         // The opening: a ring of cloth framing the face, tilted back so the
@@ -656,29 +829,74 @@ export function buildCharacter() {
   currentHat = 'hood';
 
   // --------------------------------------------------------------- arms
+  /*
+   * The arms are the part of a robed figure that says whether it is alive, so
+   * they get a shoulder, a sleeve that widens toward the cuff, and a hand. The
+   * old arm was a narrow capsule with the same radius top and bottom, hung out
+   * at 0.315 from a body that is 0.29 at the shoulder — it floated clear of the
+   * body with a visible gap at the armpit, which is why the mage looked like it
+   * had sausages pinned to its sides.
+   *
+   * The fix is to start the sleeve *inside* the shoulder and let it taper down,
+   * so the join is buried in the mantle and the widest point is at the elbow.
+   */
   const arms = {};
+  const sleeveMat = new THREE.MeshStandardMaterial({ color: ROBE, roughness: 0.9 });
   for (const side of [-1, 1]) {
-    /*
-     * The arms hang slightly proud of the torso and out toward the mantle's
-     * edge, which is what stops them disappearing into the robe. At 0.27 they
-     * were inside the mantle's 0.4 radius and simply vanished.
-     */
     const arm = new THREE.Group();
-    arm.position.set(side * 0.315, 1.4, 0.01);
+    // Inside the mantle's 0.345 radius: the top of the sleeve is hidden.
+    arm.position.set(side * 0.283, 1.388, 0.005);
     root.add(arm);
 
-    const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.072, 0.26, 3, 8), robeMat);
-    upper.position.y = -0.17;
+    /*
+     * The shoulder is a ball, not the flat cap of a cylinder.
+     *
+     * A cylinder hanging from a group origin shows its open top face as a disc
+     * floating beside the neck, which is what made the arms look bolted on. A
+     * sphere at the joint buries that edge in the mantle and gives the arm a
+     * rounded deltoid, which is the shape the eye expects at a shoulder.
+     */
+    const shoulder = new THREE.Mesh(new THREE.SphereGeometry(0.092, 10, 8), sleeveMat);
+    shoulder.position.y = -0.005;
+    shoulder.scale.set(1, 0.94, 1);
+    shoulder.castShadow = true;
+    arm.add(shoulder);
+
+    // Sleeve: wide at the shoulder, gathered at the wrist.
+    const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.06, 0.37, 12), sleeveMat);
+    upper.position.y = -0.19;
     upper.castShadow = true;
+    // Rolled outward a few degrees: a sleeve that hangs dead vertical reads as
+    // a pipe, and a real arm clears its own ribs.
+    upper.rotation.z = side * 0.055;
     arm.add(upper);
 
-    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.072, 0.07, 10), robeDarkMat);
-    cuff.position.y = -0.33;
+    /*
+     * A turned-back cuff. Cuffs are one of the few places a robe can afford a
+     * second colour without looking striped, and they put a bright line at the
+     * wrist that reads at arena distance.
+     */
+    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.064, 0.075, 12), robeDarkMat);
+    cuff.position.y = -0.385;
     arm.add(cuff);
 
-    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 8), skinMat);
-    hand.position.y = -0.39;
-    hand.scale.set(1, 1.15, 0.9);
+    const cuffTrim = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.081, 0.079, 0.016, 10, 1, true),
+      new THREE.MeshStandardMaterial({
+        color: TRIM,
+        roughness: 0.34,
+        metalness: 0.8,
+        side: THREE.DoubleSide,
+      }),
+    );
+    cuffTrim.position.y = -0.422;
+    arm.add(cuffTrim);
+
+    // The hand, a little blockier than a sphere so it reads as a fist.
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.056, 10, 8), skinMat);
+    hand.position.y = -0.478;
+    hand.scale.set(0.92, 1.12, 0.86);
+    hand.castShadow = true;
     arm.add(hand);
 
     arms[side === -1 ? 'left' : 'right'] = { group: arm, upper, hand };
@@ -884,7 +1102,11 @@ export function buildCharacter() {
         robeDarkMat.color.setHex(look.robeDark);
         // The overskirt sits a touch darker than the robe so the layering reads
         // even on a dark outfit, where a straight tone match would vanish.
-        overSkirtMat.color.setHex(look.robeDark).lerp(new THREE.Color(look.robe), 0.3);
+        // The trunk's darker layer: the slit and the chest panel pick this up so
+        // a robe change repaints the whole outfit, not just its outer surface.
+        const blend = new THREE.Color(look.robeDark).lerp(new THREE.Color(look.robe), 0.3);
+        slitMat.color.copy(blend);
+        chestMat.color.setHex(look.robeDark);
       }
       if (typeof look.trim === 'number') trimMat.color.setHex(look.trim);
 

@@ -24,6 +24,8 @@ import { createSettings, QUALITY_PRESETS } from './settings.js';
 import { createSettingsUi } from './settings-ui.js';
 import { createMultiplayer } from './net/client.js';
 import { createDuelUi } from './net/duel-ui.js';
+import { createChat } from './chat.js';
+import { createAccounts, parseChatLine, ADMIN_POWERS } from './accounts.js';
 import {
   STARTING_HP as DUEL_HP, ROUND_TIME, spawnPoint,
 } from './net/protocol.js';
@@ -101,10 +103,39 @@ const storage = (() => {
   }
 })();
 
+/*
+ * Accounts come before anything that saves.
+ *
+ * `wardrobe` and `progression` read their storage at construction time, so they
+ * have to be handed the *account-scoped* view rather than the raw store — build
+ * them first and they load the wrong profile's data, or save into a shared key
+ * that every profile on the device then overwrites.
+ *
+ * `accountStorage` is a live proxy: it re-reads the active account on every call,
+ * so signing in (which can happen long after these modules were built) redirects
+ * saves without rebuilding anything.
+ */
+const accounts = createAccounts({ storage });
+
+/*
+ * Chat is created after the network client (it needs to send) but referenced by
+ * the client's event handler (it needs to receive), so the binding is declared
+ * here and filled in below. A `let` with a comment is cheaper than making the net
+ * client own a HUD concern.
+ */
+let chat = null;
+const accountStorage = storage
+  ? {
+      getItem: (key) => accounts.storage().getItem(key),
+      setItem: (key, value) => accounts.storage().setItem(key, value),
+      removeItem: (key) => accounts.storage().removeItem(key),
+    }
+  : storage;
+
 // Astral Fragments and the skin collection. Declared after `storage` because the
 // wardrobe reads it at construction — building it earlier put it in the temporal
 // dead zone and took the whole module down on load.
-const wardrobe = createWardrobe({ storage });
+const wardrobe = createWardrobe({ storage: accountStorage });
 const summonUi = createSummonUi();
 
 // Wearing something pushes the look through settings, and the listener further
@@ -114,7 +145,7 @@ const cosmeticsUi = createCosmeticsUi(settings, {
   onSummon: (result) => summonUi.play(result),
 });
 
-const progression = createProgression({ tree: TREE, storage });
+const progression = createProgression({ tree: TREE, storage: accountStorage });
 
 /*
  * Every ability the player has bound, as castable spells. Rebuilt whenever the
@@ -509,6 +540,25 @@ const net = createMultiplayer({
       }
     }
     if (evt.t === 'round') handleDuelRound(evt.msg);
+    /*
+     * Chat and kick notices.
+     *
+     * `evt.message` carries both ordinary lines and server system notices; the
+     * `kind` field is whatever the server decided the line was.
+     */
+    if (evt.t === 'message' && evt.msg) {
+      const m = evt.msg;
+      chat?.add({
+        kind: m.kind === 'system' ? 'system' : 'chat',
+        from: m.from || '',
+        text: m.text || '',
+        mine: false,
+      });
+    }
+    if (evt.t === 'kicked' && evt.msg) {
+      chat?.add({ kind: 'command', text: evt.msg.reason || 'You were removed from the room.' });
+      hud.toast(evt.msg.reason || 'You were removed', 'warn', 2600);
+    }
   },
 });
 
@@ -524,6 +574,109 @@ duelUi = createDuelUi({
   },
   onClose: () => {},
   onToast: (msg, kind, ms) => hud.toast(msg, kind, ms),
+});
+
+/**
+ * Grant the owner account everything the game has.
+ *
+ * Idempotent: `grantAll` only reports what was newly added, so calling it on
+ * every connect is harmless and means a player who becomes the owner by renaming
+ * does not have to be told to press anything.
+ */
+function grantAdminPowers() {
+  if (!accounts.isAdmin()) return false;
+  const skins = wardrobe.grantAll();
+  const nodes = progression.grantAll?.() || 0;
+  if (skins || nodes) {
+    refreshSpellbook();
+    hud.setNameSources?.(nameCatalogue());
+    hud.toast(
+      `Owner grant · ${skins} cosmetic${skins === 1 ? '' : 's'}, ${nodes} spell${nodes === 1 ? '' : 's'}`,
+      'info',
+      2800,
+    );
+    chat?.add({
+      kind: 'command',
+      text: `Owner grant applied — ${skins} cosmetics and ${nodes} spells unlocked.`,
+    });
+  }
+  return true;
+}
+
+/*
+ * Chat.
+ *
+ * Commands are handled locally *and* sent to the room. A LAN game is often played
+ * with nobody else connected, and a /ban that silently does nothing because the
+ * server is not running would be indistinguishable from a broken command. The
+ * server is still the authority for kicks and bans; the local path exists so the
+ * owner can see their input was understood.
+ */
+chat = createChat({
+  onSend: (text) => {
+    const parsed = parseChatLine(text);
+    const admin = accounts.isAdmin();
+
+    /*
+     * Only ordinary chat echoes with a name on it.
+     *
+     * Echoing a command as speech printed "/help" as though it had been said out
+     * loud, which then read as a chat message nobody answered. A command gets no
+     * echo — its effect (the help list, the ban notice) is the acknowledgement.
+     */
+    if (parsed.kind === 'chat') {
+      chat.add({ kind: 'chat', from: accounts.active?.name || 'You', text, mine: true });
+    }
+
+    if (parsed.kind === 'help') {
+      const lines = admin
+        ? ADMIN_POWERS
+        : [{ command: '(no commands)', blurb: 'Only the arena owner can run commands.' }];
+      for (const p of lines) chat.add({ kind: 'command', text: `${p.command} — ${p.blurb}` });
+      return true;
+    }
+    if (parsed.kind === 'who') {
+      const others = net.remotes?.() || [];
+      chat.add({
+        kind: 'system',
+        text: others.length
+          ? `Here: ${(accounts.active?.name || 'you')}, ${others.map((r) => r.name).join(', ')}`
+          : 'You are alone in this room.',
+      });
+      return true;
+    }
+    if (parsed.kind === 'error') {
+      chat.add({ kind: 'system', text: parsed.error });
+      return true;
+    }
+    if (parsed.kind === 'ban' || parsed.kind === 'kick' || parsed.kind === 'unban' || parsed.kind === 'bans') {
+      if (!admin) {
+        chat.add({ kind: 'system', text: 'Only the arena owner can use commands.' });
+        return true;
+      }
+      if (parsed.name && parsed.name.toLowerCase() === (accounts.active?.name || '').toLowerCase()) {
+        chat.add({ kind: 'system', text: 'You cannot remove yourself.' });
+        return true;
+      }
+      // Forward to the server, which is the only thing that can actually act.
+      const sent = net.sendChat?.(text);
+      if (!sent) {
+        chat.add({
+          kind: 'system',
+          text: 'No room is open — start or join a duel to use commands on players.',
+        });
+      }
+      return true;
+    }
+
+    // Ordinary chat. Without a room there is nobody to hear it, and saying so
+    // once is enough — the previous version also printed the line itself, so a
+    // lone player saw their message followed by a complaint about it.
+    if (!net.sendChat?.(text)) {
+      chat.add({ kind: 'system', text: 'No room is open — nobody is listening.' });
+    }
+    return true;
+  },
 });
 
 const magicCircle = createMagicCircle(camera);
@@ -2043,7 +2196,93 @@ function togglePause(paused) {
   }
 }
 
-document.getElementById('start-button').addEventListener('click', () => startGame({ mode: 'arena' }));
+/*
+ * The account gate.
+ *
+ * A name is required before play, because every save in the game is namespaced
+ * under it. The gate hides itself once a profile is active, so a returning player
+ * goes straight to the arena, and it remembers the choice for the session.
+ */
+const accountGate = document.getElementById('account-gate');
+const accountNameInput = document.getElementById('account-name');
+const accountGo = document.getElementById('account-go');
+const accountNote = document.getElementById('account-note');
+const accountCurrent = document.getElementById('account-current');
+
+function refreshAccountUi() {
+  const active = accounts.active;
+  if (accountCurrent) {
+    accountCurrent.textContent = active
+      ? `Playing as ${active.name}${accounts.isAdmin() ? ' · owner' : ''}`
+      : '';
+    accountCurrent.classList.toggle('hidden', !active);
+  }
+  if (accountGate) accountGate.classList.toggle('hidden', Boolean(active));
+  if (active) grantAdminPowers();
+}
+
+function submitAccountName() {
+  const raw = accountNameInput ? accountNameInput.value : '';
+  const name = String(raw || '').trim();
+  if (!name) {
+    if (accountNote) accountNote.textContent = 'Pick a name — it is how your save is found.';
+    accountNameInput?.focus();
+    return false;
+  }
+  const result = accounts.create(name);
+  if (!result.ok) {
+    if (accountNote) accountNote.textContent = 'That name cannot be used.';
+    return false;
+  }
+  if (accountNote) {
+    accountNote.textContent = result.existing
+      ? `Welcome back, ${result.account.name}.`
+      : `Save created for ${result.account.name} on this device.`;
+  }
+  // The tree and wardrobe were built before a profile existed, so they are
+  // re-read rather than assumed current: signing in switches which save is live.
+  progression.reload?.();
+  wardrobe.reload?.();
+  refreshAccountUi();
+  refreshSpellbook();
+  hud.setNameSources?.(nameCatalogue());
+  return true;
+}
+
+accountGo?.addEventListener('click', submitAccountName);
+accountNameInput?.addEventListener('keydown', (e) => {
+  e.stopPropagation();
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    submitAccountName();
+  }
+});
+accountNameInput?.addEventListener('keyup', (e) => e.stopPropagation());
+refreshAccountUi();
+
+document.getElementById('start-button').addEventListener('click', () => {
+  /*
+   * Entering the arena without a name is refused here rather than at save time.
+   * Failing at the button is instant feedback; failing at the first save is a
+   * mystery an hour into a session.
+   */
+  if (!accounts.active) {
+    if (accountNote) accountNote.textContent = 'Enter a name first — it is where your progress goes.';
+    accountNameInput?.focus();
+    return;
+  }
+  /*
+   * Entering the arena now also enters the arena.
+   *
+   * There used to be a second step: open the duel panel, host a room, read out a
+   * five-character code, and have the other person type it in. That is a LAN-party
+   * ritual, and in practice it meant most sessions were empty. The server keeps one
+   * public room open at all times, so pressing Enter puts you in it — and if the
+   * server is not running, the game still plays solo rather than refusing to start.
+   */
+  startGame({ mode: 'arena' });
+  net.enterPublic(accounts.active.name);
+});
 document.getElementById('train-button').addEventListener('click', () => startGame({ mode: 'training' }));
 document.getElementById('open-tree-button').addEventListener('click', () => {
   audio.ui();
@@ -2333,7 +2572,15 @@ function animate() {
    *
    * The regeneration from the Heal spell is separate and much faster.
    */
-  hud.vitals.restoreMana(14 * dt);
+  /*
+   * Mana comes back at 10.5 per second, down from 14.
+   *
+   * The buff asked for 0.75x. It is applied here rather than by editing the 14
+   * so the original rate stays legible next to the reason it was changed — a
+   * bare 10.5 in a call site is a number nobody can later tell was deliberate.
+   */
+  const MANA_REGEN = 14 * 0.75;
+  hud.vitals.restoreMana(MANA_REGEN * dt);
   hud.vitals.tick(dt);
 
   renderer.render(scene, camera);
@@ -2377,6 +2624,10 @@ window.__mageArena = {
   // running on the player and on any dummy without reading private state.
   playerStatus,
   playerBuffs,
+  accounts,
+  chat,
+  net,
+  progression,
   // Exposed so a probe (or the console) can drive a chant end to end without
   // synthesising a keyboard release event.
   submitChant,

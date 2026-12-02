@@ -52,8 +52,14 @@ export function createDuelUi({ multiplayer, onOpen, onClose, onToast }) {
   for (const b of openers) b.addEventListener('click', () => setOpen(true));
   el('duel-close').addEventListener('click', () => setOpen(false));
 
+  /*
+   * "Enter the arena" is now the only way in, and it needs no code: the server
+   * keeps one public room open. The hidden Join button below still routes through
+   * `join` so an old cached page that submits a code does something sensible
+   * rather than silently doing nothing.
+   */
   el('duel-host').addEventListener('click', () => {
-    multiplayer.host(playerName());
+    multiplayer.enterPublic(playerName());
   });
   el('duel-refresh').addEventListener('click', () => {
     multiplayer.connect();

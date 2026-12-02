@@ -28,33 +28,19 @@ import { groundHeight } from './world.js';
  */
 export const COVER = [
   /*
-   * Positions are chosen to leave the four cardinal lanes clear from the centre
-   * to the arena edge, because the player spawns at (0, 9.5) and walks in from
-   * the south. A wall inside a spawn point is a bug you only find by playing.
+   * The arena floor is deliberately open.
+   *
+   * There used to be sixteen boxes here — inner slices, four tall corner
+   * pillars, outer walls and stubs. Every one of them was a place to get caught
+   * on, and with movement this fast and spells that fly flat, a wall in the
+   * middle of the field mostly meant dying to something you could not see. The
+   * stone circle's pillars at the rim stay (they are part of the arena, not
+   * cover); the field between them is clear.
+   *
+   * The table itself stays because everything downstream — collision, line of
+   * sight, the spell solver — reads it, and an empty table is a perfectly good
+   * map. Putting a wall back is one line.
    */
-  // ---- inner ring: waist-high slices, offset off the cardinal axes ----
-  { x: 8, z: 4.5, w: 6, h: 1.4, d: 0.7, rot: 0.35 },
-  { x: -8, z: -4.5, w: 6, h: 1.4, d: 0.7, rot: 0.35 },
-  { x: -4.5, z: 8, w: 6, h: 1.4, d: 0.7, rot: Math.PI / 2 + 0.2 },
-  { x: 4.5, z: -8, w: 6, h: 1.4, d: 0.7, rot: Math.PI / 2 + 0.2 },
-
-  // ---- four tall pillars at the diagonals: full-height cover ----
-  { x: 14, z: 14, w: 1.9, h: 4.6, d: 1.9, rot: 0.5 },
-  { x: -14, z: 14, w: 1.9, h: 4.6, d: 1.9, rot: -0.5 },
-  { x: 14, z: -14, w: 1.9, h: 4.6, d: 1.9, rot: -0.35 },
-  { x: -14, z: -14, w: 1.9, h: 4.6, d: 1.9, rot: 0.35 },
-
-  // ---- outer ring: long low walls, angled away from the spawn lanes ----
-  { x: 22, z: 7, w: 9, h: 1.2, d: 0.8, rot: 0.95 },
-  { x: -22, z: -7, w: 9, h: 1.2, d: 0.8, rot: 0.95 },
-  { x: -7, z: 22, w: 9, h: 1.2, d: 0.8, rot: -0.12 },
-  { x: 7, z: -22, w: 9, h: 1.2, d: 0.8, rot: -0.12 },
-
-  // ---- a few stubs: one person can hide behind these, two cannot ----
-  { x: 7, z: 16, w: 2.6, h: 2.6, d: 1.1, rot: 0.3 },
-  { x: -7, z: -16, w: 2.6, h: 2.6, d: 1.1, rot: 0.3 },
-  { x: 17, z: -7, w: 2.6, h: 2.0, d: 1.1, rot: -0.7 },
-  { x: -17, z: 7, w: 2.6, h: 2.0, d: 1.1, rot: -0.7 },
 ];
 
 /**
@@ -107,8 +93,8 @@ export const PILLARS = (() => {
  * Rotates the point into each wall's own space, which is cheaper and clearer
  * than building and testing oriented boxes.
  */
-export function blockedAt(x, z, pad = 0) {
-  for (const wall of COVER) {
+export function blockedAt(x, z, pad = 0, walls = COVER) {
+  for (const wall of walls) {
     const dx = x - wall.x;
     const dz = z - wall.z;
     const c = Math.cos(-wall.rot);
@@ -142,7 +128,7 @@ export function blockedAt(x, z, pad = 0) {
  *
  * @returns {{ t, nx, nz, wall } | null} earliest contact, or null if clear
  */
-export function circleCast(x, z, dx, dz, radius) {
+export function circleCast(x, z, dx, dz, radius, walls = COVER) {
   let best = null;
 
   const consider = (t, nx, nz, wall) => {
@@ -151,7 +137,7 @@ export function circleCast(x, z, dx, dz, radius) {
   };
 
   // ---- boxes
-  for (const wall of COVER) {
+  for (const wall of walls) {
     // Work in the wall's local frame: its faces become axis-aligned.
     const c = Math.cos(-wall.rot);
     const s = Math.sin(-wall.rot);
@@ -234,6 +220,51 @@ export function circleCast(x, z, dx, dz, radius) {
 }
 
 /**
+ * The top surface of whatever you are standing over, at a point.
+ *
+ * `groundHeight` only knows terrain. That is why the top of a wall had no
+ * collision: the player's floor probe returned grass height while they stood
+ * *on* a 4.6 m pillar, so the vertical solver immediately pulled them down
+ * through it and out the bottom. Walls were solid from the side and porous from
+ * above.
+ *
+ * Returns the highest solid surface at (x, z) that is at or below `maxY`, so a
+ * player under a floating ledge is not snapped onto it. `feetAt` is the current
+ * foot height and is used as the reach limit.
+ *
+ * @param {number} x
+ * @param {number} z
+ * @param {number} maxY highest surface the caller can stand on
+ * @returns {number} world Y of the floor at this point
+ */
+export function surfaceAt(x, z, maxY = Infinity) {
+  let top = Math.max(0, groundHeight(x, z));
+  if (top > maxY) return top; // the terrain itself is high ground
+
+  for (const wall of COVER) {
+    const c = Math.cos(-wall.rot);
+    const s = Math.sin(-wall.rot);
+    const lx = (x - wall.x) * c - (z - wall.z) * s;
+    const lz = (x - wall.x) * s + (z - wall.z) * c;
+    // Standing on the rim counts as standing on the wall, so the footprint is
+    // not shrunk by the body radius here — the horizontal solver already keeps
+    // the centre inside the top face.
+    if (Math.abs(lx) > wall.w / 2 || Math.abs(lz) > wall.d / 2) continue;
+    const wallTop = groundHeight(wall.x, wall.z) + wall.h;
+    if (wallTop <= maxY && wallTop > top) top = wallTop;
+  }
+
+  for (const pillar of PILLARS) {
+    const reach = Math.max(pillar.radius, pillar.capRadius);
+    if (Math.hypot(x - pillar.x, z - pillar.z) > reach) continue;
+    const pillarTop = groundHeight(pillar.x, pillar.z) + pillar.height;
+    if (pillarTop <= maxY && pillarTop > top) top = pillarTop;
+  }
+
+  return top;
+}
+
+/**
  * Height-aware swept collision.
  *
  * `circleCast` answers "did this move cross stone", which is the right question
@@ -250,7 +281,7 @@ export function circleCast(x, z, dx, dz, radius) {
  *
  * @returns {{ t, nx, nz, wall } | null}
  */
-export function circleCastAt(x, z, dx, dz, radius, feet, height) {
+export function circleCastAt(x, z, dx, dz, radius, feet, height, walls = COVER) {
   const head = feet + height;
   let best = null;
   const consider = (t, nx, nz, wall) => {
@@ -258,9 +289,15 @@ export function circleCastAt(x, z, dx, dz, radius, feet, height) {
     if (!best || t < best.t) best = { t, nx, nz, wall };
   };
 
-  for (const wall of COVER) {
+  for (const wall of walls) {
     const ground = groundHeight(wall.x, wall.z);
-    if (feet >= ground + wall.h) continue; // entirely above the stone
+    /*
+     * `feet` sits exactly on the top when you are standing on a wall, and a bare
+     * `>=` is decided by floating-point noise: the player who had just landed was
+     * pushed sideways off the surface they were standing on. A millimetre of
+     * grace makes "standing on it" unequivocally not "inside it".
+     */
+    if (feet >= ground + wall.h - 0.02) continue; // standing on / above the stone
     if (head <= ground) continue; // entirely under a raised lintel
     const c = Math.cos(-wall.rot);
     const s = Math.sin(-wall.rot);
@@ -298,7 +335,7 @@ export function circleCastAt(x, z, dx, dz, radius, feet, height) {
   for (const pillar of PILLARS) {
     // Pillars run from the ground up, so only their top matters.
     const ground = groundHeight(pillar.x, pillar.z);
-    if (feet >= ground + pillar.height) continue;
+    if (feet >= ground + pillar.height - 0.02) continue;
     const reach = Math.max(pillar.radius, pillar.capRadius) + radius;
     const ox = x - pillar.x;
     const oz = z - pillar.z;
@@ -331,13 +368,14 @@ export function circleCastAt(x, z, dx, dz, radius, feet, height) {
 /**
  * Height-aware push-out, the companion to `circleCastAt`.
  */
-export function depenetrateAt(x, z, radius, feet, height) {
+export function depenetrateAt(x, z, radius, feet, height, walls = COVER) {
   const head = feet + height;
   const solidBox = (wall) => {
     const ground = groundHeight(wall.x, wall.z);
-    return feet < ground + wall.h && head > ground;
+    // Same millimetre of grace as the cast: standing on a wall is not inside it.
+    return feet < ground + wall.h - 0.02 && head > ground;
   };
-  for (const wall of COVER) {
+  for (const wall of walls) {
     if (!solidBox(wall)) continue;
     const c = Math.cos(-wall.rot);
     const s = Math.sin(-wall.rot);
@@ -360,7 +398,7 @@ export function depenetrateAt(x, z, radius, feet, height) {
   }
   for (const pillar of PILLARS) {
     const ground = groundHeight(pillar.x, pillar.z);
-    if (feet >= ground + pillar.height) continue;
+    if (feet >= ground + pillar.height - 0.02) continue;
     const reach = Math.max(pillar.radius, pillar.capRadius) + radius;
     const dx = x - pillar.x;
     const dz = z - pillar.z;
@@ -386,9 +424,9 @@ export function depenetrateAt(x, z, radius, feet, height) {
  *
  * @returns {{x, z}} a corrected position, or the input if nothing overlapped
  */
-export function depenetrate(x, z, radius) {
+export function depenetrate(x, z, radius, walls = COVER) {
   let ca = PILLARS[0];
-  for (const wall of COVER) {
+  for (const wall of walls) {
     const c = Math.cos(-wall.rot);
     const s = Math.sin(-wall.rot);
     const lx = (x - wall.x) * c - (z - wall.z) * s;
@@ -434,7 +472,7 @@ export function depenetrate(x, z, radius) {
  * this a handful of arithmetic per projectile per frame, which matters when an
  * ultimate has thirty bolts in the air.
  */
-export function segmentHit(from, to, step = 0.25) {
+export function segmentHit(from, to, step = 0.25, walls = COVER) {
   const dx = to.x - from.x;
   const dz = to.z - from.z;
   const dist = Math.hypot(dx, dz);
@@ -442,15 +480,15 @@ export function segmentHit(from, to, step = 0.25) {
   const steps = Math.max(1, Math.ceil(dist / step));
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
-    const wall = blockedAt(from.x + dx * t, from.z + dz * t);
+    const wall = blockedAt(from.x + dx * t, from.z + dz * t, 0, walls);
     if (wall) return { wall, t };
   }
   return null;
 }
 
 /** Is a point clear of cover at the given height? Used for spawns and shots. */
-export function blockedAtHeight(x, y, z) {
-  const wall = blockedAt(x, z);
+export function blockedAtHeight(x, y, z, walls = COVER) {
+  const wall = blockedAt(x, z, 0, walls);
   if (!wall) return null;
   const ground = groundHeight(wall.x, wall.z);
   /*
@@ -548,6 +586,7 @@ export function createCover(scene) {
     circleCastAt,
     depenetrate,
     depenetrateAt,
+    surfaceAt,
     /** The pillar colliders, for anything that needs to draw or debug them. */
     pillars: PILLARS,
   };

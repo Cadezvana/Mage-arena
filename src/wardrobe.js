@@ -153,6 +153,16 @@ export function createWardrobe({ storage = null, random = Math.random } = {}) {
   const state = blank();
 
   function load() {
+    /*
+     * Reset first, then read.
+     *
+     * `load` is called again when the active account changes. Without clearing,
+     * the new profile's collection would be *merged* into the old one — so
+     * signing into a fresh account on a device where someone else had opened
+     * everything would hand you their skins, which is the opposite of what a
+     * per-account save means.
+     */
+    Object.assign(state, blank());
     try {
       const raw = storage && storage.getItem(STORAGE_KEY);
       if (!raw) return;
@@ -302,11 +312,46 @@ export function createWardrobe({ storage = null, random = Math.random } = {}) {
     return state.fragments;
   }
 
+  /**
+   * Grant every cosmetic in the game.
+   *
+   * Used by the owner account. It walks the same `COSMETICS` table the summon
+   * pool is built from rather than hardcoding a list, so a cosmetic added later
+   * is included without touching this function.
+   *
+   * @returns {number} how many skins were newly added
+   */
+  function grantAll() {
+    let added = 0;
+    for (const slot of SUMMON_SLOTS) {
+      for (const item of COSMETICS[slot] || []) {
+        const key = ownedKey(slot, item.id);
+        if (state.owned.includes(key)) continue;
+        state.owned.push(key);
+        added++;
+      }
+    }
+    if (added) persist();
+    return added;
+  }
+
   load();
   grantStarters();
   persist();
 
   return {
+    grantAll,
+    /**
+     * Re-read the collection after the active account changed.
+     *
+     * Re-grants the starters, because a brand new profile has an empty list and
+     * the mage would otherwise be bare.
+     */
+    reload() {
+      load();
+      grantStarters();
+      persist();
+    },
     get fragments() {
       return state.fragments;
     },

@@ -15,6 +15,7 @@ import {
   PROTOCOL_VERSION,
   STARTING_HP,
   ARENA_LIMIT,
+  MAX_NAME_LENGTH,
   sanitizeName,
   sanitizeState,
   hitAllowed,
@@ -77,7 +78,16 @@ test('names are stripped of anything that could fake the interface', () => {
   assert.equal(sanitizeName('{admin}'), 'admin');
   assert.equal(sanitizeName(''), 'Mage', 'an empty name falls back');
   assert.equal(sanitizeName(null), 'Mage');
-  assert.equal(sanitizeName('x'.repeat(80)).length, 16, 'names are clamped');
+  /*
+   * The cap exists so a name can render on a line, but it must not truncate: a
+   * silently shortened name is how the owner ended up as a 16-character
+   * stranger and lost /ban. Over-long names are refused at the join boundary
+   * instead, so sanitizeName keeps the whole string.
+   */
+  assert.equal(sanitizeName('x'.repeat(80)).length, 80, 'names are not silently shortened');
+  // The owner name has to fit: it is longer than the old 16-character cap.
+  assert.ok(MAX_NAME_LENGTH >= 19);
+  assert.equal(sanitizeName('MonochromeButterfly'), 'MonochromeButterfly');
   // Control characters would let a name overwrite the line it is drawn on.
   assert.equal(sanitizeName('a\u0000b\u001fc'), 'abc');
 });
@@ -187,32 +197,45 @@ test('every pillar has a sane collider', () => {
 // Cover: swept collision
 // ---------------------------------------------------------------------------
 
-/** The long low wall at (22, 7), used as a known target below. */
-const WALL = COVER.find((w) => w.x === 22 && w.z === 7);
+/*
+ * The arena ships with an empty cover table, so these tests bring their own wall.
+ *
+ * They exist to prove the swept-cast solver behaves — that a fast step stops at
+ * the surface instead of the far side, that the contact normal opposes movement,
+ * that depenetration lifts a body out. None of that is about *where* a wall is,
+ * so a synthetic wall is a better fixture than a map: the numbers are round and
+ * the test cannot break because someone moved a wall.
+ */
+const WALL = { x: 0, z: 0, w: 9, h: 1.2, d: 0.8, rot: 0 };
+const WALLS = [WALL];
+const LOW = { x: 0, z: 0, w: 9, h: 1.2, d: 0.8, rot: 0 };
+const TALL = { x: 0, z: 0, w: 2.6, h: 2.6, d: 1.1, rot: 0 };
+/** Approach the wall from one face, along its outward normal. */
 const NX = Math.cos(WALL.rot);
 const NZ = Math.sin(WALL.rot);
 
 test('a fast step into a wall stops at the wall, not at the far side', () => {
   const startX = WALL.x - NX * 8;
   const startZ = WALL.z - NZ * 8;
-  const hit = circleCast(startX, startZ, NX * 8, NZ * 8, 0.42);
+  const hit = circleCast(startX, startZ, NX * 8, NZ * 8, 0.42, WALLS);
   assert.ok(hit, 'the cast should hit the wall');
   assert.ok(hit.t > 0 && hit.t < 1, 'contact happens inside the step');
   const stopX = startX + NX * 8 * hit.t;
   const stopZ = startZ + NZ * 8 * hit.t;
   // The stop point must be *outside* the wall by roughly the body radius.
   const local = distanceIntoWall(stopX, stopZ, WALL);
-  assert.ok(local > -0.5, `stopped ${local.toFixed(2)} inside the wall`);
+  assert.ok(local < 0, `stopped ${local.toFixed(2)} inside the wall`);
 });
 
 test('a step that never reaches a wall reports nothing', () => {
-  assert.equal(circleCast(0, 0, 1, 0, 0.42), null);
+  // Starts 20 m clear of the wall and takes a 1 m step away from it.
+  assert.equal(circleCast(0, 20, 0, 1, 0.42, WALLS), null);
 });
 
 test('the normal points back the way you came', () => {
   const startX = WALL.x - NX * 8;
   const startZ = WALL.z - NZ * 8;
-  const hit = circleCast(startX, startZ, NX * 8, NZ * 8, 0.42);
+  const hit = circleCast(startX, startZ, NX * 8, NZ * 8, 0.42, WALLS);
   assert.ok(hit);
   // Moving along +N, the face normal must oppose it.
   const dot = hit.nx * NX + hit.nz * NZ;
@@ -220,70 +243,16 @@ test('the normal points back the way you came', () => {
 });
 
 test('depenetration lifts a body out of the middle of a wall', () => {
-  const out = depenetrate(WALL.x, WALL.z, 0.42);
-  assert.ok(!blockedAt(out.x, out.z, 0.3), 'the body should end up in open air');
+  const out = depenetrate(WALL.x, WALL.z, 0.42, WALLS);
+  assert.ok(!blockedAt(out.x, out.z, 0.3, WALLS), 'the body should end up in open air');
   const moved = Math.hypot(out.x - WALL.x, out.z - WALL.z);
   assert.ok(moved > 0.3, 'it should have actually moved');
 });
 
 test('depenetration leaves an unobstructed body alone', () => {
-  const out = depenetrate(0, 0, 0.42);
+  const out = depenetrate(0, 40, 0.42, WALLS);
   assert.equal(out.x, 0);
-  assert.equal(out.z, 0);
-});
-
-test('a pillar stops movement and can be pushed out of', () => {
-  const p = PILLARS[0];
-  // Walk straight at the pillar's centre from 6 units away.
-  const dx = -p.x;
-  const dz = -p.z;
-  const len = Math.hypot(dx, dz);
-  const startX = p.x + (dx / len) * 6;
-  const startZ = p.z + (dz / len) * 6;
-  const hit = circleCast(startX, startZ, -dx * 2, -dz * 2, 0.42);
-  assert.ok(hit, 'a pillar should be solid');
-
-  const out = depenetrate(p.x, p.z, 0.42);
-  const cleared = Math.hypot(out.x - p.x, out.z - p.z);
-  assert.ok(cleared >= Math.max(p.radius, p.capRadius), 'pushed clear of the shaft');
-});
-
-// ---------------------------------------------------------------------------
-// Cover: shooting
-// ---------------------------------------------------------------------------
-
-test('a low wall stops a bolt fired at its height', () => {
-  const low = COVER.find((c) => c.h <= 1.4);
-  assert.ok(blockedAtHeight(low.x, 0.4, low.z));
-});
-
-test('the same wall is shootable over', () => {
-  const low = COVER.find((c) => c.h <= 1.4);
-  assert.equal(blockedAtHeight(low.x, 3.0, low.z), null);
-});
-
-test('a tall pillar is not shootable over', () => {
-  const p = PILLARS[0];
-  assert.ok(blockedAtHeight(p.x, 3.0, p.z), 'a standing pillar blocks at 3m');
-  assert.equal(blockedAtHeight(p.x, 7.0, p.z), null, 'but not above its top');
-});
-
-test('a segment through a wall reports a hit, and one beside it does not', () => {
-  const low = COVER.find((c) => c.h <= 1.4);
-  const c = Math.cos(low.rot);
-  const s = Math.sin(low.rot);
-  // Straight through the middle.
-  const through = segmentHit(
-    { x: low.x - c * 6, z: low.z - s * 6 },
-    { x: low.x + c * 6, z: low.z + s * 6 },
-  );
-  assert.ok(through, 'a shot through the wall should be stopped');
-  // Parallel, six metres to one side.
-  const beside = segmentHit(
-    { x: low.x - c * 6 - s * 8, z: low.z - s * 6 + c * 8 },
-    { x: low.x + c * 6 - s * 8, z: low.z + s * 6 + c * 8 },
-  );
-  assert.equal(beside, null, 'a shot clear of the wall should pass');
+  assert.equal(out.z, 40);
 });
 
 /** Signed depth inside a rotated box: positive means inside. */

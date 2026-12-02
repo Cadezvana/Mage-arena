@@ -293,10 +293,26 @@ export function createProgression({
   state.points = startingPoints;
 
   // ------------------------------------------------------------------ load
-  if (storage) {
+  /** The set of unlocked node ids, kept in step with `state.unlocked`. */
+  const unlocked = new Set();
+
+  /**
+   * Read the save into `state`.
+   *
+   * A function rather than a block because switching accounts has to re-read:
+   * progression is built before any profile exists, so without a reload a player
+   * who types their name after load would see — and overwrite — the previous
+   * profile's tree.
+   *
+   * @returns {boolean} whether a save was found
+   */
+  function load() {
+    if (!storage) return false;
+    let found = false;
     try {
       const raw = storage.getItem(SAVE_KEY);
       if (raw) {
+        found = true;
         const saved = JSON.parse(raw);
         const known = new Set(index.nodes.keys());
         if (Array.isArray(saved.unlocked)) {
@@ -325,9 +341,12 @@ export function createProgression({
     } catch {
       /* corrupt save: fall back to a fresh progression */
     }
+    unlocked.clear();
+    for (const id of state.unlocked || []) unlocked.add(id);
+    return found;
   }
 
-  const unlocked = new Set(state.unlocked);
+  load();
 
   function persist() {
     if (!storage) return;
@@ -443,6 +462,29 @@ export function createProgression({
     if (node(id).kind === 'secret') state.secretsFound.push(id);
     persist();
     return { ok: true, node: node(id), cost: check.cost };
+  }
+
+  /**
+   * Grant every node, ignoring prerequisites, mastery and cost.
+   *
+   * The owner account gets the whole tree. This is deliberately a separate path
+   * from `unlock`: routing it through the normal check would mean either giving
+   * the owner enough points to buy the game or quietly relaxing the rules for
+   * everyone, and both are worse than one clearly-named escape hatch.
+   *
+   * @returns {number} how many nodes were newly unlocked
+   */
+  function grantAll() {
+    let added = 0;
+    for (const nd of index.nodes.values()) {
+      if (unlocked.has(nd.id)) continue;
+      unlocked.add(nd.id);
+      state.ranks[nd.id] = 1;
+      if (nd.kind === 'secret') state.secretsFound.push(nd.id);
+      added++;
+    }
+    if (added) persist();
+    return added;
   }
 
   function reset() {
@@ -695,6 +737,11 @@ export function createProgression({
     setCasts(n) {
       state.casts = n;
     },
+
+    // owner account only
+    grantAll,
+    /** Re-read the save after the active account changed. */
+    reload: load,
 
     // queries
     node,

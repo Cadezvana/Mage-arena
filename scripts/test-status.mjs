@@ -331,28 +331,39 @@ test('a debuff and a buff of the same shape compose rather than cancel', () => {
 /** Where a wall's outward face normal points, in world space. */
 const normalOf = (wall) => [-Math.sin(wall.rot), Math.cos(wall.rot)];
 
+/*
+ * The shipped arena has no cover walls any more, so these tests supply their own.
+ *
+ * They are testing the *solver*, not the map: swept collision, height-aware
+ * blocking, and depenetration all still have to work, because a map with walls in
+ * it is one line away. Every cast below takes an explicit wall list, which is the
+ * same argument a real map would pass.
+ */
+const TEST_WALL = { x: 0, z: 0, w: 6, h: 1.4, d: 0.7, rot: 0 };
+const TEST_TALL = { x: 0, z: 0, w: 2.6, h: 2.6, d: 1.1, rot: 0 };
+
 test('a wall stops you at ground level', () => {
-  const wall = COVER[0];
+  const wall = TEST_WALL;
   const [nx, nz] = normalOf(wall);
   const start = { x: wall.x + nx * (wall.d / 2 + 3), z: wall.z + nz * (wall.d / 2 + 3) };
-  const hit = circleCastAt(start.x, start.z, -nx * 6, -nz * 6, 0.42, 0, 1.7);
+  const hit = circleCastAt(start.x, start.z, -nx * 6, -nz * 6, 0.42, 0, 1.7, [wall]);
   assert.ok(hit, 'a 6 m walk into a wall must hit it');
   assert.ok(hit.t > 0 && hit.t < 1, 'and hit it partway along');
 });
 
 test('the same wall can be jumped over, because it is only 1.4 m tall', () => {
   /*
-   * The player's jump apex is 1.42 m at JUMP_SPEED 7.2. Their feet are above the
-   * top of a 1.4 m wall near the apex, so a height-blind cast blocked a move the
-   * player could physically make — the arena's cover looked solid from above.
+   * A height-blind cast blocked a move the player could physically make, so the
+   * arena's low cover looked solid from above. The cast has to know how tall the
+   * wall is and how high the feet are.
    */
-  const wall = COVER.find((w) => w.h <= 1.4);
+  const wall = TEST_WALL;
   const [nx, nz] = normalOf(wall);
   const start = { x: wall.x + nx * (wall.d / 2 + 0.6), z: wall.z + nz * (wall.d / 2 + 0.6) };
   const end = { x: wall.x - nx * 0.6, z: wall.z - nz * 0.6 };
-  const ground = circleCastAt(start.x, start.z, end.x - start.x, end.z - start.z, 0.42, 0, 1.7);
+  const ground = circleCastAt(start.x, start.z, end.x - start.x, end.z - start.z, 0.42, 0, 1.7, [wall]);
   assert.ok(ground, 'walking into it is blocked');
-  const airborne = circleCastAt(start.x, start.z, end.x - start.x, end.z - start.z, 0.42, 1.5, 1.7);
+  const airborne = circleCastAt(start.x, start.z, end.x - start.x, end.z - start.z, 0.42, 1.5, 1.7, [wall]);
   assert.equal(airborne, null, 'clearing its top means passing over it');
 });
 
@@ -364,14 +375,11 @@ test('the tall pillars stay solid even at the top of a jump', () => {
 });
 
 test('a jump does not let you through a 2.6 m stub', () => {
-  const tall = COVER.filter((w) => w.h >= 2.0);
-  assert.ok(tall.length > 0, 'the layout has something taller than a jump');
-  for (const wall of tall) {
-    const [nx, nz] = normalOf(wall);
-    const start = { x: wall.x + nx * (wall.d / 2 + 3), z: wall.z + nz * (wall.d / 2 + 3) };
-    const hit = circleCastAt(start.x, start.z, -nx * 6, -nz * 6, 0.42, 1.4, 1.7);
-    assert.ok(hit, `a ${wall.h} m wall must block an airborne body`);
-  }
+  const wall = TEST_TALL;
+  const [nx, nz] = normalOf(wall);
+  const start = { x: wall.x + nx * (wall.d / 2 + 3), z: wall.z + nz * (wall.d / 2 + 3) };
+  const hit = circleCastAt(start.x, start.z, -nx * 6, -nz * 6, 0.42, 1.4, 1.7, [wall]);
+  assert.ok(hit, `a ${wall.h} m wall must block an airborne body`);
 });
 
 test('nothing in the cover layout can be tunnelled at sprint speed', () => {
@@ -380,10 +388,10 @@ test('nothing in the cover layout can be tunnelled at sprint speed', () => {
    * make it far larger. Swept collision is the whole defence, so this drives a
    * deliberately absurd 1.2 m step straight at every wall and expects a hit.
    */
-  for (const wall of COVER) {
+  for (const wall of [TEST_WALL, TEST_TALL]) {
     const [nx, nz] = normalOf(wall);
     const start = { x: wall.x + nx * (wall.d / 2 + 1.2), z: wall.z + nz * (wall.d / 2 + 1.2) };
-    const hit = circleCastAt(start.x, start.z, -nx * 1.2, -nz * 1.2, 0.42, 0, 1.7);
+    const hit = circleCastAt(start.x, start.z, -nx * 1.2, -nz * 1.2, 0.42, 0, 1.7, [wall]);
     assert.ok(hit, `a ${wall.w}×${wall.d} wall was tunnelled`);
   }
 });
@@ -391,13 +399,13 @@ test('nothing in the cover layout can be tunnelled at sprint speed', () => {
 test('the height-aware cast agrees with the ground-plane cast at floor level', () => {
   // Guards against the two drifting apart: standing still, they must give the
   // same answer for every wall, or the visual and the physics disagree.
-  for (const wall of COVER) {
+  for (const wall of [TEST_WALL, TEST_TALL]) {
     const [nx, nz] = normalOf(wall);
     const start = { x: wall.x + nx * (wall.d / 2 + 2.5), z: wall.z + nz * (wall.d / 2 + 2.5) };
     const dx = -nx * 5;
     const dz = -nz * 5;
-    const plain = circleCast(start.x, start.z, dx, dz, 0.42);
-    const at = circleCastAt(start.x, start.z, dx, dz, 0.42, 0, 1.7);
+    const plain = circleCast(start.x, start.z, dx, dz, 0.42, [wall]);
+    const at = circleCastAt(start.x, start.z, dx, dz, 0.42, 0, 1.7, [wall]);
     assert.equal(Boolean(at), Boolean(plain), `disagreement on ${wall.w}×${wall.d}`);
   }
 });
@@ -408,21 +416,21 @@ test('you cannot be pushed out of a wall you are standing above', () => {
    * even when their feet were at jumping height and they were legitimately over
    * it. The height-aware version must leave them alone.
    */
-  const wall = COVER.find((w) => w.h <= 1.4);
+  const wall = TEST_WALL;
   const inside = { x: wall.x, z: wall.z };
-  const onGround = depenetrateAt(inside.x, inside.z, 0.42, 0, 1.7);
+  const onGround = depenetrateAt(inside.x, inside.z, 0.42, 0, 1.7, [wall]);
   assert.ok(
     Math.hypot(onGround.x - inside.x, onGround.z - inside.z) > 0.1,
     'standing in the wall gets you pushed out',
   );
-  const above = depenetrateAt(inside.x, inside.z, 0.42, 1.6, 1.7);
+  const above = depenetrateAt(inside.x, inside.z, 0.42, 1.6, 1.7, [wall]);
   assert.deepEqual(above, inside, 'but flying over it does not');
 });
 
 test('the old ground-plane helpers still exist and still work', () => {
   // Other callers (spawns, shots) use these, so the new pair is additive.
-  const wall = COVER[0];
-  assert.ok(blockedAt(wall.x, wall.z), 'a wall is still solid at its centre');
-  const fixed = depenetrate(wall.x, wall.z, 0.42);
+  const wall = TEST_WALL;
+  assert.ok(blockedAt(wall.x, wall.z, 0, [wall]), 'a wall is still solid at its centre');
+  const fixed = depenetrate(wall.x, wall.z, 0.42, [wall]);
   assert.ok(Math.hypot(fixed.x - wall.x, fixed.z - wall.z) > 0.1, 'and pushes out');
 });

@@ -1585,19 +1585,45 @@ test('the spawn point is never inside a wall', () => {
   assert.equal(blockedAt(0, 0, 0.42), null, 'the middle of the arena stays open');
 });
 
-test('a wall stops a shot but a low wall can be shot over', () => {
-  const pillar = COVER.find((c) => c.h > 4);
-  assert.ok(pillar, 'there is at least one tall piece');
-  assert.ok(blockedAtHeight(pillar.x, 1.5, pillar.z), 'chest height is blocked by a pillar');
-
-  const low = COVER.find((c) => c.h <= 1.2);
-  assert.ok(low, 'there is at least one low piece');
-  assert.equal(blockedAtHeight(low.x, 1.7, low.z), null, 'a bolt sails over a low wall');
+test('the arena floor ships with no cover walls', () => {
+  /*
+   * The field was cleared on purpose: sixteen boxes in the middle of a fast,
+   * flat-firing arena meant dying to something you could not see past. This test
+   * pins that decision so a stray wall cannot reappear unnoticed.
+   */
+  assert.equal(COVER.length, 0, 'COVER is empty — the arena is open');
 });
 
-test('a shot across the arena meets the cover in its path', () => {
-  const hit = segmentHit({ x: 0, z: 0 }, { x: 14, z: 14 });
-  assert.ok(hit, 'the diagonal crosses the pillar');
+test('with no cover, nothing blocks a shot and line of sight is clear', () => {
+  /*
+   * The collision code is still live and still tested — against a synthetic wall
+   * below — but on the shipped map every ray must be free. If this fails, a wall
+   * came back.
+   */
+  assert.equal(blockedAtHeight(0, 1.5, 0), null);
+  assert.equal(segmentHit({ x: 0, z: 0 }, { x: 14, z: 14 }), null, 'the old corner pillar is gone');
+  assert.equal(segmentHit({ x: -25, z: 0 }, { x: 25, z: 0 }), null, 'a full-width shot crosses clean');
+});
+
+test('the wall solver still stops a bolt when a wall is put in its path', () => {
+  /*
+   * Proves the empty map did not quietly disable collision. The solver reads the
+   * table, so a single synthetic wall is enough to exercise the same path a
+   * restored map would.
+   */
+  // Spans x −2..2, z −0.5..0.5. The "through" ray crosses it; the "beside" ray
+  // runs along z = 6, which is more than a metre clear of it.
+  const wall = { x: 0, z: 0, w: 4, h: 3, d: 1, rot: 0 };
+  const WALLS = [wall];
+  assert.ok(
+    segmentHit({ x: 0, z: -8 }, { x: 0, z: 8 }, 0.25, WALLS),
+    'a bolt fired through the middle of a wall is stopped',
+  );
+  assert.equal(
+    segmentHit({ x: -8, z: 6 }, { x: 8, z: 6 }, 0.25, WALLS),
+    null,
+    'and one skimming beside it is not',
+  );
 });
 
 // ---------------------------------------------------------------------------

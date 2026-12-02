@@ -237,6 +237,28 @@
 
         <!-- ============================ TOASTS ============================= -->
         <div id="toasts"></div>
+
+        <!--
+          Public chat. Opens with "/" and sits bottom-left, where a chat log
+          belongs: out of the way of the crosshair and the spell belt, but in the
+          place your eye already goes when you are not aiming.
+        -->
+        <aside id="chat-panel" aria-hidden="true" aria-label="Chat">
+          <ul id="chat-log"></ul>
+          <div id="chat-compose" class="hidden">
+            <span class="chat-prompt">/</span>
+            <input
+              id="chat-input"
+              type="text"
+              maxlength="200"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="say something, or /help"
+              aria-label="Chat message"
+            />
+          </div>
+          <p id="chat-hint" class="chat-hint">press / to talk</p>
+        </aside>
         <div id="damage-layer"></div>
 
 
@@ -265,6 +287,34 @@
                       and it is bound to your belt and put straight into your hand, ready to
                       fire on the next click. Name nothing real and the words are lost.
                     </p>
+
+                    <!--
+                      The account gate. Saves are per-profile and bound to this
+                      device, so the name has to be given before anything is
+                      loaded or written — otherwise the first save lands in a
+                      shared key and every later profile inherits it.
+                    -->
+                    <div id="account-gate" class="account-gate">
+                      <label class="acct-label" for="account-name">Who is playing?</label>
+                      <div class="acct-row">
+                        <input
+                          id="account-name"
+                          class="acct-input"
+                          type="text"
+                          maxlength="24"
+                          autocomplete="off"
+                          spellcheck="false"
+                          placeholder="your name"
+                          aria-label="Account name"
+                        />
+                        <button id="account-go" class="acct-button">Continue</button>
+                      </div>
+                      <p id="account-note" class="acct-note">
+                        Your progress is saved on this device under your name.
+                      </p>
+                    </div>
+
+                    <p id="account-current" class="acct-current hidden"></p>
 
                     <div class="tp-actions">
                       <button id="start-button" class="cast-button">ENTER THE ARENA</button>
@@ -502,30 +552,28 @@
                       <h3>Your name</h3>
                       <label class="duel-field">
                         <span>Seen by the other mage</span>
-                        <input id="duel-name" type="text" maxlength="16" autocomplete="off" spellcheck="false" placeholder="Mage" />
+                        <input id="duel-name" type="text" maxlength="24" autocomplete="off" spellcheck="false" placeholder="Mage" />
                       </label>
                     </section>
 
                     <section class="set-group" id="duel-connect-group">
-                      <h3>Connect</h3>
+                      <h3>The arena</h3>
                       <p class="setting-note" id="duel-status">Not connected.</p>
                       <div class="duel-row">
-                        <button type="button" id="duel-host" class="cast-button">Host a duel</button>
+                        <button type="button" id="duel-host" class="cast-button">Enter the arena</button>
                         <button type="button" id="duel-refresh" class="quiet-button">Reconnect</button>
                       </div>
                       <p class="setting-note">
-                        Both players need the game open from the room server's
-                        address — the one it prints when you run
-                        <b>npm run server</b>.
+                        There is one arena and it is always open. Pressing
+                        <b>Enter the arena</b> on the title screen puts you in it —
+                        everyone connected to this server shares it.
                       </p>
                     </section>
 
-                    <section class="set-group" id="duel-join-group">
-                      <h3>Join a duel</h3>
-                      <label class="duel-field">
-                        <span>Room code</span>
-                        <input id="duel-code" type="text" maxlength="5" autocomplete="off" spellcheck="false" placeholder="ABC12" class="duel-code" />
-                      </label>
+                    <!-- Kept hidden: the code box and Join button are gone, but the
+                         elements the duel UI reads must still exist. -->
+                    <section class="set-group" id="duel-join-group" hidden>
+                      <input id="duel-code" type="text" maxlength="5" value="ARENA" class="duel-code" />
                       <button type="button" id="duel-join" class="cast-button">Join</button>
                     </section>
 

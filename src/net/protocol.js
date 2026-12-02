@@ -39,12 +39,15 @@ export const MSG = {
   HELLO: 'hello',
   CREATE: 'create',
   JOIN: 'join',
+  PUBLIC: 'public', // "put me in the one open arena" — no code, no host
   LEAVE: 'leave',
   STATE: 'state', // position + facing, ~15/s
   CAST: 'cast', // "I fired this, draw it" — see NOTE on casts
   HIT: 'hit', // "my spell reached player X"
   READY: 'ready',
   PING: 'ping',
+  CHAT: 'chat', // a message, or a /command parsed server-side
+  ADMIN: 'admin', // "I claim to be the admin" — the server verifies the name
 
   // server → client
   WELCOME: 'welcome',
@@ -55,6 +58,8 @@ export const MSG = {
   ROUND: 'round', // round state machine
   ERROR: 'error',
   PONG: 'pong',
+  MESSAGE: 'message', // chat line, broadcast to the room
+  KICKED: 'kicked', // you were removed, and why
   PEER_LEFT: 'peerleft',
 };
 
@@ -128,14 +133,16 @@ export function isRoomCode(s) {
  * control characters and punctuation that could be used to fake a UI element,
  * and clamps the length. Emoji are deliberately kept — people type them.
  */
+/** One name length everywhere: accounts, chat commands and the wire. */
+export const MAX_NAME_LENGTH = 24;
+
 export function sanitizeName(raw, fallback = 'Mage') {
   if (typeof raw !== 'string') return fallback;
   const stripped = raw
     // eslint-disable-next-line no-control-regex
     .replace(/[\u0000-\u001f\u007f]/g, '')
     .replace(/[<>{}[\]\\|]/g, '')
-    .trim()
-    .slice(0, 16);
+    .trim();
   return stripped || fallback;
 }
 
