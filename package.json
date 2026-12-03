@@ -1,0 +1,37 @@
+{
+  "name": "mage-arena",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "A first-person chant-and-cast mage arena game.",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 5173",
+    "build": "vite build",
+    "preview": "vite preview --host 0.0.0.0 --port 4173",
+    "test:magic": "node scripts/test-magic.mjs",
+    "test:status": "node scripts/test-status.mjs",
+    "test:skills": "node scripts/test-skills.mjs",
+    "test": "npm run test:magic && npm run test:chant && npm run test:skills && npm run test:status && npm run test:net && npm run test:accounts && npm run test:ancients && npm run test:collision && npm run test:cover && npm run test:reconnect && npm run test:server",
+    "docs": "node scripts/build-codex.mjs",
+    "server": "node server/room-server.mjs",
+    "server:build": "npm run build && node server/room-server.mjs",
+    "test:net": "node scripts/test-net.mjs",
+    "test:accounts": "node scripts/test-accounts.mjs",
+    "test:chant": "node scripts/test-chant.mjs",
+    "test:ancients": "node scripts/test-ancients.mjs",
+    "test:cover": "node scripts/test-cover.mjs",
+    "test:server": "node scripts/test-server.mjs",
+    "test:collision": "node scripts/test-collision.mjs",
+    "test:reconnect": "node scripts/test-reconnect.mjs"
+  },
+  "dependencies": {
+    "@fontsource/cinzel": "^5.3.0",
+    "@fontsource/inter": "^5.3.0",
+    "@fontsource/jetbrains-mono": "^5.3.0",
+    "three": "^0.187.0",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "vite": "^7.0.0"
+  }
+}

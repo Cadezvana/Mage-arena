@@ -1,0 +1,95 @@
+# Render.com blueprint for MAGE ARENA.
+#
+# The game is a static bundle *plus* a WebSocket room server, and the room server
+# already serves both on one port (see server/room-server.mjs). That is the whole
+# reason this is a Web Service rather than a Static Site: a Static Site would
+# serve the HTML but there would be nowhere for /ws to land, so every duel would
+# sit in "connecting" forever.
+#
+# To deploy: push this file, then in Render choose
+#   New → Blueprint → pick this repo
+# and Render reads everything below. The alternative — New → Web Service and
+# typing the same fields by hand — is documented at the bottom.
+
+services:
+  - type: web
+    name: mage-arena
+    runtime: node
+    plan: free
+    region: ohio
+    # NOT `main`.
+    #
+    # `main` in this repository holds a single README.md and nothing else — no
+    # package.json, no source. A blueprint deploy against it checks out an empty
+    # tree, and the build fails looking for a `package.json` that was never
+    # there. All of the game lives on the development branch below.
+    #
+    # Change this to `main` only after that branch has actually been merged into
+    # it. Until then a deploy from `main` cannot succeed no matter how right the
+    # build command is.
+    branch: arena/db48b8dc-mage-arena
+    # `npm install`, not `npm ci`.
+    #
+    # `npm ci` refuses to run without a package-lock.json in the repository, and
+    # the first deploy failed with exactly that (`EUSAGE`). The lockfile is
+    # tracked on the development branches but was never on `main`, so any deploy
+    # built from `main` — which is Render's default — had nothing to install
+    # reproducibly from.
+    #
+    # `npm install` generates the resolution when no lockfile is present and
+    # honours it when one is, so this command works on every branch instead of
+    # only the ones that happen to carry the file.
+    #
+    # `--include=dev` is load-bearing and is the second thing that broke. Vite is
+    # a **devDependency**, and `NODE_ENV=production` makes npm skip
+    # devDependencies entirely — so on a host that sets NODE_ENV (Render does,
+    # via the env var below) `npm install` succeeds, installs five packages, and
+    # leaves no `vite` binary at all. `npm run build` then exits 127 with
+    # "vite: not found", the build step is marked failed, no `dist/` is produced,
+    # and the deployed server answers every request with its own
+    # "No build found. Run: npm run build" — which reads like a code problem
+    # rather than a missing dev dependency.
+    #
+    # `--include=dev` installs them regardless of NODE_ENV. It does not change
+    # the runtime image: Render builds and runs in the same container, but
+    # `NODE_ENV=production` still governs what the *server* does at boot.
+    buildCommand: npm install --no-audit --no-fund --include=dev && npm run build
+    startCommand: npm run server
+    healthCheckPath: /healthz
+    # Render assigns PORT itself and the server reads it (`process.env.PORT`), so
+    # there is nothing to configure for the port. HOST defaults to 0.0.0.0, which
+    # is what Render needs to route traffic in.
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      # NODE_ENV=production is what lets the server skip dev-only work at boot.
+      # It is *why* the build command needs `--include=dev`: the same variable is
+      # visible to the install step, where it would otherwise suppress Vite.
+      - key: NODE_ENV
+        value: production
+
+# ---------------------------------------------------------------------------
+# Doing it by hand instead (New → Web Service)
+# ---------------------------------------------------------------------------
+#
+#   Repository        Cadezvana/Mage-arena
+#   Branch            arena/db48b8dc-mage-arena   (NOT main — main is README-only)
+#   Runtime           Node
+#   Build Command     npm install --no-audit --no-fund --include=dev && npm run build
+#   Start Command     npm run server
+#   Health Check      /healthz
+#   Instance Type     Free
+#
+# Notes that are easy to get wrong:
+#
+#   - **Do not** set the start command to `npm run preview` or `vite`. Those serve
+#     the static bundle and nothing else; the duel socket lives on the same port
+#     and only `server/room-server.mjs` speaks both protocols.
+#   - **Do not** set a PORT env var. Render injects one and the server reads it.
+#     Setting it manually pins the app to a port Render is not routing to.
+#   - The free instance sleeps after 15 minutes idle and cold-starts in about
+#     30–50 seconds. An open duel connection keeps it awake; a player arriving
+#     to a sleeping instance will see the loading screen for a moment.
+#   - WebSockets work on Render's free tier over wss:// automatically because the
+#     site is HTTPS. `src/net/client.js` already picks `wss:` when the page is
+#     https, so no configuration is needed there either.
