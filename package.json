@@ -11,7 +11,7 @@
     "test:magic": "node scripts/test-magic.mjs",
     "test:status": "node scripts/test-status.mjs",
     "test:skills": "node scripts/test-skills.mjs",
-    "test": "npm run test:magic && npm run test:chant && npm run test:skills && npm run test:status && npm run test:net && npm run test:accounts && npm run test:ancients && npm run test:collision && npm run test:cover && npm run test:reconnect && npm run test:round && npm run test:server",
+    "test": "npm run test:magic && npm run test:chant && npm run test:skills && npm run test:status && npm run test:net && npm run test:accounts && npm run test:ancients && npm run test:collision && npm run test:cover && npm run test:reconnect && npm run test:server",
     "docs": "node scripts/build-codex.mjs",
     "server": "node server/room-server.mjs",
     "server:build": "npm run build && node server/room-server.mjs",
@@ -20,7 +20,6 @@
     "test:chant": "node scripts/test-chant.mjs",
     "test:ancients": "node scripts/test-ancients.mjs",
     "test:cover": "node scripts/test-cover.mjs",
-    "test:round": "node scripts/test-round.mjs",
     "test:server": "node scripts/test-server.mjs",
     "test:collision": "node scripts/test-collision.mjs",
     "test:reconnect": "node scripts/test-reconnect.mjs"

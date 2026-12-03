@@ -9,7 +9,13 @@ import * as THREE from 'three';
 import { groundHeight } from './world.js';
 import { surfaceAt } from './cover.js';
 
-const EYE_HEIGHT = 1.68;
+/*
+ * Exported because the multiplayer hitbox needs it: `player.position` is the
+ * *eye*, and a projectile's capsule test against the local body has to start at
+ * the feet — `feet = position.y - EYE_HEIGHT`. Sharing the one constant keeps
+ * the hitbox glued to the body the controller actually moves.
+ */
+export const EYE_HEIGHT = 1.68;
 /*
  * How high a lip the player will walk over without jumping.
  *

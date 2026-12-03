@@ -1873,7 +1873,7 @@ body.summoning {
  * same time and a shared `.panel` would let one close the other by accident.
  */
 #settings-panel,
-#duel-panel {
+#arena-panel {
   position: fixed;
   inset: 0;
   z-index: 62;
@@ -1887,7 +1887,7 @@ body.summoning {
 }
 
 #settings-panel.open,
-#duel-panel.open {
+#arena-panel.open {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
@@ -7337,32 +7337,32 @@ body.typing .nt {
 }
 
 /* =========================================================================
-   DUEL LOBBY
+   ARENA LOBBY
    =========================================================================
    Built from the settings drawer's own shell so it reads as the same game:
-   same column, same header, same controls. Only the duel-specific bits —
-   the name and code fields, the member list — are new.
+   same column, same header, same controls. Only the arena-specific bits —
+   the name field, the member roster — are new.
    ========================================================================= */
 
-.duel-shell .set-body {
+.arena-shell .set-body {
   padding-bottom: 40px;
 }
 
-.duel-field {
+.arena-field {
   display: flex;
   flex-direction: column;
   gap: 8px;
   margin: 4px 0 14px;
 }
 
-.duel-field > span {
+.arena-field > span {
   font-size: 12px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: rgba(239, 230, 212, 0.55);
 }
 
-.duel-field input {
+.arena-field input {
   width: 100%;
   padding: 12px 14px;
   border-radius: 10px;
@@ -7375,52 +7375,47 @@ body.typing .nt {
   transition: border-color 0.18s ease, background 0.18s ease;
 }
 
-.duel-field input:focus {
+.arena-field input:focus {
   border-color: rgba(255, 214, 132, 0.6);
   background: rgba(0, 0, 0, 0.4);
 }
 
-/* A code is read aloud and typed on a phone: big, spaced, monospaced. */
-.duel-field input.duel-code {
-  font-family: var(--mono, ui-monospace, monospace);
-  font-size: 22px;
-  letter-spacing: 0.34em;
-  text-transform: uppercase;
-  text-align: center;
-  padding: 14px 10px 14px 22px;
-}
-
-.duel-row {
+.arena-row {
   display: flex;
   gap: 10px;
   flex-wrap: wrap;
   margin: 10px 0 6px;
 }
 
-.duel-row > .cast-button {
+.arena-row > .cast-button {
   flex: 1 1 160px;
 }
 
-#duel-status[data-status="error"],
-#duel-status[data-status="offline"] {
+#arena-status[data-status="error"],
+#arena-status[data-status="offline"] {
   color: #ffb4a2;
 }
 
-#duel-status[data-status="lobby"],
-#duel-status[data-status="fighting"] {
+#arena-status[data-status="connecting"] {
+  color: #ffd684;
+}
+
+#arena-status[data-status="fighting"] {
   color: #a8e6a0;
 }
 
-.duel-members {
+.arena-members {
   list-style: none;
   margin: 8px 0 14px;
   padding: 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  max-height: 40vh;
+  overflow-y: auto;
 }
 
-.duel-member {
+.arena-member {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -7431,23 +7426,23 @@ body.typing .nt {
   background: rgba(255, 255, 255, 0.03);
 }
 
-.duel-member.you {
+.arena-member.you {
   border-color: rgba(255, 214, 132, 0.42);
   background: rgba(255, 214, 132, 0.07);
 }
 
-.duel-member.down {
+.arena-member.down {
   opacity: 0.5;
 }
 
-.duel-member-name {
+.arena-member-name {
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.duel-member-tag {
+.arena-member-tag {
   flex: 0 0 auto;
   font-size: 11px;
   letter-spacing: 0.1em;
@@ -7455,40 +7450,36 @@ body.typing .nt {
   color: rgba(239, 230, 212, 0.55);
 }
 
-.duel-member.you .duel-member-tag {
+.arena-member.you .arena-member-tag {
   color: rgba(255, 214, 132, 0.85);
 }
 
-.duel-error {
+.arena-error {
   color: #ffb4a2;
   line-height: 1.5;
 }
 
-#duel-room-group .cast-button {
+#arena-roster-group .quiet-button {
   width: 100%;
-  margin-bottom: 8px;
-}
-
-#duel-room-group .cast-button:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
+  margin-top: 4px;
 }
 
 /* The pause-menu entry is a new button in a list of quiet ones; keep it in
    step with the rest rather than inventing a second style. */
-#pause-duel-button {
+#pause-arena-button {
   color: #ffd684;
 }
 
 /* =========================================================================
-   DUEL HUD
+   ARENA HUD
    =========================================================================
-   A slim strip along the top centre: the other mage's health and the clock.
-   Deliberately not a full scoreboard — during a duel the useful information is
-   "how close is this to over", and nothing else.
+   A slim strip along the top centre: who is standing, how long the session
+   has run, and the ping. Deliberately not a full scoreboard — the lobby panel
+   carries the roster; during a fight the useful information at a glance is
+   "how many of us are left", and nothing else.
    ========================================================================= */
 
-#duel-hud {
+#arena-hud {
   position: fixed;
   top: 66px;
   left: 50%;
@@ -7507,61 +7498,29 @@ body.typing .nt {
   color: #eaf4ff;
 }
 
-#duel-hud.visible {
+#arena-hud.visible {
   display: flex;
 }
 
-#duel-hud .dh-vs {
+#arena-hud .ah-tag {
   font-size: 11px;
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: rgba(234, 244, 255, 0.5);
 }
 
-#duel-hud .dh-name {
+#arena-hud .ah-count {
   font-weight: 600;
-  max-width: 150px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  letter-spacing: 0.04em;
 }
 
-#duel-hud .dh-bar {
-  position: relative;
-  width: 96px;
-  height: 6px;
-  border-radius: 3px;
-  background: rgba(255, 255, 255, 0.14);
-  overflow: hidden;
-}
-
-#duel-hud .dh-bar > i {
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 100%;
-  background: linear-gradient(90deg, #ff8a6b, #ffd684);
-  transition: width 0.18s ease;
-}
-
-#duel-hud .dh-clock {
+#arena-hud .ah-clock {
   font-family: var(--mono, ui-monospace, monospace);
   font-size: 12px;
   color: rgba(234, 244, 255, 0.75);
 }
 
-/*
- * The prep countdown is a deadline; the fight clock is not.
- *
- * Only one of the two numbers can be run out, so only one of them is worth
- * colouring. Gold rather than red: running out of prep starts the fight, it does
- * not lose you the round.
- */
-#duel-hud .dh-clock.is-prep {
-  color: #ffcf5c;
-  letter-spacing: 0.04em;
-}
-
-#duel-hud .dh-ping {
+#arena-hud .ah-ping {
   font-size: 11px;
   color: rgba(234, 244, 255, 0.4);
 }

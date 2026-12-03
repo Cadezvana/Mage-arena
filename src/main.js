@@ -17,17 +17,17 @@ import { createCover } from './cover.js';
 import { createTraining } from './training.js';
 import { createMagicCircle } from './circle.js';
 import { createSpellSystem } from './spells.js';
-import { createPlayer } from './player.js';
+import { createPlayer, EYE_HEIGHT } from './player.js';
 import { createDummies } from './dummies.js';
 import { createHud } from './hud.js';
 import { createSettings, QUALITY_PRESETS } from './settings.js';
 import { createSettingsUi } from './settings-ui.js';
 import { createMultiplayer } from './net/client.js';
-import { createDuelUi } from './net/duel-ui.js';
+import { createArenaUi } from './net/arena-ui.js';
 import { createChat } from './chat.js';
 import { createAccounts, parseChatLine, ADMIN_POWERS } from './accounts.js';
 import {
-  STARTING_HP as DUEL_HP, PREP_TIME, spawnPoint,
+  STARTING_HP as ARENA_HP, spawnPoint,
   fragmentsForLevel,
 } from './net/protocol.js';
 import { createCosmeticsUi } from './cosmetics-ui.js';
@@ -421,8 +421,15 @@ function openSkillTree() {
   skillTree.show(true);
 }
 const player = createPlayer(camera, canvas);
-// Cover is authored once and shared: the player collides with the same table the
-// spell system uses to block shots.
+/*
+ * The arena has no walls and no pillars.
+ *
+ * The cover handle still exists — the player controller and bolt solver both
+ * read their collision surface through it — but the wall and pillar tables are
+ * empty and nothing ever puts stone back. Every fight is across open ground
+ * now, and a bolt only ever dies on the ground, the arena's outer bounds, or a
+ * body.
+ */
 const cover = createCover(scene);
 
 /**
@@ -431,7 +438,7 @@ const cover = createCover(scene);
  * Each entry is a small object with its own `update(dt)` returning false when it
  * is spent. Kept in a plain array rather than the scene graph so a rift can
  * dispose its own geometry the moment it closes — a teleport that leaks a mesh
- * every cast would be felt within a duel.
+ * every cast is felt across the arena.
  */
 const rifts = [];
 player.collider = cover;
@@ -511,6 +518,36 @@ function makeStatusBearer(target, label) {
  */
 for (const d of dummies.list) makeStatusBearer(d, 'practice dummy');
 
+/*
+ * Body hitboxes.
+ *
+ * A mage in this game is about 1.75 m tall (the model's head top is HEAD_Y
+ * 1.585 plus the skull) and a robe-width across. The capsule the projectile
+ * solver tests is generous enough to feel fair — a graze of the sleeve counts —
+ * and the *swept* test it feeds on (see `checkCollisions` in spells.js) means a
+ * fast bolt cannot step through a body between frames.
+ */
+const PLAYER_HIT_RADIUS = 0.5;
+const PLAYER_HIT_HEIGHT = 1.75;
+
+/*
+ * The local mage's own body, as a projectile target.
+ *
+ * It exists so an *enemy's* bolt visibly bursts on you instead of sailing
+ * through your chest — the feedback that makes "it hit me" legible. Nothing is
+ * ever claimed about this proxy from your own client: the shooter files that
+ * claim, and the server is the only thing that subtracts your health.
+ */
+const meProxy = {
+  id: null,
+  name: 'You',
+  position: new THREE.Vector3(),
+  radius: PLAYER_HIT_RADIUS,
+  height: PLAYER_HIT_HEIGHT,
+  alive: true,
+  isMe: true,
+};
+
 const spells = createSpellSystem(scene, {
   getTargets: () => dummies.list,
   /*
@@ -522,16 +559,64 @@ const spells = createSpellSystem(scene, {
     hud.vitals.heal(amount);
     hud.floatHeal?.(amount, field.centre);
   },
+  /*
+   * The other mages' bodies — the *only* things a projectile can damage in the
+   * arena, and contact with them is the only way damage is ever computed.
+   *
+   * Remote mages are proxies over the net client's interpolated model
+   * positions (feet on the ground), plus the local body so incoming bolts
+   * burst where they should. Empty outside the arena, so single player pays
+   * nothing for any of this.
+   */
+  getPlayers: () => {
+    const st = net.getState();
+    if (!st.room || !state.arenaActive) return [];
+    const list = [];
+    for (const r of net.remotes()) {
+      list.push({
+        id: r.id,
+        name: r.name,
+        position: r.position,
+        radius: PLAYER_HIT_RADIUS,
+        height: PLAYER_HIT_HEIGHT,
+        alive: r.alive !== false,
+        isMe: false,
+      });
+    }
+    meProxy.id = st.you;
+    meProxy.position.set(
+      player.position.x,
+      player.position.y - EYE_HEIGHT,
+      player.position.z,
+    );
+    meProxy.alive = !state.arenaDead;
+    list.push(meProxy);
+    return list;
+  },
+  /*
+   * A bolt physically touched a body. If the bolt was ours, this is the moment
+   * the hit is *claimed* — filed with the server, which referees it against
+   * its own clock and rate limit. Contact with our own body is not ours to
+   * claim: the shooter files that, and the DAMAGE message does the hurting.
+   */
+  onPlayerContact: (target, projectile) => {
+    if (target.isMe) return;
+    const st = net.getState();
+    if (!projectile.ownerId || projectile.ownerId !== st.you) return;
+    const amount = Math.max(1, Math.round(projectile.damage || 10));
+    net.sendHit(target.id, amount, projectile.element);
+    hud.toast(`Hit ${target.name} for ${amount}`, 'info', 900);
+  },
 });
 /*
  * Multiplayer.
  *
  * Created here, but inert until the lobby connects: every system it touches has
  * to already exist, and every path through it checks `getState().room` first, so
- * a player who never opens the duel lobby runs exactly the single-player code
+ * a player who never opens the multiplayer panel runs exactly the single-player code
  * they ran before.
  */
-let duelUi = null;
+let arenaUi = null;
 const net = createMultiplayer({
   scene,
   getLocalPose: () => {
@@ -543,7 +628,7 @@ const net = createMultiplayer({
       y: player.position.y,
       z: player.position.z,
       yaw: player.yaw,
-      anim: state.duelDead ? 'dead' : anim,
+      anim: state.arenaDead ? 'dead' : anim,
       hp: Math.round(hud.vitals.health),
     };
   },
@@ -566,12 +651,18 @@ const net = createMultiplayer({
         title: msg.title || 'Spell',
         spellId: msg.spellId || null,
         analysis,
+        /*
+         * Whose bolt this is. It lets the contact test skip the shooter's own
+         * body, and tells `onPlayerContact` that a claim for this bolt belongs
+         * to *them*, not to us — we never file hits on someone else's spell.
+         */
+        ownerId: msg.from,
       });
     } else {
       /*
        * A shaped spell on someone else's screen is drawn here with the same
        * delivery, but with its damage zeroed: the server is the only thing that
-       * decides whether it hurt, and this copy exists purely so a duel looks
+       * decides whether it hurt, and this copy exists purely so the arena looks
        * like two people fighting rather than two people firing into nothing.
        */
       spells.strike({
@@ -596,25 +687,44 @@ const net = createMultiplayer({
     hud.flashScreen('rgba(255,90,60,0.5)');
     audio.impact('heavy', 1, 0);
     hud.toast(`${msg.fromName || 'A mage'} hit you for ${msg.amount}`, 'warn', 1600);
-    if (hud.vitals.health <= 0) markDuelDeath();
+    if (hud.vitals.health <= 0) markArenaDeath();
   },
   onEvent: (evt) => {
-    duelUi?.onEvent(evt);
+    arenaUi?.onEvent(evt);
     if (evt.t === 'status') {
       const st = evt.state;
-      if (st.status === 'offline' || st.status === 'error') {
-        endDuel();
+      if ((st.status === 'offline' || st.status === 'error') && state.arenaActive) {
+        endArena();
+      }
+      /*
+       * Arriving *is* the fight.
+       *
+       * There is no prep phase and no round to wait for any more: the moment
+       * the room snapshot lands, the player is on the ground in the shared
+       * arena and every spell they throw is live. `enterArena` is idempotent —
+       * ROOM messages keep arriving for the whole session, and only the first
+       * one moves the mage to a spawn slot.
+       */
+      if (st.room && st.status === 'fighting' && !state.arenaActive) enterArena();
+      /*
+       * Coming back.
+       *
+       * The server respawns a felled mage after its delay and re-pushes the
+       * room; seeing ourselves alive in that snapshot is the moment the death
+       * overlay lifts. The client-side fallback timer in `markArenaDeath`
+       * covers a missed message.
+       */
+      if (st.room && state.arenaDead) {
+        const me = st.members.find((m) => m.id === st.you);
+        if (me && me.alive && me.hp > 0) reviveSelf();
       }
     }
-    if (evt.t === 'round') handleDuelRound(evt.msg);
     /*
-     * Astral Fragments for kills and wins.
+     * Astral Fragments for kills.
      *
-     * Paid from the KILL message rather than from the round-over message,
-     * because the round-over only knows who won — it does not know which blow
-     * ended it, and the same blow is worth a kill *and* a win. The server sends
-     * the total in `msg.fragments` so the number the player is shown is the
-     * number the server decided on; the client never recomputes it.
+     * Paid from the KILL message, which the server broadcasts with the total
+     * it decided on — the client never recomputes it. There is no win bonus
+     * any more: the arena has no rounds to win, so a kill is simply worth 40.
      */
     if (evt.t === 'kill') {
       const k = evt.msg || {};
@@ -622,11 +732,7 @@ const net = createMultiplayer({
       if (k.killer === st.you && k.fragments > 0) {
         wardrobe.addFragments(k.fragments);
         cosmeticsUi?.refreshPurse?.();
-        hud.toast(
-          k.win ? `Last mage standing · +${k.fragments} ✧` : `Kill · +${k.fragments} ✧`,
-          'info',
-          2600,
-        );
+        hud.toast(`Kill · +${k.fragments} ✧`, 'info', 2600);
         audio.rhyme();
       }
     }
@@ -653,11 +759,11 @@ const net = createMultiplayer({
 });
 
 /*
- * The lobby is created after the client so it can drive it, and before the game
- * starts so its buttons exist for the first pause. `onOpen` pauses the arena:
- * you cannot read a room code while a dummy is swinging at you.
+ * The lobby panel is created after the client so it can drive it, and before
+ * the game starts so its buttons exist for the first pause. `onOpen` pauses the
+ * game: you cannot read a roster while a dummy is swinging at you.
  */
-duelUi = createDuelUi({
+arenaUi = createArenaUi({
   multiplayer: net,
   onOpen: () => {
     if (state.started && !state.paused) togglePause(true);
@@ -753,7 +859,7 @@ chat = createChat({
       if (!sent) {
         chat.add({
           kind: 'system',
-          text: 'No room is open — start or join a duel to use commands on players.',
+          text: 'Not in the arena — enter it from the Multiplayer panel to address other mages.',
         });
       }
       return true;
@@ -833,15 +939,15 @@ const state = {
   // Basic spells own their own cooldowns so each has its own rhythm.
   basicCooldowns: {},
   // ---- multiplayer. All false/null in single player, which is what keeps the
-  // duel code inert rather than merely quiet.
-  duelActive: false,
-  duelDead: false,
+  // arena code inert rather than merely quiet.
+  arenaActive: false,
+  arenaDead: false,
+  // When this session arrived in the shared arena. null in single player;
+  // shown as "time in the arena" on the scoreboard while a fight is live.
+  arenaSince: null,
   lastCastAt: -99,
   lastCastDamage: 18,
   lastCastElement: 'arcane',
-  // The shot currently in the air, as far as the duel is concerned: one claim
-  // per cast, cleared when it lands. See `sweepForOpponentHits`.
-  duelShot: null,
   abilityCooldowns: {},
 }
 
@@ -1647,159 +1753,42 @@ function substanceForRemote(msg) {
   }
 }
 
-/** The other mage's id and name, for aiming a hit claim at them. */
-let duelOpponent = null;
+/*
+ * Hit claims no longer live here.
+ *
+ * Arena damage is computed in exactly one way: when a projectile
+ * *physically touches* another mage's body, the spell system reports the
+ * contact and `onPlayerContact` — wired at `createSpellSystem` above — files
+ * the claim with the server. There is no crosshair cone, no "armed shot"
+ * window, and no way to take credit for a bolt that never reached anyone.
+ */
 
 /**
- * Find the remote mage the crosshair is pointing at.
+ * Step into the shared arena.
  *
- * Deliberately the same generous cone the aim assist uses for dummies, because
- * in a duel a near-miss that visibly passed through a robe should count. The
- * *server* still decides whether the hit stands; this only decides who to ask
- * about.
+ * Arriving is the whole event: no prep countdown, no round, no ready-up. The
+ * mage is placed on their own spawn slot, the practice yard is cleared off the
+ * field, and everything — casting, contact, damage, respawn — is live from the
+ * first frame.
+ *
+ * Idempotent: ROOM snapshots keep arriving all session and only the one that
+ * flips `arenaActive` does any of this.
  */
-function opponentUnderCrosshair(maxAngle = 0.22, maxDist = 90) {
-  const remotes = net.remotes();
-  if (!remotes.length) return null;
-  const origin = player.getCastOrigin();
-  const dir = player.getAimDirection();
-  let best = null;
-  let bestScore = Infinity;
-  for (const r of remotes) {
-    if (!r.alive) continue;
-    /*
-     * Chest height on a full-size body.
-     *
-     * This was 1.3, tuned for the 0.62-scale doll remote mages used to be. With
-     * the body at true scale that point is inside the shins, so a bolt aimed at
-     * someone's centre of mass measured as a miss.
-     */
-    const centre = r.position.clone().setY(r.position.y + 1.15);
-    const to = centre.clone().sub(origin);
-    const dist = to.length();
-    if (dist > maxDist) continue;
-    const angle = to.normalize().angleTo(dir);
-    const spread = Math.atan2(1.25, Math.max(3, dist)) + 0.04;
-    if (angle > Math.max(maxAngle, spread)) continue;
-    const score = angle * 10 + dist * 0.01;
-    if (score < bestScore) {
-      bestScore = score;
-      best = { id: r.id, name: r.name, dist };
-    }
-  }
-  return best;
-}
-
-/**
- * Has a spell of ours just reached the other mage?
- *
- * Called from the frame loop rather than from the spell system: the spell system
- * knows nothing about the network, and this keeps it that way. The test is a
- * short segment from where the spell was a frame ago to where it is now, which
- * is what stops a fast bolt stepping past a mage without ever being "on" them.
- *
- * Damage is *claimed*, not applied. The server is the authority on the other
- * player's health.
- */
-let duelSweep = { last: null };
-function sweepForOpponentHits() {
-  if (!state.duelActive) return;
-  const opponent = opponentUnderCrosshair(0.3, 100);
-  if (!opponent) return;
-  const origin = player.getCastOrigin();
-  const dir = player.getAimDirection();
-  /*
-   * Only a spell actually in flight should be able to claim a hit. Rather than
-   * reach into the spell system, this uses the same "did I just cast" signal the
-   * HUD uses, and a cooldown-gated claim window. It is approximate, and that is
-   * fine: the server rate-limits claims, and the cost of a false claim in a
-   * friendly LAN duel is one extra hit.
-   */
-  /*
-   * One claim per shot.
-   *
-   * `state.duelShot` is armed by the cast path and cleared the moment a claim is
-   * made, so a spell can hurt the other mage once and the next hit needs another
-   * cast. The old version used a timer instead, which both allowed a second
-   * claim from the same spell and silently dropped a slow projectile that
-   * arrived after the window closed.
-   */
-  const shot = state.duelShot;
-  if (!shot || !shot.armed) return;
-  if (state.time - shot.at > 3.5) {
-    shot.armed = false;
-    return;
-  }
-  shot.armed = false;
-  const amount = Math.max(1, Math.round(shot.damage * 0.9));
-  net.sendHit(opponent.id, amount, shot.element);
-  hud.toast(`Hit ${opponent.name} for ${amount}`, 'info', 900);
-}
-
-/**
- * Place the player on their spawn for the preparation phase.
- *
- * Deliberately the same placement `beginDuel` does, and for the same reason:
- * the prep phase is meant to be *looked at*. If the player were left standing
- * wherever the lobby dropped them, the ten seconds would be spent walking
- * toward the arena rather than choosing how to open the fight.
- *
- * The only difference is that the duel is not marked active yet, so the spell
- * sweep cannot claim a hit during prep even if a stale spell is still in flight
- * from a previous round.
- */
-function prepareDuel(msg) {
+function enterArena() {
+  state.arenaActive = true;
+  state.arenaDead = false;
   state.paused = false;
+  state.arenaSince = state.time;
   hud.showMenu(false);
-  duelUi?.close();
+  // The lobby panel has done its job; leaving it open hides the arena.
+  arenaUi?.close();
   /*
-   * The arena empties as the round begins.
+   * The field is cleared.
    *
-   * Prep is the moment the player is on their spawn and can see the field they
-   * are about to fight over, so it is the moment the practice yard and the walls
-   * should be gone — not at the first shot, and not when they happen to open the
-   * lobby.
-   */
-  setOnlineScenery(true);
-  hud.vitals.setVitals({ health: hud.vitals.maxHealth, mana: hud.vitals.maxMana });
-
-  const st = net.getState();
-  const me = st.members.find((m) => m.id === st.you);
-  const mine = me || st.members.find((m) => m.id === st.you);
-  const slot = mine?.slot ?? 0;
-  const spawn = spawnPoint(slot, st.members.length || 2);
-  if (!state.started) startGame({ mode: 'arena' });
-  player.position.set(spawn.x, player.getHeight(spawn.x, spawn.z), spawn.z);
-  player.yaw = spawn.yaw;
-  player.pitch = -0.03;
-
-  const secs = msg?.prepTime ?? PREP_TIME;
-  hud.toast(`Prepare — ${secs}s`, 'info', 2000);
-}
-
-/**
- * Start, and stop, a duel.
- *
- * Beginning is a teleport, not a walk: both mages are put on opposite sides of
- * the arena facing each other with full health, so no round starts with one
- * player already behind cover or low from the practice yard.
- */
-function beginDuel() {
-  state.duelActive = true;
-  state.duelDead = false;
-  state.paused = false;
-  hud.showMenu(false);
-  // The lobby has done its job once the round is live; leaving it on screen
-  // would hide the arena the fight is happening in.
-  duelUi?.close();
-  /*
-   * The field is cleared for the fight.
-   *
-   * This used to mark the dummies dead but leave their bodies standing, which
-   * left six straw men in the arena to absorb spells and to win the aim assist's
-   * attention. `setOnlineScenery` takes them and the walls off the field
-   * entirely; calling it here as well as in prep means a client that somehow
-   * missed the prep message still gets a clean arena.
+   * Straw dummies belong to the practice yard: left standing they absorb
+   * spells and win the aim assist's attention mid-fight. The walls are not
+   * part of this any more — there are no walls, in anyone's mode (see the
+   * cover setup at the top of this file).
    */
   setOnlineScenery(true);
   hud.vitals.setVitals({ health: hud.vitals.maxHealth, mana: hud.vitals.maxMana });
@@ -1807,168 +1796,117 @@ function beginDuel() {
   /*
    * Stand on this player's own spawn slot.
    *
-   * The server assigns slots when the round begins; taking the slot out of the
-   * room membership is what stops both mages being placed on the same point.
+   * The server assigns slots as players join; taking the slot out of the room
+   * membership is what stops two mages being placed on the same point.
    */
   const st = net.getState();
-  const me = st.members.find((m) => m.id === st.you);
-  /*
-   * Fall back to finding ourselves by name if `you` has not arrived yet.
-   *
-   * WELCOME carries our id, but it is a separate message from ROOM and the two
-   * can arrive in either order. Without this fallback a client that saw ROOM
-   * first could not identify its own row and would take slot 0 — the host's
-   * spawn — which is the same "two mages in one body" bug from the other end.
-   */
-  const mine = me || st.members.find((m) => m.id === st.you);
-  const slot = mine?.slot ?? 0;
+  const slot = st.members.find((m) => m.id === st.you)?.slot ?? 0;
   const spawn = spawnPoint(slot, st.members.length || 2);
   /*
-   * If the duel was started from the title screen (the usual case for the
-   * second player, who joins before ever entering the arena) the start screen is
-   * still up, and the fight would happen behind it. Running the real start path
-   * rather than re-implementing it here means a duel gets exactly the same HUD,
-   * pointer lock and training teardown as entering the arena by hand.
-   *
-   * This has to happen *before* the spawn is applied: `startGame` puts the
-   * player on the arena's default stand at (0, 10.5) for a normal entry, so
-   * positioning first was silently overwritten and every duel began from the
-   * single-player spawn.
+   * If the arena was entered from the title screen (the usual case) the start
+   * screen is still up, and the fight would happen behind it. Running the real
+   * start path rather than re-implementing it here means the arena gets exactly
+   * the same HUD, pointer lock and training teardown as entering by hand. This
+   * has to happen *before* the spawn is applied: `startGame` puts the player
+   * on the default stand, so positioning first would be silently overwritten.
    */
   if (!state.started) startGame({ mode: 'arena' });
   player.position.set(spawn.x, player.getHeight(spawn.x, spawn.z), spawn.z);
   player.yaw = spawn.yaw;
   player.pitch = -0.03;
-  hud.toast('Duel — fight', 'info', 1800);
+  hud.toast('The arena — fight!', 'info', 2200);
 }
 
-function endDuel() {
-  if (!state.duelActive) return;
-  state.duelActive = false;
-  state.duelDead = false;
+/** Leave the arena: back to the practice yard, single-player rules. */
+function endArena() {
+  if (!state.arenaActive) return;
+  state.arenaActive = false;
+  state.arenaDead = false;
+  state.arenaSince = null;
+  setOnlineScenery(false);
   dummies.respawnAll();
   hud.vitals.setVitals({ health: hud.vitals.maxHealth });
 }
 
-function handleDuelRound(msg) {
-  if (!msg) return;
-  if (msg.phase === 'prep') {
-    /*
-     * Prep is a real phase, not a countdown drawn over the lobby.
-     *
-     * The player is placed on their spawn and given the arena to look at, so
-     * they can pick a spell and read the ground they are about to fight over —
-     * and so that the fight does not open with everyone still stood at the
-     * lobby's default spawn. Combat is refused server-side until prep expires,
-     * so nothing here needs to gate the cast button.
-     */
-    prepareDuel(msg);
-  } else if (msg.phase === 'fight') {
-    beginDuel();
-  } else if (msg.phase === 'over') {
-    state.duelActive = false;
-    setOnlineScenery(false);
-    hud.toast(
-      msg.winnerName ? `${msg.winnerName} wins the round` : 'The round is a draw',
-      'info',
-      3000,
-    );
-    document.exitPointerLock?.();
-    togglePause(true);
-  } else if (msg.phase === 'lobby') {
-    state.duelActive = false;
-    setOnlineScenery(false);
-  }
-}
-
 /**
- * Put the world into, or out of, online-duel mode.
+ * Put the world into, or out of, multiplayer mode.
  *
- * A duel is two mages on open ground. The practice yard and the ruined walls
- * both belong to the single-player arena: the dummies eat spells and confuse the
- * aim assist, and the walls kill bolts in mid-air at a distance where, from the
- * shooter's end, a death looks identical to a miss with no damage.
- *
- * Both are switched off here together and restored together, so the state cannot
- * end up half-applied — which is exactly what happened when this was done by
- * hand at three call sites and the walls were hidden while still colliding.
+ * The only thing this switches any more is the practice yard: the dummies eat
+ * spells and confuse the aim assist mid-fight, so they leave the field when a
+ * session enters the arena and come back when it leaves. Walls are not part of
+ * this — there are none, in any mode (see the cover setup at the top of this
+ * file).
  *
  * @param {boolean} on
  */
 function setOnlineScenery(on) {
   dummies.setEnabled?.(!on);
-  /*
-   * One call removes the stones and empties the collision table together.
-   *
-   * `player.collider` is this same handle, and its `resolveMove` / `circleCastAt`
-   * read the table the handle just swapped — so the mage stops colliding with
-   * walls that are no longer drawn, without a second call here.
-   */
-  cover.setEnabled(!on);
 }
 
-/** Called when the server's damage takes us to zero. */
-function markDuelDeath() {
-  state.duelDead = true;
+/**
+ * Death is a respawn, not a loss.
+ *
+ * The server brings everyone back on its own clock and re-pushes the room;
+ * when that snapshot shows us alive again the overlay lifts on its own. This
+ * timer is the belt-and-braces path for a dropped message — `reviveSelf` is a
+ * no-op unless someone is actually down, so the two can fire in either order.
+ */
+function markArenaDeath() {
+  if (state.arenaDead) return;
+  state.arenaDead = true;
   state.paused = true;
   hud.showMenu(false);
-  hud.toast('You are down. Waiting for the round to reset…', 'warn', 2600);
-  setTimeout(() => {
-    state.duelDead = false;
-    state.paused = false;
-    hud.vitals.setVitals({ health: hud.vitals.maxHealth });
-  }, 3200);
+  hud.toast('You are down. Respawn is on its way\u2026', 'warn', 2600);
+  setTimeout(reviveSelf, 3200);
 }
 
-/** Push the duel state into the slim top strip. */
-function renderDuelHud() {
-  const strip = document.getElementById('duel-hud');
+/**
+ * Lift a death overlay. Safe to call at any time: every path that would revive
+ * (the room-snapshot watcher, the fallback timer) funnels through here, and a
+ * double revive would just re-show the vitals.
+ */
+function reviveSelf() {
+  if (!state.arenaDead) return;
+  state.arenaDead = false;
+  state.paused = false;
+  hud.vitals.setVitals({ health: hud.vitals.maxHealth });
+  hud.toast('Back on your feet.', 'info', 1600);
+}
+
+/**
+ * The arena scoreboard.
+ *
+ * A live roster of everyone in the shared arena \u2014 name, health bar, down or
+ * standing \u2014 plus a clock that counts up from arrival and our ping. It is the
+ * only multiplayer HUD: there are no rounds to show a countdown for.
+ */
+function updateArenaHud() {
+  const strip = document.getElementById('arena-hud');
   if (!strip) return;
   const st = net.getState();
-  const on =
-    Boolean(st.room) &&
-    (st.status === 'fighting' ||
-      st.status === 'prep' ||
-      st.status === 'over' ||
-      st.round?.phase === 'fight' ||
-      st.round?.phase === 'prep');
   strip.classList.toggle('visible', Boolean(st.room));
   if (!st.room) return;
 
-  const other = st.members.find((m) => m.id !== st.you);
-  const nameEl = document.getElementById('dh-name');
-  const barEl = document.getElementById('dh-bar');
+  const countEl = document.getElementById('dh-count');
   const clockEl = document.getElementById('dh-clock');
   const pingEl = document.getElementById('dh-ping');
 
-  if (nameEl) nameEl.textContent = other ? other.name : 'Waiting…';
-  if (barEl) {
-    const hp = other ? Math.max(0, other.hp) : 0;
-    barEl.style.width = `${Math.round((hp / DUEL_HP) * 100)}%`;
+  if (countEl) {
+    const alive = st.members.filter((m) => m.alive !== false).length;
+    countEl.textContent = `${alive}/${st.members.length}`;
   }
   if (clockEl) {
     /*
-     * The clock counts *up* now.
+     * Time in the arena, counting up.
      *
-     * It used to count down from ROUND_TIME to a draw, which no longer exists:
-     * the round runs until one mage is standing. A countdown to nothing is worse
-     * than no clock at all, so this shows elapsed fight time instead — and a
-     * countdown to the fight during prep, which is the one deadline that does
-     * exist.
+     * The old countdown existed to force the end of a round; the arena has no
+     * end, so the clock is a record of how long this session has been standing.
      */
-    const phase = st.round?.phase;
-    if (phase === 'prep' && st.round?.prepEndsAt) {
-      const secs = Math.max(0, Math.ceil(st.round.prepEndsAt - Date.now() / 1000));
-      clockEl.textContent = `prep ${secs}s`;
-      clockEl.classList.add('is-prep');
-    } else {
-      clockEl.classList.remove('is-prep');
-      const started = st.round?.startedAt;
-      const elapsed = started ? Math.max(0, Date.now() / 1000 - started) : 0;
-      const mm = Math.floor(elapsed / 60);
-      const ss = String(Math.floor(elapsed % 60)).padStart(2, '0');
-      clockEl.textContent = on ? `${mm}:${ss}` : 'ready';
-    }
+    const since = state.arenaSince;
+    const elapsed = since != null ? state.time - since : 0;
+    const mm = Math.floor(elapsed / 60);
+    const ss = String(Math.floor(elapsed % 60)).padStart(2, '0');
+    clockEl.textContent = `${mm}:${ss}`;
   }
   if (pingEl) pingEl.textContent = st.ping != null ? `${st.ping}ms` : '';
 }
@@ -2508,12 +2446,12 @@ function fireAbility(analysis) {
 
     /*
      * A shaped ability is a cast too: the other client draws it with the same
-     * delivery, and the hit claim uses the node's own damage.
+     * delivery, and contact damage is the node's own — filed by the other
+     * client's spell system when the projectile touches a body.
      */
     state.lastCastAt = state.time;
     state.lastCastDamage = damage;
     state.lastCastElement = spell.element;
-    state.duelShot = { armed: true, at: state.time, damage, element: spell.element };
     net.sendCast({
       element: spell.element,
       title: spell.name,
@@ -2741,7 +2679,6 @@ function castBasic(spell, { quiet = false, strength = null, consecutive = false 
   state.lastCastAt = state.time;
   state.lastCastDamage = analysis.damage;
   state.lastCastElement = spell.element;
-  state.duelShot = { armed: true, at: state.time, damage: analysis.damage, element: spell.element };
   net.sendCast({
     element: spell.element,
     title: spell.name,
@@ -3039,9 +2976,9 @@ window.addEventListener('keydown', (e) => {
      * surprise while reading a slider.
      */
     if (settingsUi?.isOpen?.() || cosmeticsUi?.isOpen?.() || skillTree.isOpen()) return;
-    if (duelUi?.isOpen?.()) {
+    if (arenaUi?.isOpen?.()) {
       // Closing the lobby must not also resume the game behind it.
-      duelUi.close();
+      arenaUi.close();
       return;
     }
 
@@ -3347,16 +3284,17 @@ function startGame({ mode = 'arena' } = {}) {
   if (mode === 'training') training.reset();
 
   /*
-   * A local session starts with the arena intact, whatever it followed.
+   * A local session starts with the practice yard intact, whatever it followed.
    *
    * `arena` and `training` are both single-player views of the same ground, and
-   * both want the walls and the practice yard. A player can also quit straight
-   * into training from a finished duel without a lobby message arriving first,
-   * so the scenery is put back explicitly here rather than relied on. Without
-   * this the dummies exist but are invisible, and the first cast in the training
-   * yard has nothing to hit.
+   * the training yard wants the dummies back on the field. A player can also
+   * quit straight into training from the shared arena without a disconnect
+   * message arriving first, so the scenery is put back explicitly here rather
+   * than relied on. Without this the dummies exist but are invisible, and the
+   * first cast in the training yard has nothing to hit.
    *
-   * The duel path turns it off again the moment a round opens, in `prepareDuel`.
+   * The multiplayer path turns the yard off again the moment a session enters
+   * the arena, in `enterArena`.
    */
   setOnlineScenery(false);
 
@@ -3615,7 +3553,7 @@ document.getElementById('start-button').addEventListener('click', () => {
   /*
    * Entering the arena now also enters the arena.
    *
-   * There used to be a second step: open the duel panel, host a room, read out a
+   * There used to be a second step: open the multiplayer panel, host a room, read out a
    * five-character code, and have the other person type it in. That is a LAN-party
    * ritual, and in practice it meant most sessions were empty. The server keeps one
    * public room open at all times, so pressing Enter puts you in it — and if the
@@ -3700,7 +3638,7 @@ function animate() {
    * `state.playing`, and the first version of this block tested one, so the
    * whole status tick was dead code and nothing ever expired.
    */
-  if (state.started && !state.duelDead) {
+  if (state.started && !state.arenaDead) {
     const ticked = playerStatus.tick(dt);
     if (ticked.damage > 0) {
       /*
@@ -3909,12 +3847,14 @@ function animate() {
 
   /*
    * Multiplayer. `net.update` streams our pose and animates the other mages;
-   * `sweepForOpponentHits` turns "my spell is on them" into a hit claim the
-   * server can accept or refuse. Both are no-ops outside a duel.
+   * `updateArenaHud` keeps the scoreboard honest. Both are no-ops outside the
+   * shared arena.
+   *
+   * Damage is not swept here any more: it is computed inside `spells.update`
+   * below, the moment one projectile physically touches another mage's body.
    */
   net.update(dt, state.time);
-  sweepForOpponentHits();
-  renderDuelHud();
+  updateArenaHud();
 
   // Spells + impacts
   spells.update(dt, state.time);
@@ -4071,7 +4011,7 @@ window.__mageArena = {
 
   settingsUi,
   net,
-  duelUi,
+  arenaUi,
   analyzeChant,
   spellNameMatches,
   ELEMENT_INFO,

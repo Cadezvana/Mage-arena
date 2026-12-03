@@ -1,13 +1,17 @@
 /**
- * Layout assertions for the arena cover.
+ * Assertions for the (now absent) arena cover.
  *
- * These are the invariants that are expensive to notice by eye and cheap to
- * assert: spawns that start inside a wall, lanes to the middle that are closed,
- * and gaps too narrow to fight through. The map has been quietly broken in each
- * of those ways at least once, so they are pinned here rather than trusted to a
- * screenshot.
+ * The arena is open ground: the ruined walls and the stone circle came down, in
+ * every mode. What is worth pinning down is the *absence* — that the game
+ * starts with nothing solid anywhere, that nothing sneaks back in by default,
+ * and that the collision machinery, which is kept intact, still works when a
+ * caller explicitly hands it a table. The old layout invariants (spawns clear
+ * of stone, lanes open) are trivially true on an empty field and are asserted
+ * as such rather than against data the game never loads.
+ *
+ * Run with: npm run test:cover
  */
-import { COVER, PILLARS, blockedAt, useWalls, activeWalls } from '../src/cover.js';
+import { COVER, PILLARS, blockedAt, useWalls, activeWalls, circleCast } from '../src/cover.js';
 import { spawnPoint } from '../src/net/protocol.js';
 
 const PLAYER_RADIUS = 0.4;
@@ -20,100 +24,81 @@ const pass = (msg) => console.log(`  ✓ ${msg}`);
 
 console.log('cover layout');
 
-if (COVER.length === 0) fail('COVER is empty — the arena has no cover at all');
-else pass(`${COVER.length} cover pieces, ${PILLARS.length} pillars`);
+// 1. The game loads no stone: both tables export nothing, and the live
+//    collision table starts empty — not with the authored `COVER` layout.
+if (PILLARS.length !== 0) fail(`the pillar table still holds ${PILLARS.length} columns`);
+else pass('the stone circle is gone — no pillars');
 
-// 1. Nothing may spawn inside stone.
-for (let count = 2; count <= 4; count += 1) {
-  for (let slot = 0; slot < count; slot += 1) {
-    const { x, z } = spawnPoint(slot, count);
-    if (blockedAt(x, z, PLAYER_RADIUS)) {
-      fail(`spawn ${slot} of ${count} is inside cover at ${x.toFixed(1)}, ${z.toFixed(1)}`);
-    }
-  }
+if (activeWalls().length !== 0) {
+  fail(`the game starts with ${activeWalls().length} walls in force — the arena is not open`);
+} else {
+  pass('the arena starts with no walls in force');
 }
-pass('all spawns clear of cover');
 
-// 2. Every spawn must have an unobstructed approach to the middle. Without this
-//    a player can be walled out of the arena they are supposed to fight in.
-for (let slot = 0; slot < 4; slot += 1) {
-  const { x, z } = spawnPoint(slot, 4);
-  let blockedAtT = null;
-  for (let t = 0; t <= 1; t += 0.01) {
-    if (blockedAt(x * t, z * t, PLAYER_RADIUS)) {
-      blockedAtT = t;
+// 2. Nothing anywhere on the field is solid, by default. Sample the middle,
+//    the old rim of columns, and every point the authored layout used to make
+//    solid — if any of them registers, invisible cover is back.
+{
+  const samples = [
+    { x: 0, z: 0 },
+    { x: 10, z: -6 },
+    { x: -18, z: 12 },
+  ];
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    samples.push({ x: Math.cos(a) * 28.8, z: Math.sin(a) * 28.8 });
+  }
+  for (const c of COVER) samples.push({ x: c.x, z: c.z });
+  let hit = null;
+  for (const s of samples) {
+    if (blockedAt(s.x, s.z, PLAYER_RADIUS)) {
+      hit = s;
       break;
     }
   }
-  if (blockedAtT !== null) {
-    fail(`spawn ${slot} → centre lane blocked ${(blockedAtT * 100).toFixed(0)}% of the way in`);
-  }
+  if (hit) fail(`a point in open ground is solid: ${hit.x},${hit.z}`);
+  else pass(`${samples.length} sampled points across the field are all open ground`);
 }
-pass('all four spawn → centre lanes open');
 
-// 3. Pieces must not overlap each other. A pair closer than 1.5 m becomes a
-//    seam the collision solver has to resolve and a spot players get stuck.
-let minGap = Infinity;
-let worst = '';
-for (let i = 0; i < COVER.length; i += 1) {
-  for (let j = i + 1; j < COVER.length; j += 1) {
-    const a = COVER[i];
-    const b = COVER[j];
-    const gap =
-      Math.hypot(a.x - b.x, a.z - b.z) -
-      (Math.max(a.w, a.d) / 2 + Math.max(b.w, b.d) / 2);
-    if (gap < minGap) {
-      minGap = gap;
-      worst = `${i}/${j}`;
+// 3. Every spawn is clear — trivially true on an empty field, and still worth
+//    asserting so a future scenery pass cannot drop a spawn inside a wall.
+for (let count = 2; count <= 8; count += 1) {
+  for (let slot = 0; slot < count; slot += 1) {
+    const { x, z } = spawnPoint(slot, count);
+    if (blockedAt(x, z, PLAYER_RADIUS)) {
+      fail(`spawn ${slot} of ${count} is inside stone at ${x.toFixed(1)}, ${z.toFixed(1)}`);
     }
   }
 }
-if (minGap < 1.5) fail(`pieces ${worst} are only ${minGap.toFixed(2)} m apart`);
-else pass(`closest pair of pieces is ${minGap.toFixed(2)} m apart`);
+pass('all spawns clear of stone');
 
-// 4. Cover must be spread out. All 18 pieces bunched into one quadrant leaves
-//    three spawns with nothing to fight around.
-const quadrants = new Set();
-for (const c of COVER) quadrants.add(`${c.x >= 0 ? 'E' : 'W'}${c.z >= 0 ? 'S' : 'N'}`);
-if (quadrants.size < 4) fail(`cover only occupies ${quadrants.size} quadrant(s)`);
-else pass('cover reaches all four quadrants');
-
-// 5. Online mode: no walls at all.
-//
-//    A duel is fought on open ground. The trap here is doing only half the job —
-//    hiding the stones while the collision table still holds them, so a mage
-//    walks into a wall that is not drawn. Both halves are asserted, because the
-//    half that breaks is invisible on screen.
+// 4. The machinery is intact: a caller can still hand the solvers a table and
+//    get solidity, and can take it away again. This is the half of the old
+//    contract that must NOT rot just because the game itself loads nothing.
 {
-  const before = COVER.length;
-
-  // Note the order: solidity is read *before* the table is emptied, or the
-  // control case is measured in the state it is meant to contrast against.
   const stone = COVER[0];
-  if (!blockedAt(stone.x, stone.z, PLAYER_RADIUS)) {
-    fail(`cover piece 0 at ${stone.x},${stone.z} is not solid offline — test is meaningless`);
+  const restored = useWalls(COVER);
+  if (restored.length !== COVER.length) fail('useWalls(COVER) did not install the layout');
+  else if (!blockedAt(stone.x, stone.z, PLAYER_RADIUS)) {
+    fail('a point inside the installed layout is not solid');
   } else {
-    pass('the test point is solid stone in the authored layout');
+    const cast = circleCast(stone.x - 6, stone.z, 12, 0, PLAYER_RADIUS);
+    if (!cast) fail('a cast at installed cover passes through it');
+    else pass('an explicitly installed wall is solid and stops a cast');
   }
 
   const emptied = useWalls([]);
   if (emptied.length !== 0) fail('useWalls([]) left walls in the table');
-  else pass('online mode empties the wall table');
-
-  if (activeWalls().length !== 0) fail('activeWalls() still reports walls online');
-  else pass('activeWalls() agrees there is no cover');
-
-  if (blockedAt(stone.x, stone.z, PLAYER_RADIUS)) {
-    fail('a point inside a wall is still blocked with cover switched off');
+  else if (blockedAt(stone.x, stone.z, PLAYER_RADIUS)) {
+    fail('a point inside a wall is still blocked after emptying the table');
   } else {
-    pass('ground where a wall stood is walkable in online mode');
+    pass('emptying the table makes the ground walkable again');
   }
 
-  useWalls(COVER);
-  if (activeWalls().length !== before) fail('restoring cover did not restore the layout');
-  else pass('leaving online mode restores all cover');
-  if (!blockedAt(stone.x, stone.z, PLAYER_RADIUS)) fail('cover did not become solid again');
-  else pass('restored cover is solid again');
+  // Garbage in, open ground out — never a stale table.
+  useWalls(null);
+  if (activeWalls().length !== 0) fail('a non-array table resurrected walls');
+  else pass('a non-array table falls back to open ground');
 }
 
 console.log(failures === 0 ? 'cover layout ok' : `cover layout FAILED (${failures})`);

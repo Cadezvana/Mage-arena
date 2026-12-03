@@ -207,7 +207,7 @@ A solid opening:
 an ember wakes beneath the ash
 ```
 
-A proper duel-winner:
+A proper finisher:
 
 ```
 the ancient flame burns bright tonight
@@ -229,7 +229,7 @@ bring the trembling mountains down
 index.html            UI shell: HUD, composer, start & pause screens
 src/main.js           Game loop, input flow, cast orchestration
 src/magic.js          Chant analysis: lexicon, scoring, rhyme
-src/world.js          Sky, terrain, arena, ruins, trees, clouds, birds
+src/world.js          Sky, terrain, arena field, trees, clouds, birds
 src/circle.js         The magic circle that forms in front of the caster
 src/spells.js         Projectiles, impacts, and lingering effects per element
 src/player.js         First-person controller with pointer lock
@@ -246,6 +246,10 @@ src/skills/ui.js      the skill tree interface: tabs, network, detail panel
 src/wand.js           first-person wand model, sway and casting feedback
 src/hand.js           the gripping hand: palm, fingers, thumb, sleeve
 src/audio.js          Procedural WebAudio sound effects
+src/cover.js          Cover/collision solvers (the arena itself ships open)
+src/net/client.js     Multiplayer client: one shared arena, server-refereed
+server/room-server.mjs  Serves the build *and* the WebSocket on one port
+docs/MULTIPLAYER.md   How the shared arena works, and the LAN setup
 src/style.css         Interface styling
 scripts/test-magic.mjs   Unit tests for the scoring engine
 scripts/test-skills.mjs  Unit tests for the skill tree and progression
@@ -254,7 +258,7 @@ scripts/test-skills.mjs  Unit tests for the skill tree and progression
 The scoring engine is dependency-free, so it can be tested in plain Node:
 
 ```bash
-npm run test         # both suites
+npm run test         # every suite
 npm run test:magic   # chant scoring
 npm run test:skills  # skill tree, fusion stages, balance
 ```
