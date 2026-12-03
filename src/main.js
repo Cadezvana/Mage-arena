@@ -1273,6 +1273,13 @@ function launchConsecutiveVolley({
         title: `${title} · echo`,
         spellId,
         analysis,
+        /*
+         * Whose shot this is. Every bolt the local mage fires carries the
+         * arena id: it is what lets the collision solver skip the caster's
+         * own body, and what tells the hit claim it is allowed to be filed.
+         * `null` outside a room, where there are no other bodies to skip.
+         */
+        ownerId: net.getState().you || null,
       });
       magicCircle.burst(0.4);
       audio.cast(element, 0.55);
@@ -1534,6 +1541,7 @@ function payZoneGrant(spell) {
     title: spell.name,
     analysis: { substance: spell.substance, delivery: spell.delivery },
     spellId: spell.id,
+    ownerId: net.getState().you || null,
   });
 }
 
@@ -2219,6 +2227,7 @@ function fireHeldSpell() {
     speed: element === 'earth' ? 27 : element === 'air' ? 40 : 33,
     title: analysis.title,
     analysis,
+    ownerId: net.getState().you || null,
   });
 
   // Mastery is earned by casting, not bought.
@@ -2704,6 +2713,7 @@ function castBasic(spell, { quiet = false, strength = null, consecutive = false 
     title: spell.name,
     spellId: spell.id,
     analysis,
+    ownerId: net.getState().you || null,
   });
 
   /*
