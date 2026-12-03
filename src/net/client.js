@@ -15,7 +15,7 @@
  * and takes no risk of a network hiccup disturbing a training session.
  */
 import * as THREE from 'three';
-import { buildCharacter } from '../character.js';
+import { buildCharacter, REMOTE_BODY_SCALE } from '../character.js';
 import { groundHeight } from '../world.js';
 import {
   MSG, PROTOCOL_VERSION, STATE_HZ, STARTING_HP, sanitizeName,
@@ -36,8 +36,16 @@ const INTERP_DELAY = 0.09;
 function createRemoteModel(tint) {
   const char = buildCharacter();
   const group = new THREE.Group();
-  // The character model is built at 0.62 scale for a first-person camera; the
-  // root already carries that scale, so it is added whole.
+  /*
+   * Full size, not the first-person scale.
+   *
+   * `buildCharacter` shrinks the body to 0.62 so that the local player's own
+   * chest does not press against the camera's near plane. Another mage is seen
+   * from the outside and needs to be a person's height, or every duel is fought
+   * against a doll and every aim judgement is wrong by a third. The character's
+   * root carries the reduction, so removing it has to happen on the same node.
+   */
+  char.group.scale.setScalar(REMOTE_BODY_SCALE);
   group.add(char.group);
   /*
    * `applyLook` takes plain hex numbers, not the cosmetic ids the player's own
@@ -73,8 +81,15 @@ function createRemoteModel(tint) {
   const label = new THREE.Sprite(
     new THREE.SpriteMaterial({ transparent: true, depthWrite: false }),
   );
+  /*
+   * The name plate sits above the head of a *full-size* body.
+   *
+   * It used to be placed for a 0.62-scale doll, so at true scale it would have
+   * floated at chest height — visible, but reading as a badge rather than a
+   * name hanging over the mage.
+   */
   label.scale.set(2.6, 0.65, 1);
-  label.position.y = 2.25;
+  label.position.y = 2.25 / 0.62;
   group.add(label);
 
   return { group, char, ring, label, tint };

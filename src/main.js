@@ -1667,7 +1667,14 @@ function opponentUnderCrosshair(maxAngle = 0.22, maxDist = 90) {
   let bestScore = Infinity;
   for (const r of remotes) {
     if (!r.alive) continue;
-    const centre = r.position.clone().setY(r.position.y + 1.3);
+    /*
+     * Chest height on a full-size body.
+     *
+     * This was 1.3, tuned for the 0.62-scale doll remote mages used to be. With
+     * the body at true scale that point is inside the shins, so a bolt aimed at
+     * someone's centre of mass measured as a miss.
+     */
+    const centre = r.position.clone().setY(r.position.y + 1.15);
     const to = centre.clone().sub(origin);
     const dist = to.length();
     if (dist > maxDist) continue;
@@ -1745,11 +1752,15 @@ function prepareDuel(msg) {
   state.paused = false;
   hud.showMenu(false);
   duelUi?.close();
-  dummies.respawnAll();
-  for (const d of dummies.list) {
-    d.setHealthVisible?.(false);
-    d.alive = false;
-  }
+  /*
+   * The arena empties as the round begins.
+   *
+   * Prep is the moment the player is on their spawn and can see the field they
+   * are about to fight over, so it is the moment the practice yard and the walls
+   * should be gone — not at the first shot, and not when they happen to open the
+   * lobby.
+   */
+  setOnlineScenery(true);
   hud.vitals.setVitals({ health: hud.vitals.maxHealth, mana: hud.vitals.maxMana });
 
   const st = net.getState();
@@ -1781,12 +1792,16 @@ function beginDuel() {
   // The lobby has done its job once the round is live; leaving it on screen
   // would hide the arena the fight is happening in.
   duelUi?.close();
-  dummies.respawnAll();
-  // The practice dummies are scenery in a duel; keep them out of the way.
-  for (const d of dummies.list) {
-    d.setHealthVisible?.(false);
-    d.alive = false;
-  }
+  /*
+   * The field is cleared for the fight.
+   *
+   * This used to mark the dummies dead but leave their bodies standing, which
+   * left six straw men in the arena to absorb spells and to win the aim assist's
+   * attention. `setOnlineScenery` takes them and the walls off the field
+   * entirely; calling it here as well as in prep means a client that somehow
+   * missed the prep message still gets a clean arena.
+   */
+  setOnlineScenery(true);
   hud.vitals.setVitals({ health: hud.vitals.maxHealth, mana: hud.vitals.maxMana });
 
   /*
@@ -1852,6 +1867,7 @@ function handleDuelRound(msg) {
     beginDuel();
   } else if (msg.phase === 'over') {
     state.duelActive = false;
+    setOnlineScenery(false);
     hud.toast(
       msg.winnerName ? `${msg.winnerName} wins the round` : 'The round is a draw',
       'info',
@@ -1861,8 +1877,34 @@ function handleDuelRound(msg) {
     togglePause(true);
   } else if (msg.phase === 'lobby') {
     state.duelActive = false;
-    dummies.respawnAll();
+    setOnlineScenery(false);
   }
+}
+
+/**
+ * Put the world into, or out of, online-duel mode.
+ *
+ * A duel is two mages on open ground. The practice yard and the ruined walls
+ * both belong to the single-player arena: the dummies eat spells and confuse the
+ * aim assist, and the walls kill bolts in mid-air at a distance where, from the
+ * shooter's end, a death looks identical to a miss with no damage.
+ *
+ * Both are switched off here together and restored together, so the state cannot
+ * end up half-applied — which is exactly what happened when this was done by
+ * hand at three call sites and the walls were hidden while still colliding.
+ *
+ * @param {boolean} on
+ */
+function setOnlineScenery(on) {
+  dummies.setEnabled?.(!on);
+  /*
+   * One call removes the stones and empties the collision table together.
+   *
+   * `player.collider` is this same handle, and its `resolveMove` / `circleCastAt`
+   * read the table the handle just swapped — so the mage stops colliding with
+   * walls that are no longer drawn, without a second call here.
+   */
+  cover.setEnabled(!on);
 }
 
 /** Called when the server's damage takes us to zero. */
@@ -3304,10 +3346,23 @@ function startGame({ mode = 'arena' } = {}) {
   training.setActive(mode === 'training');
   if (mode === 'training') training.reset();
 
+  /*
+   * A local session starts with the arena intact, whatever it followed.
+   *
+   * `arena` and `training` are both single-player views of the same ground, and
+   * both want the walls and the practice yard. A player can also quit straight
+   * into training from a finished duel without a lobby message arriving first,
+   * so the scenery is put back explicitly here rather than relied on. Without
+   * this the dummies exist but are invisible, and the first cast in the training
+   * yard has nothing to hit.
+   *
+   * The duel path turns it off again the moment a round opens, in `prepareDuel`.
+   */
+  setOnlineScenery(false);
+
   if (mode === 'training') {
     // Stand among the dummies, facing the middle, so the first cast has a target.
     player.reset(new THREE.Vector3(0, 0, 17), Math.PI);
-    dummies.respawnAll();
     hud.toast('Training yard — every cast is measured. Chant, then cast.', 'info', 4200);
   } else {
     player.reset(new THREE.Vector3(0, 0, 10.5), Math.PI);

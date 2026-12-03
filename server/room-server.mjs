@@ -157,6 +157,14 @@ const PUBLIC_ROOM_CODE = 'ARENA';
 const PUBLIC_ROOM_NAME = 'The Arena';
 const MAX_PLAYERS = 8;
 
+/**
+ * Seconds between "enough mages are in the room" and the prep phase starting.
+ *
+ * Long enough that a joiner sees the arena before it changes under them, short
+ * enough that nobody sits waiting and wonders whether the game is broken.
+ */
+const AUTO_START_DELAY = 3;
+
 const ADMIN_NAME = 'monochromebutterfly';
 
 /**
@@ -354,6 +362,7 @@ function leaveRoom(ws) {
      */
     room.roundStartedAt = 0;
     room.prepEndsAt = 0;
+    room.autoStartAt = 0;
     room.roundOver = false;
     pushRoom(room);
     ws.roomId = null;
@@ -377,6 +386,32 @@ function leaveRoom(ws) {
   pushRoom(room);
   ws.roomId = null;
   ws.playerId = null;
+}
+
+/**
+ * Start a round when the room is ready for one — on a short countdown.
+ *
+ * The countdown exists for a real reason: a second player joining must not be
+ * dropped into a fight that began before their first frame rendered. `AUTO_START`
+ * gives them a moment to spawn, and gives the round a clean, predictable start
+ * that nobody has to organise.
+ */
+function maybeStartRound(room) {
+  if (room.roundStartedAt || room.roundOver || room.prepEndsAt) return; // already running
+  const players = [...room.players.values()];
+  if (players.length < 2) {
+    // Not enough mages. Cancel any countdown that was running for one who left.
+    room.autoStartAt = 0;
+    return;
+  }
+  if (!room.autoStartAt) {
+    room.autoStartAt = now() + AUTO_START_DELAY;
+    return;
+  }
+  if (now() >= room.autoStartAt) {
+    room.autoStartAt = 0;
+    startRound(room);
+  }
 }
 
 /**
@@ -473,6 +508,7 @@ function endRound(room, winnerId, reason) {
     if (!rooms.has(room.id)) return;
     room.roundStartedAt = 0;
     room.prepEndsAt = 0;
+    room.autoStartAt = 0;
     room.roundOver = false;
     for (const p of room.players.values()) {
       p.hp = STARTING_HP;
@@ -599,6 +635,7 @@ wss.on('connection', (ws) => {
         hp: STARTING_HP,
       });
       pushRoom(joined.room);
+      maybeStartRound(joined.room);
       return;
     }
 
@@ -770,12 +807,23 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.t === MSG.READY) {
+      /*
+       * Ready is now a courtesy, not a gate.
+       *
+       * Rounds used to require every player in the room to press Ready before
+       * anything happened. In a public arena that is a deadlock nobody can see:
+       * a player joins, presses Enter the Arena, and waits forever because the
+       * other mage never opens the lobby panel — where the Ready button lives
+       * and is only rendered while the panel is open. With no round there was no
+       * prep phase, no fight and no damage, which is exactly the report: "the
+       * prep phase never happened and I couldn't damage the other player".
+       *
+       * `maybeStartRound` below is what actually starts rounds now, on a timer
+       * and on join. This handler just records the flag the lobby panel shows.
+       */
       player.ready = true;
       pushRoom(room);
-      const all = [...room.players.values()];
-      if (all.length >= 2 && all.every((p) => p.ready) && !room.roundStartedAt) {
-        startRound(room);
-      }
+      maybeStartRound(room);
       return;
     }
 
@@ -925,6 +973,23 @@ setInterval(() => {
      */
     if (room.prepEndsAt && !room.roundOver && t >= room.prepEndsAt) {
       startFight(room);
+    }
+
+    /*
+     * Auto-start, evaluated every tick for every room.
+     *
+     * The arena is a place people are *in*, not a lobby they organise. Whenever
+     * two mages are standing in a room with no round running, a new round counts
+     * itself down and begins. That covers all three ways a room becomes ready:
+     * someone joined, the previous round finished and reset, or a player who was
+     * blocking the countdown left.
+     *
+     * Checked here rather than armed with a `setTimeout` so that a player leaving
+     * mid-countdown cancels it cleanly — a stray timer would fire into a room that
+     * no longer has two mages in it.
+     */
+    if (!room.roundStartedAt && !room.roundOver && room.players.size >= 2) {
+      maybeStartRound(room);
     }
 
     /*

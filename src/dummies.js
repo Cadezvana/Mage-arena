@@ -285,5 +285,32 @@ export function createDummies(scene) {
         d.body.visible = true;
       }
     },
+
+    /**
+     * Show or hide the whole practice yard.
+     *
+     * A duel is between mages. Leaving six straw men standing in the arena does
+     * three kinds of harm at once: they eat spells aimed at the other player,
+     * they pad the aim assist (which picks the nearest thing in a cone), and
+     * they make it impossible to tell at a glance whether the figure at range is
+     * a person. So online play takes them off the field entirely — not just
+     * marked dead, which still leaves the bodies drawn.
+     *
+     * `setEnabled(false)` is the opposite of `respawnAll`: it parks the group out
+     * of sight and drops them from the target list, so nothing downstream has to
+     * special-case "dead" dummies that are still standing there.
+     */
+    setEnabled(on) {
+      for (const d of dummies) {
+        d.group.visible = Boolean(on);
+        d.alive = Boolean(on);
+        if (on) {
+          d.hp = d.maxHp;
+          d.group.rotation.z = 0;
+          d.body.scale.setScalar(1);
+          d.body.visible = true;
+        }
+      }
+    },
   };
 }

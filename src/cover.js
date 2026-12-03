@@ -91,6 +91,39 @@ export const COVER = [
 ];
 
 /**
+ * The wall table every collision function uses when the caller passes none.
+ *
+ * A live binding rather than a literal `COVER` default on each function, because
+ * online play has no walls and *everything* that asks "is this point in stone"
+ * reads this table — the player controller, the spell solver, the aim assist.
+ * Swapping it is the only way to remove cover without an invisible wall holding
+ * a mage where a wall used to be.
+ *
+ * It is still `COVER` for single-player, which is the whole game except a duel.
+ */
+let ACTIVE_WALLS = COVER;
+
+/** The table collision is currently using. Read-only for callers. */
+export function activeWalls() {
+  return ACTIVE_WALLS;
+}
+
+/**
+ * Point every default-argument collision function at a different wall table.
+ *
+ * Passing `[]` removes walls everywhere at once — rendering is handled by
+ * `setEnabled` on the cover handle, which also hides the meshes. Passing `COVER`
+ * puts the authored layout back.
+ *
+ * @param {object[]} walls
+ * @returns {object[]} the table now in force
+ */
+export function useWalls(walls) {
+  ACTIVE_WALLS = Array.isArray(walls) ? walls : COVER;
+  return ACTIVE_WALLS;
+}
+
+/**
  * Round colliders: the stone circle's pillars and the rubble at their feet.
  *
  * These were drawn by `world.js` and had no collision at all, so a player could
@@ -140,7 +173,7 @@ export const PILLARS = (() => {
  * Rotates the point into each wall's own space, which is cheaper and clearer
  * than building and testing oriented boxes.
  */
-export function blockedAt(x, z, pad = 0, walls = COVER) {
+export function blockedAt(x, z, pad = 0, walls = ACTIVE_WALLS) {
   for (const wall of walls) {
     const dx = x - wall.x;
     const dz = z - wall.z;
@@ -175,7 +208,7 @@ export function blockedAt(x, z, pad = 0, walls = COVER) {
  *
  * @returns {{ t, nx, nz, wall } | null} earliest contact, or null if clear
  */
-export function circleCast(x, z, dx, dz, radius, walls = COVER) {
+export function circleCast(x, z, dx, dz, radius, walls = ACTIVE_WALLS) {
   let best = null;
 
   const consider = (t, nx, nz, wall) => {
@@ -328,7 +361,7 @@ export function surfaceAt(x, z, maxY = Infinity) {
  *
  * @returns {{ t, nx, nz, wall } | null}
  */
-export function circleCastAt(x, z, dx, dz, radius, feet, height, walls = COVER) {
+export function circleCastAt(x, z, dx, dz, radius, feet, height, walls = ACTIVE_WALLS) {
   const head = feet + height;
   let best = null;
   const consider = (t, nx, nz, wall) => {
@@ -415,7 +448,7 @@ export function circleCastAt(x, z, dx, dz, radius, feet, height, walls = COVER) 
 /**
  * Height-aware push-out, the companion to `circleCastAt`.
  */
-export function depenetrateAt(x, z, radius, feet, height, walls = COVER) {
+export function depenetrateAt(x, z, radius, feet, height, walls = ACTIVE_WALLS) {
   const head = feet + height;
   const solidBox = (wall) => {
     const ground = groundHeight(wall.x, wall.z);
@@ -471,7 +504,7 @@ export function depenetrateAt(x, z, radius, feet, height, walls = COVER) {
  *
  * @returns {{x, z}} a corrected position, or the input if nothing overlapped
  */
-export function depenetrate(x, z, radius, walls = COVER) {
+export function depenetrate(x, z, radius, walls = ACTIVE_WALLS) {
   let ca = PILLARS[0];
   for (const wall of walls) {
     const c = Math.cos(-wall.rot);
@@ -519,7 +552,7 @@ export function depenetrate(x, z, radius, walls = COVER) {
  * this a handful of arithmetic per projectile per frame, which matters when an
  * ultimate has thirty bolts in the air.
  */
-export function segmentHit(from, to, step = 0.25, walls = COVER) {
+export function segmentHit(from, to, step = 0.25, walls = ACTIVE_WALLS) {
   const dx = to.x - from.x;
   const dz = to.z - from.z;
   const dist = Math.hypot(dx, dz);
@@ -565,7 +598,7 @@ export function segmentHit(from, to, step = 0.25, walls = COVER) {
  * @param {{ radius:number, feet:number, height:number, walls?:object[] }} opts
  * @returns {{ x:number, z:number, hit:boolean }}
  */
-export function resolveMove(x, z, mx, mz, { radius, feet, height, walls = COVER } = {}) {
+export function resolveMove(x, z, mx, mz, { radius, feet, height, walls = ACTIVE_WALLS } = {}) {
   const MAX_PASSES = 4;
   // Bigger than any distance a body travels in a frame at sprint speed, so the
   // push-out always clears the stone rather than chasing it.
@@ -640,7 +673,7 @@ export function resolveMove(x, z, mx, mz, { radius, feet, height, walls = COVER 
 }
 
 /** Is a point clear of cover at the given height? Used for spawns and shots. */
-export function blockedAtHeight(x, y, z, walls = COVER) {
+export function blockedAtHeight(x, y, z, walls = ACTIVE_WALLS) {
   const wall = blockedAt(x, z, 0, walls);
   if (!wall) return null;
   const ground = groundHeight(wall.x, wall.z);
@@ -728,9 +761,46 @@ export function createCover(scene) {
 
   scene.add(group);
 
+  /*
+   * Online mode has no walls.
+   *
+   * A duel is fought at range, across open ground, between two mages who can see
+   * each other. The ruined walls are scenery for exploring the arena alone — and
+   * worse than scenery in a duel, because a bolt that dies on a wall 19 m from the
+   * caster looks, from the shooter's end, exactly like a hit that did no damage.
+   * That is one of the reasons "I couldn't damage the other player" was hard to
+   * diagnose: the walls were eating the shots.
+   *
+   * Hiding them is not enough. Everything that asks "is this point in stone"
+   * reads this object, so the collision table has to empty as well, or the mage
+   * would walk into invisible walls where nothing is drawn.
+   */
+  /**
+   * Turn the whole cover layer on or off, collision included.
+   *
+   * One call does both jobs, because doing only one of them is a bug either way:
+   * hiding the meshes alone leaves invisible walls, and emptying the table alone
+   * leaves walls you walk straight through.
+   *
+   * @param {boolean} on
+   * @returns {object[]} the table now in force
+   */
+  function setEnabled(on) {
+    group.visible = Boolean(on);
+    return useWalls(on ? COVER : []);
+  }
+
   return {
     group,
     pieces,
+    /** The active wall table: the authored layout, or none when cover is off. */
+    get walls() {
+      return ACTIVE_WALLS;
+    },
+    setEnabled,
+    isEnabled() {
+      return group.visible;
+    },
     /** Exposed so the player controller and spell system share one truth. */
     blockedAt,
     segmentHit,

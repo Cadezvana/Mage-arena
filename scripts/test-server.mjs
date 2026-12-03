@@ -294,6 +294,47 @@ console.log('round behaviour (live server)');
   d.close();
 }
 
+// ---------------------------------------------------------------------------
+// A round must start without anyone pressing Ready.
+//
+// This is the "there should be a 10 second prep phase at the start which never
+// happened and I couldn't damage the other player" bug, reproduced exactly: two
+// mages in the public arena, neither of them opening the duel panel, so neither
+// ever presses Ready. Rounds used to require *every* player's Ready, so no round
+// ever began, `duelActive` stayed false on both clients, and every hit claim was
+// discarded by the client before it was even sent.
+//
+// The fix was to start the round on the room clock. This test would have failed
+// loudly against the old behaviour, which is the point of adding it.
+// ---------------------------------------------------------------------------
+{
+  const a = client(url);
+  const b = client(url);
+  await wait(300);
+  send(a, { t: 'create', name: 'Amelia' });
+  const room = await until(a, (e) => e.t === 'room' && e.id);
+  send(b, { t: 'join', room: room.id, name: 'Bertrand' });
+  await until(a, (e) => e.t === 'room' && e.members?.length === 2);
+
+  // Deliberately nothing here: no `ready`, from either client, ever.
+  const prep = await until(a, (e) => e.t === 'round' && e.phase === 'prep', 6000);
+  check('a round opens with prep without anyone pressing Ready', Boolean(prep));
+  check('that prep is the full ten seconds', prep?.prepTime === 10, `prepTime ${prep?.prepTime}`);
+
+  const live = await until(a, (e) => e.t === 'round' && e.phase === 'fight', 14000);
+  check('the fight begins on the clock, still with no Ready', Boolean(live));
+
+  // And the whole reason it matters: a hit now lands.
+  const members = (await until(a, (e) => e.t === 'room' && e.members?.length === 2)).members;
+  const target = members.find((m) => m.name === 'Bertrand');
+  send(a, { t: 'hit', target: target.id, amount: 18, element: 'fire' });
+  const dmg = await until(b, (e) => e.t === 'damage', 3000);
+  check('a hit lands in a round started without Ready', Boolean(dmg), 'no damage message arrived');
+
+  a.close();
+  b.close();
+}
+
 cleanup();
 console.log(failures.length === 0 ? `round behaviour ok (${passed})` : `round behaviour FAILED (${failures.length})`);
 for (const f of failures) console.error('  · ' + f);

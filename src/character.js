@@ -14,10 +14,28 @@ const TRIM = 0xc9a86a;
 const SKIN = 0xc08464;
 const BELT = 0x8a5a3a;
 
-// The player's body is deliberately smaller than life: the camera sits at eye
-// height, so a true-scale torso would press against the near plane. At 0.62 the
-// robe reads correctly when you look down.
+/*
+ * The player's own body is drawn smaller than life.
+ *
+ * The camera sits at eye height inside the head, so a true-scale torso presses
+ * against the near plane and the robe fills the bottom third of the screen. At
+ * 0.62 it reads correctly when you look down at yourself.
+ *
+ * This is a *first-person* correction and nothing else. The same number was
+ * being applied to other players' bodies, which are viewed from outside — so
+ * every mage you met in a duel was a two-thirds-scale doll, and the one thing you
+ * need to judge in a fight (how tall the other person is, and therefore whether
+ * your bolt is going to clear their head) was wrong by a third.
+ */
 const BODY_SCALE = 0.62;
+
+/**
+ * The scale another player's body should be drawn at.
+ *
+ * Full size: a remote mage is seen from outside, at range, and has to look like
+ * a person standing on the same ground as you.
+ */
+export const REMOTE_BODY_SCALE = 1;
 
 export function buildCharacter() {
   const root = new THREE.Group();

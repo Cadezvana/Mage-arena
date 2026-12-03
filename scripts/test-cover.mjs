@@ -7,7 +7,7 @@
  * of those ways at least once, so they are pinned here rather than trusted to a
  * screenshot.
  */
-import { COVER, PILLARS, blockedAt } from '../src/cover.js';
+import { COVER, PILLARS, blockedAt, useWalls, activeWalls } from '../src/cover.js';
 import { spawnPoint } from '../src/net/protocol.js';
 
 const PLAYER_RADIUS = 0.4;
@@ -77,6 +77,44 @@ const quadrants = new Set();
 for (const c of COVER) quadrants.add(`${c.x >= 0 ? 'E' : 'W'}${c.z >= 0 ? 'S' : 'N'}`);
 if (quadrants.size < 4) fail(`cover only occupies ${quadrants.size} quadrant(s)`);
 else pass('cover reaches all four quadrants');
+
+// 5. Online mode: no walls at all.
+//
+//    A duel is fought on open ground. The trap here is doing only half the job —
+//    hiding the stones while the collision table still holds them, so a mage
+//    walks into a wall that is not drawn. Both halves are asserted, because the
+//    half that breaks is invisible on screen.
+{
+  const before = COVER.length;
+
+  // Note the order: solidity is read *before* the table is emptied, or the
+  // control case is measured in the state it is meant to contrast against.
+  const stone = COVER[0];
+  if (!blockedAt(stone.x, stone.z, PLAYER_RADIUS)) {
+    fail(`cover piece 0 at ${stone.x},${stone.z} is not solid offline — test is meaningless`);
+  } else {
+    pass('the test point is solid stone in the authored layout');
+  }
+
+  const emptied = useWalls([]);
+  if (emptied.length !== 0) fail('useWalls([]) left walls in the table');
+  else pass('online mode empties the wall table');
+
+  if (activeWalls().length !== 0) fail('activeWalls() still reports walls online');
+  else pass('activeWalls() agrees there is no cover');
+
+  if (blockedAt(stone.x, stone.z, PLAYER_RADIUS)) {
+    fail('a point inside a wall is still blocked with cover switched off');
+  } else {
+    pass('ground where a wall stood is walkable in online mode');
+  }
+
+  useWalls(COVER);
+  if (activeWalls().length !== before) fail('restoring cover did not restore the layout');
+  else pass('leaving online mode restores all cover');
+  if (!blockedAt(stone.x, stone.z, PLAYER_RADIUS)) fail('cover did not become solid again');
+  else pass('restored cover is solid again');
+}
 
 console.log(failures === 0 ? 'cover layout ok' : `cover layout FAILED (${failures})`);
 process.exit(failures === 0 ? 0 : 1);
