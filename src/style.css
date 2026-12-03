@@ -4623,6 +4623,14 @@ body.typing .nt {
   display: flex;
   align-items: stretch;
   justify-content: center;
+  /*
+   * No backdrop blur: this screen's own background composites to ~99.4%
+   * opaque, so there is nothing behind it to see — but the blur still cost
+   * the compositor a full-screen re-blur every frame the map was panned or
+   * zoomed, on top of everything the map itself does. Removing it is visually
+   * identical and keeps the GPU free for the tree.
+   */
+  backdrop-filter: none;
   background:
     radial-gradient(ellipse at 50% 0%, rgba(52, 40, 22, 0.5), rgba(6, 5, 4, 0.94) 70%),
     rgba(6, 5, 4, 0.9);
