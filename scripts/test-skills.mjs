@@ -66,10 +66,18 @@ test('the world map holds every ability in the game', () => {
    * from the fusions hanging off it.
    */
   const posts = W.nodes.filter((n) => n.kind === 'seam-post').length;
-  assert.equal(W.nodes.length, 267 + posts, '261 abilities + 6 cores + seam posts');
+  /*
+   * Spoke feet are the zero-radius markers a great work's school lines land on.
+   * They are drawing structure like the seam posts, not abilities, so they are
+   * counted separately too.
+   */
+  const feet = W.nodes.filter((n) => n.kind === 'spoke-foot').length;
+  assert.equal(W.nodes.length, 267 + posts + feet, '261 abilities + 6 cores + seam posts + spoke feet');
   assert.ok(posts > 0, 'the layout should place seam posts');
-  const abilities = W.nodes.filter((n) => n.kind !== 'core' && n.kind !== 'seam-post');
+  const abilities = W.nodes.filter((n) => n.kind !== 'core' && n.kind !== 'seam-post' && n.kind !== 'spoke-foot');
   assert.equal(abilities.length, 261);
+  // One foot per contributing school on every great work: three each.
+  assert.equal(feet, 21 * 3, 'each great work gets one spoke foot per school');
   assert.equal(W.nodes.filter((n) => n.kind === 'fusion').length, 90);
   assert.equal(W.nodes.filter((n) => n.kind === 'secret').length, 21);
   assert.equal(W.nodes.filter((n) => n.kind === 'node').length, 150);

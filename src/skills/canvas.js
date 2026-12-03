@@ -797,11 +797,36 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
      * registers that cost more to cut off get a larger share.
      */
     const reach = Math.max(outer, coreR);
-    const openRadius = (() => {
-      const share = world.openShare ?? 0.72;
-      // Never tighter than the core ring plus air, so the schools always read.
-      return Math.max(coreR * 1.5, reach * share);
+    /*
+     * Open on the six cores and nothing else.
+     *
+     * The request was explicit: at first you should see only the middle six
+     * elements, and everything beyond them is found by scrolling out. That is a
+     * different intent from "open reasonably close" — it is a deliberate
+     * reveal — so the opening radius is now the core ring itself plus a margin
+     * for the circles' own bodies, not a share of the register's reach.
+     *
+     * `openRadius` is still read from the world so a layout can override it, but
+     * the default no longer looks at how much a register *contains*. What you can
+     * see on opening is the same on every tab: the hub and its six schools.
+     */
+    const ringR = (() => {
+      let r = 0;
+      for (const n of world.nodes) {
+        if (n.kind !== 'core') continue;
+        r = Math.max(r, Math.hypot(n.x - world.cx, n.y - world.cy) + n.r);
+      }
+      return r || coreR;
     })();
+    /*
+     * 1.06, not 1.32.
+     *
+     * The cores are drawn large, and at 1.32 the ring of first abilities was
+     * already half on screen — the brief was *only* the middle six, with
+     * everything else found by scrolling out. A hair over the ring's own radius
+     * leaves the six circles filling the frame with just their edges inside it.
+     */
+    const openRadius = world.openRadius ?? ringR * 1.06;
     fitScale = Math.min(rect.width, rect.height) / (openRadius * 2 * 0.98);
 
     /*

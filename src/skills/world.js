@@ -176,8 +176,18 @@ function separate(nodes, iterations = 30, margin = 0.6) {
         const uy = dy / d;
         // Move both apart along the collision normal, but weighted so a core or
         // a big node gives way less than a small one.
-        const wa = b.r / (a.r + b.r);
-        const wb = a.r / (a.r + b.r);
+        /*
+         * Guard the weight division.
+         *
+         * `separate` splits the push by each node's radius, so a node with
+         * radius 0 and a neighbour with radius 0 divides by zero — and because
+         * the weights are then NaN, *every* subsequent push on those nodes is
+         * NaN too, which spreads across the whole map in one pass. Zero-radius
+         * markers (the spoke feet on the great works) are exactly that case.
+         */
+        const total = a.r + b.r;
+        const wa = total > 0 ? b.r / total : 0.5;
+        const wb = total > 0 ? a.r / total : 0.5;
         a.x -= ux * push * wa * 2;
         a.y -= uy * push * wa * 2;
         b.x += ux * push * wb * 2;
@@ -300,6 +310,17 @@ const REGISTER_PROFILE = {
      */
     triple: 34,
     tripleRadius: { ultimate: 3.9, transformation: 4.6 },
+    /*
+     * The fusion ring is not shown in this register, but the layout still places
+     * it — every register builds the whole world and the filter decides what is
+     * drawn. Without a radius here it fell back to the module default of 88,
+     * which puts the hidden pairs *outside* the triples at 34; the triples then
+     * anchor to nodes that sit further out than they do and the bounds pass ends
+     * up with NaN. Kept inside the triples so the geometry is ordered even
+     * though only the outer ring is visible.
+     */
+    hybrid: 22,
+    packHybrid: 5.4,
     // All 21 great works have to be in frame on open; losing one off the edge
     // means losing the thing this register exists to show.
     openShare: 0.94,
@@ -658,8 +679,70 @@ export function layoutWorld(tree, names = {}, { register = 0 } = {}) {
        * the circles the spokes need, and nothing more.
        */
       anchor.sharedAnchor = true;
-      edges.push({ from: anchor, to: placed, kind: 'secret' });
+      /*
+       * The anchor edge is no longer pushed here.
+       *
+       * It used to be the triple's only connection. Now all three schools get a
+       * spoke below, and one of those terminates at this anchor, so pushing it
+       * here as well drew that school's line twice — four edges per secret
+       * instead of three.
+       */
     }
+
+    /*
+     * A great work shows all three of its schools.
+     *
+     * The single anchor above answers "what does this grow from", but a triple
+     * is defined by *three* schools and one line says nothing about the other
+     * two — the three-element register read as floating diamonds joined to the
+     * tree by a single thread each. Every contributing school now gets its own
+     * spoke, drawn from the nearest node of that school so the lines are short
+     * hops rather than chords back to the hub.
+     *
+     * Each spoke terminates at its own small marker on the secret's rim rather
+     * than at the centre, so three lines arriving do not pile on one point.
+     */
+    const schools = (secret.elements || []).slice(0, 3);
+    schools.forEach((el, si) => {
+      /*
+       * The spoke's foot, on the circle's own rim.
+       *
+       * Spread evenly around the node and biased toward its parent's direction,
+       * so the three feet sit where the lines actually come from instead of
+       * crossing the circle to reach the far side.
+       */
+      const towardParent = (() => {
+        const parent = coreByElement[el];
+        if (!parent) return placed.angle;
+        return Math.atan2(parent.y - placed.y, parent.x - placed.x);
+      })();
+      const footAngle = towardParent + (si - 1) * 0.5;
+      const foot = {
+        x: placed.x + Math.cos(footAngle) * placed.r * 0.92,
+        y: placed.y + Math.sin(footAngle) * placed.r * 0.92,
+      };
+      /*
+       * The foot is a real node, not a bare coordinate.
+       *
+       * The map hides any edge whose `from` is not visible, so an edge rooted on
+       * a plain object made the spokes vanish the moment the register was
+       * filtered — the great works came out as floating diamonds again. These are
+       * zero-radius markers that are always shown, so the lines survive the
+       * filter without adding a circle to the map.
+       */
+      const from = {
+        x: foot.x,
+        y: foot.y,
+        r: 0,
+        kind: 'spoke-foot',
+        id: `${placed.id}-foot-${el}`,
+        element: el,
+        // Structural: always drawn in every register, never interactive.
+        sharedAnchor: true,
+      };
+      nodes.push(from);
+      edges.push({ from: anchor && anchor.element === el ? anchor : from, to: placed, kind: 'secret' });
+    });
   });
 
   // ------------------------------------------------- automatic de-overlap pass
