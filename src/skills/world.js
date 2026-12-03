@@ -31,24 +31,24 @@
 const TAU = Math.PI * 2;
 
 /** Six schools around a small empty hub. */
-export const RING_CORE = 21.5;
+export const RING_CORE = 43.0;
 export const CORE_NODE_RADIUS = 5.6;
 
 /** Rings for each school's four-node branch chain. */
-export const RING_SCHOOL = [38.0, 47.0, 56.0, 65.0];
+export const RING_SCHOOL = [76.0, 94.0, 112.0, 130.0];
 
 /** Each branch's two capstones. */
-export const RING_CAPSTONE = 74.0;
+export const RING_CAPSTONE = 148.0;
 
 /**
  * Six rings for a hybrid cluster's six slots. The first ring has to clear the
  * school capstone ring (47.5) — a hybrid is tethered to its parent cores and
  * that line crosses the school fan, so the band cannot weave through it.
  */
-const RING_HYBRID = [88.0, 95.0, 102.0, 109.0, 116.0, 123.0];
+const RING_HYBRID = [176.0, 190.0, 204.0, 218.0, 232.0, 246.0];
 
 /** Four rings for the triples. */
-const RING_TRIPLE = 132.0;
+const RING_TRIPLE = 264.0;
 
 /** Half-width of a school's angular wedge, in radians. */
 const WEDGE_HALF = 0.36;
@@ -228,10 +228,21 @@ const REGISTER_PROFILE = {
    * since there are no seams to leave room for.
    */
   1: {
-    core: 8.5,
+    /*
+     * Spacing doubled across every register.
+     *
+     * The circles were correct but the gaps between them were not: at the old
+     * radii a forty-unit ring held ten nodes and the map read as a texture
+     * rather than a set of choices. Doubling only the *rings* (not the node
+     * radii) doubles the empty ground between circles while leaving each circle
+     * exactly the size it was, which is the cheap half of the change and the
+     * half that actually buys legibility. The opening view is computed from the
+     * core ring, so it follows automatically.
+     */
+    core: 17,
     coreRadius: 3.4,
-    school: [17, 29, 41, 53],
-    capstone: 65,
+    school: [34, 58, 82, 106],
+    capstone: 130,
     /*
      * Open close on the school wheel.
      *
@@ -251,7 +262,7 @@ const REGISTER_PROFILE = {
    * away from. The seam posts straddle the middle of that reach.
    */
   2: {
-    core: 7.0,
+    core: 14,
     coreRadius: 2.8,
     /*
      * The single-element chain is deliberately tight here.
@@ -261,8 +272,8 @@ const REGISTER_PROFILE = {
      * they take outward is a unit the pair clusters cannot use, and the pairs are
      * both wider (six nodes each) and more numerous per degree of arc.
      */
-    school: [11, 16, 21, 26],
-    capstone: 32,
+    school: [22, 32, 42, 52],
+    capstone: 64,
     wedge: 0.5,
     capFan: 0.26,
     schoolRadius: { basic: 1.2, intermediate: 1.4, advanced: 1.6, master: 1.8, ultimate: 2.1, transformation: 2.3 },
@@ -275,8 +286,8 @@ const REGISTER_PROFILE = {
      * pairs are near the hub *and* separated from each other, which is the whole
      * point of this tab: the pairings are the subject.
      */
-    hybrid: 34,
-    packHybrid: 7.4,
+    hybrid: 68,
+    packHybrid: 14.8,
     /*
      * Open showing most of this register.
      *
@@ -293,10 +304,10 @@ const REGISTER_PROFILE = {
    * spoke, far enough out that the three-way tension that makes it is legible.
    */
   3: {
-    core: 7.0,
+    core: 14,
     coreRadius: 2.8,
-    school: [11, 16, 21, 26],
-    capstone: 32,
+    school: [22, 32, 42, 52],
+    capstone: 64,
     wedge: 0.5,
     capFan: 0.26,
     schoolRadius: { basic: 1.2, intermediate: 1.4, advanced: 1.6, master: 1.8, ultimate: 2.1, transformation: 2.3 },
@@ -308,7 +319,7 @@ const REGISTER_PROFILE = {
      * unrelated diagrams. Brought in, the spokes from the anchors are short and
      * the whole thing reads as one figure.
      */
-    triple: 34,
+    triple: 68,
     tripleRadius: { ultimate: 3.9, transformation: 4.6 },
     /*
      * The fusion ring is not shown in this register, but the layout still places
@@ -319,8 +330,8 @@ const REGISTER_PROFILE = {
      * up with NaN. Kept inside the triples so the geometry is ordered even
      * though only the outer ring is visible.
      */
-    hybrid: 22,
-    packHybrid: 5.4,
+    hybrid: 44,
+    packHybrid: 10.8,
     // All 21 great works have to be in frame on open; losing one off the edge
     // means losing the thing this register exists to show.
     openShare: 0.94,
@@ -343,7 +354,7 @@ export function layoutWorld(tree, names = {}, { register = 0 } = {}) {
         WEDGE_HALF: P.wedge,
         // A single radius now: the cluster builds its own depth outward from it.
         RING_HYBRID: Array.isArray(P.hybrid) ? P.hybrid[0] : P.hybrid || RING_HYBRID[0],
-        PACK_HYBRID: P.packHybrid || 6.2,
+        PACK_HYBRID: P.packHybrid || 12.4,
         RING_TRIPLE: P.triple || RING_TRIPLE,
         NODE_RADIUS: P.schoolRadius ? { ...NODE_RADIUS, ...P.schoolRadius } : NODE_RADIUS,
         HYBRID_RADIUS: P.hybridRadius ? { ...NODE_RADIUS, ...P.hybridRadius } : NODE_RADIUS,
@@ -355,7 +366,7 @@ export function layoutWorld(tree, names = {}, { register = 0 } = {}) {
         RING_CAPSTONE,
         WEDGE_HALF,
         RING_HYBRID: RING_HYBRID[0],
-        PACK_HYBRID: 6.2,
+        PACK_HYBRID: 12.4,
         RING_TRIPLE,
         NODE_RADIUS,
         HYBRID_RADIUS: NODE_RADIUS,

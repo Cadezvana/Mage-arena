@@ -6359,8 +6359,14 @@ body.chanting-words .chant-breakdown {
   display: grid;
   place-items: center;
   padding: 0;
-  border: calc(var(--d) * 0.012) solid rgba(196, 172, 122, 0.24);
+  /*
+   * Proportional, with a floor. `calc(var(--d) * 0.012)` alone let the ring
+   * vanish on the smallest nodes; a bare pixel value would be the wrong size on
+   * every other one. `max()` gives both: hairline always, thicker on big circles.
+   */
+  border: max(1px, calc(var(--d) * 0.012)) solid rgba(196, 172, 122, 0.24);
   border-radius: 50%;
+  box-sizing: border-box;
   background: radial-gradient(circle at 50% 34%, rgba(21, 17, 12, 0.96), rgba(9, 7, 5, 0.99) 74%);
   color: rgba(232, 222, 200, 0.55);
   cursor: pointer;
@@ -6399,13 +6405,24 @@ body.chanting-words .chant-breakdown {
   transition: opacity 0.2s ease;
 }
 
-/* A hairline inner rim, so the disc has an edge inside the outer ring. */
+/*
+ * A hairline inner rim, so the disc has an edge inside the outer ring.
+ *
+ * The width is a fraction of --d, not `1px`. The whole map is a fixed set of
+ * world pixels scaled by a CSS transform, so a node is often laid out a *few
+ * pixels across* and then magnified twenty times. A `1px` border on a 3.4px box
+ * is clamped to half the box and then blown up, which draws the rim as a bar
+ * straight across the circle — which is what made the small nodes read as ovals
+ * and capsules instead of circles. Anything inside a node has to be proportional
+ * or it lands in the wrong coordinate system.
+ */
 .mn-face::after {
   content: '';
   position: absolute;
   inset: 14%;
   border-radius: 50%;
-  border: 1px solid color-mix(in srgb, var(--el) 16%, transparent);
+  border: max(1px, calc(var(--d) * 0.02)) solid color-mix(in srgb, var(--el) 16%, transparent);
+  box-sizing: border-box;
   transition: border-color 0.2s ease;
 }
 
@@ -6429,9 +6446,9 @@ body.chanting-words .chant-breakdown {
   position: absolute;
   top: 2.5%;
   left: 50%;
-  width: calc(var(--d) * 0.012);
-  height: calc(var(--d) * 0.085);
-  margin-left: calc(var(--d) * -0.006);
+  width: max(1px, calc(var(--d) * 0.012));
+  height: max(1.5px, calc(var(--d) * 0.085));
+  margin-left: calc(max(1px, var(--d) * 0.012) * -0.5);
   border-radius: 1px;
   background: color-mix(in srgb, var(--el) 45%, transparent);
   transform-origin: 50% calc(var(--d) * 0.475);
@@ -6443,7 +6460,8 @@ body.chanting-words .chant-breakdown {
   position: absolute;
   inset: -7%;
   border-radius: 50%;
-  border: 1px solid transparent;
+  box-sizing: border-box;
+  border: max(1px, calc(var(--d) * 0.015)) solid transparent;
   transition: border-color 0.22s ease, box-shadow 0.22s ease;
 }
 
