@@ -5,6 +5,7 @@
  * flight behaviour, trail, and impact so they read differently at a glance.
  */
 import * as THREE from 'three';
+import { buildField } from './fieldfx.js';
 import { ELEMENT_INFO } from './magic.js';
 import { blockedAtHeight } from './cover.js';
 import { SUBSTANCES, substanceOf } from './substance.js';
@@ -958,7 +959,16 @@ export function boltBodyFor(spell) {
 // Spell system
 // ---------------------------------------------------------------------------
 
-export function createSpellSystem(scene, { getTargets } = {}) {
+/**
+ * @param {THREE.Scene} scene
+ * @param {object} [opts]
+ * @param {() => object[]} [opts.getTargets] everything a spell may hit
+ * @param {() => object}   [opts.getPlayer]  the caster, for field effects that
+ *   care whether the mage is standing in them
+ * @param {(amount: number, field: object) => void} [opts.onHeal] called once a
+ *   second by a healing field while the caster stands inside it
+ */
+export function createSpellSystem(scene, { getTargets, getPlayer, onHeal } = {}) {
   const projectiles = [];
   const effects = [];
 
@@ -1955,6 +1965,11 @@ export function createSpellSystem(scene, { getTargets } = {}) {
     analysis,
     cone = Math.PI / 5,
     speed = 34,
+    // The form the spell's own description promised, and how long to keep it.
+    archetype = null,
+    life = 0,
+    tier = null,
+    circle = null,
   }) {
     /*
      * The colour a shaped spell draws in comes from its *substance* when it has
@@ -1973,6 +1988,54 @@ export function createSpellSystem(scene, { getTargets } = {}) {
     const aim = direction.clone().normalize();
     const origin2 = origin.clone();
     origin2.y = Math.max(origin2.y, 1.1);
+
+    /*
+     * The archetype decides where the spell happens.
+     *
+     * A form that owns a place in the world — a pool, a pillar, a wall, a swarm
+     * — is placed at the aim point (or at the mage's feet for a self-centred
+     * one) and left standing for its own duration. Everything else keeps the
+     * instantaneous shapes below. `fields` is the list of those places, ticked
+     * by `updateAbilities`.
+     */
+    const fieldCentre = (() => {
+      if (!archetype || !archetype.form || archetype.form === 'bolt') return null;
+      if (delivery === 'self' || archetype.form === 'orbit') {
+        // Something that circles the caster belongs on the caster.
+        return origin.clone().setY(groundHeightAt(origin.x, origin.z));
+      }
+      const reach = Math.min(range || 16, 16);
+      return origin2.clone().addScaledVector(aim, reach * 0.75).setY(0);
+    })();
+    const placed = fieldCentre
+      ? buildField(archetype, {
+          position: fieldCentre.clone().setY(groundHeightAt(fieldCentre.x, fieldCentre.z)),
+          radius: radius || (archetype.form === 'pillar' ? 6 : 5),
+          color: info.color,
+          life: life || 4,
+          circle,
+        })
+      : null;
+    if (placed) {
+      scene.add(placed.object);
+      abilities.push({
+        kind: 'archetype',
+        field: placed,
+        centre: placed.object.position.clone(),
+        reach: placed.healRadius || radius || 5,
+        element,
+        elements: elements || (element ? [element] : []),
+        info,
+        title,
+        spellId,
+        // Pools restore health to the mage standing in them, which is the half
+        // of "a pool of healing" that damage alone cannot express.
+        healRate: archetype.heals ? Math.max(3, Math.round(damage * 0.05)) : 0,
+        tick: 0,
+        damage: 0,
+        maxLife: life || 4,
+      });
+    }
 
     /** Damage one target, with a floating number at its chest. */
     const smite = (target, amount, point) => {
@@ -2411,6 +2474,35 @@ export function createSpellSystem(scene, { getTargets } = {}) {
           spawnRing(a.centre.clone().setY(a.centre.y + 0.1), a.info.color, a.reach * 0.9, 0.5, { flat: true });
         }
         if (a.life > a.maxLife) dead = true;
+      } else if (a.kind === 'archetype') {
+        /*
+         * A placed form: the geometry animates itself, the game only has to
+         * decide who is standing in it.
+         *
+         * A healing pool ticks once a second and restores the caster while they
+         * remain inside it — that is what makes "a pool of healing" a *place*
+         * rather than a burst that happens to be green. The damaged forms were
+         * already applied at cast time by the delivery switch, so this loop
+         * deliberately adds no damage of its own.
+         */
+        const finished = a.field.update(dt);
+        if (a.healRate > 0) {
+          a.tick += dt;
+          if (a.tick >= 1) {
+            a.tick = 0;
+            const caster = getPlayer ? getPlayer() : null;
+            if (caster?.position) {
+              const here = caster.position.clone().setY(0);
+              if (here.distanceTo(a.centre.clone().setY(0)) <= a.reach + 0.6) {
+                onHeal?.(a.healRate, a);
+              }
+            }
+          }
+        }
+        if (finished) {
+          a.field.dispose();
+          dead = true;
+        }
       } else if (a.kind === 'line' || a.kind === 'beam' || a.kind === 'fan') {
         if (a.group && a.kind !== 'fan') {
           a.group.material.opacity = Math.max(0, 0.9 * (1 - a.life / a.maxLife));

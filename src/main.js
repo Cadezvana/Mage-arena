@@ -39,10 +39,12 @@ import { createAudio } from './audio.js';
 import { createWand } from './wand.js';
 import { buildCharacter } from './character.js';
 import { analyzeChant, ELEMENT_INFO } from './magic.js';
-import { chantStrength } from './chant-power.js';
+import { chantStrength, countLines } from './chant-power.js';
 import { createSlots, slotForKey } from './slots.js';
 import { boundSpells, namedSpellIn, passiveNamedIn, recommendSpells, DELIVERY_LABEL } from './spellbook.js';
-import { manaCostFor, manaRegenStep, beginLockout, BASE_REGEN, ULTIMATE_LOCKOUT } from './mana.js';
+import { manaCostFor, manaRegenStep, beginLockout, ultimateCosts, BASE_REGEN } from './mana.js';
+import { checkChant, schoolsRequired, linesRequired } from './chant-rules.js';
+import { moveKind, performMove, buildRift, previewMove } from './movement.js';
 import { substanceOf } from './substance.js';
 import { createShield, damageMultiplier } from './shield.js';
 import {
@@ -287,6 +289,8 @@ function adviseSpells(text) {
 
   return list.map(({ spell, reasons, matchedKeywords }) => {
     const info = ELEMENT_INFO[spell.element] || ELEMENT_INFO.arcane;
+    const schools = schoolsRequired(spell);
+    const tier = spell.tier || 'basic';
     return {
       name: spell.name,
       glyph: info.glyph,
@@ -294,6 +298,22 @@ function adviseSpells(text) {
       shape: DELIVERY_LABEL[spell.delivery] || DELIVERY_LABEL[spell.kind] || '',
       why: reasons.length ? reasons[0] : `${spell.mana} mana`,
       matched: matchedKeywords || [],
+      /*
+       * What the suggestion is *worth*, for the wheel.
+       *
+       * The column used to show a name, a reason and a vertical word, which told
+       * a player what a spell was called but nothing about what it would cost
+       * them to reach for it. The tier is the single most useful fact there: an
+       * ultimate in the list is a different proposition from a basic, and the
+       * wheel has to draw them differently.
+       */
+      tier,
+      schools,
+      // One colour per school, so a fusion reads as two colours at once.
+      schoolColors: schools.map((el) => (ELEMENT_INFO[el] || ELEMENT_INFO.arcane).css),
+      mana: spell.mana,
+      // How many lines this spell will demand, so the wheel can say so.
+      linesNeeded: linesRequired(spell),
     };
   });
 }
@@ -380,6 +400,16 @@ const player = createPlayer(camera, canvas);
 // Cover is authored once and shared: the player collides with the same table the
 // spell system uses to block shots.
 const cover = createCover(scene);
+
+/**
+ * Live movement rifts.
+ *
+ * Each entry is a small object with its own `update(dt)` returning false when it
+ * is spent. Kept in a plain array rather than the scene graph so a rift can
+ * dispose its own geometry the moment it closes — a teleport that leaks a mesh
+ * every cast would be felt within a duel.
+ */
+const rifts = [];
 player.collider = cover;
 
 /*
@@ -459,6 +489,15 @@ for (const d of dummies.list) makeStatusBearer(d, 'practice dummy');
 
 const spells = createSpellSystem(scene, {
   getTargets: () => dummies.list,
+  /*
+   * The caster, for the field effects that care whether the mage is standing
+   * in them — a healing pool restores you only while you are inside it.
+   */
+  getPlayer: () => player,
+  onHeal: (amount, field) => {
+    hud.vitals.heal(amount);
+    hud.floatHeal?.(amount, field.centre);
+  },
 });
 /*
  * Multiplayer.
@@ -683,9 +722,6 @@ chat = createChat({
   },
 });
 
-// One live lockout record, shared by every path that can spend mana.
-const manaState = state.mana;
-
 const magicCircle = createMagicCircle(camera);
 const shield = createShield(camera);
 const wand = createWand(camera);
@@ -744,7 +780,16 @@ const state = {
   // per cast, cleared when it lands. See `sweepForOpponentHits`.
   duelShot: null,
   abilityCooldowns: {},
-};
+}
+
+/*
+ * One live lockout record, shared by the cast path and the render loop.
+ *
+ * Declared immediately after `state` rather than beside the magic circle: the
+ * cast functions are defined further up the file and reference this, and an
+ * alias created above `state` is in its temporal dead zone at module load.
+ */
+const manaState = state.mana;
 
 // ---------------------------------------------------------------------------
 // Spell casting
@@ -753,7 +798,13 @@ const state = {
 const FIRE_COOLDOWN = 0.42;
 
 function showPreview(analysis) {
-  magicCircle.setAnalysis(analysis);
+  /*
+   * A real ability carries its tier, which the caster's own sigil uses to decide
+   * how many rings to open. A free-form chant has no tier and keeps the single
+   * calm disc.
+   */
+  const spell = analysis?.spellbookSpell;
+  magicCircle.setAnalysis(spell ? { ...analysis, tier: spell.tier } : analysis);
   // The wand's crystal takes the colour of whatever is being channelled.
   wand.setElement(analysis && analysis.wordCount ? analysis.elementInfo : null);
 }
@@ -998,6 +1049,28 @@ function submitChant(text) {
     document.exitPointerLock?.();
     hud.resetChant();
     return { selfBuff: selfBuff[0], title: first.name };
+  }
+
+  /*
+   * The verse has to be enough for the spell it is reaching for.
+   *
+   * Advanced and master spells want a line; ultimates want two. A fusion or a
+   * great work also wants each of its schools actually named, or the whole idea
+   * of combining elements collapses into saying one element's word repeatedly.
+   * The rule and the sentence explaining it come from the same place, so the
+   * refusal can never describe a rule that is not the one being enforced.
+   */
+  if (ability) {
+    const chantAnalysis = analyzeChant(raw);
+    const verdict = checkChant(ability.spell, {
+      lineCount: countLines(raw),
+      elementScores: chantAnalysis.elementScores || {},
+    });
+    if (!verdict.ok) {
+      hud.toast(verdict.reason, 'warn', 3200);
+      audio.deny();
+      return null;
+    }
   }
 
   const analysis = named
@@ -1540,16 +1613,26 @@ function fireAbility(analysis) {
 
   const damage = Math.round(analysis.damage * bonuses.damage * playerBuffs.powerScale());
   /*
-   * Ultimate cost is pinned, not discounted.
+   * Ultimate cost is fixed, not discounted.
    *
    * Every other spell still gets the passive `manaCost` multiplier — that is a
-   * reward for building into it. An ultimate does not: the flat 99 is the point
-   * of an ultimate, and a cheap one would undo the lockout that comes with it.
-   * `manaCostFor` refuses to apply the multiplier, so the tree cannot erode it.
+   * reward for building into it. An ultimate does not: its price is the point of
+   * an ultimate, and a build that could make one cheap would undo the silence
+   * that comes with it.
    */
+  const schools = schoolsRequired(spell);
   const isUltimate = spell.tier === 'ultimate';
+  /*
+   * Ultimate cost and lockout both scale with how many schools it draws on.
+   *
+   * A monoelement ultimate is 60 mana and two seconds of silence; a three-school
+   * great work is 95 and four. The deeper the spell, the longer the mage is
+   * spent — which is what makes reaching for a triple a commitment rather than
+   * simply a bigger number.
+   */
+  const ult = isUltimate ? ultimateCosts(schools.length) : null;
   const manaCost = isUltimate
-    ? manaCostFor(spell.mana, 'ultimate')
+    ? ult.cost
     : Math.max(1, Math.round(spell.mana * bonuses.manaCost * (1 + playerStatus.manaTax())));
   if (!hud.vitals.spendMana(manaCost)) {
     hud.toast('Not enough mana — let it recover', 'warn', 1300);
@@ -1559,12 +1642,78 @@ function fireAbility(analysis) {
   }
   // An ultimate costs the mage the next few seconds of mana as well as the bar.
   if (isUltimate) {
-    beginLockout(manaState, ULTIMATE_LOCKOUT);
-    hud.toast(`Ultimate · no mana recovery for ${ULTIMATE_LOCKOUT}s`, 'warn', 2000);
+    beginLockout(manaState, ult.lockout);
+    hud.toast(`Ultimate · no mana recovery for ${ult.lockout}s`, 'warn', 2000);
   }
 
   state.abilityCooldowns[spell.id] = now + spell.cooldown;
   const info = ELEMENT_INFO[spell.element] || ELEMENT_INFO.arcane;
+
+  /*
+   * Movement magic leaves the strike path entirely.
+   *
+   * A blink or a dash is not an attack that happens to be aimed where you are
+   * looking: its target is *you*. Running it through `spells.strike` threw a
+   * projectile and left the caster standing still, which is why every teleport in
+   * the game was really a firework. It resolves to a destination instead, checks
+   * that destination against cover and the arena, moves the caster, and marks both
+   * ends with a rift so the jump is something you can see.
+   */
+  const move = moveKind(spell);
+  if (move) {
+    const result = performMove(spell, player, {
+      limit: world.arenaRadius,
+      // Head height: a mage blinks past a knee-high crate but not a pillar.
+      blocked: (x, z) => Boolean(cover.blockedAtHeight(x, 1.0, z)),
+    });
+    if (result) {
+      /*
+       * Two ends, in the right places.
+       *
+       * The tear opens where the mage *left* — it has to be built from the
+       * recorded origin, because `performMove` has already moved them by the time
+       * this runs. The arrival end is a ring on the ground under the new
+       * position, with no seam, because a seam there would sit inside the camera.
+       */
+      const exitAt = new THREE.Vector3(result.from.x, player.position.y, result.from.z);
+      const at = new THREE.Vector3(result.to.x, player.position.y, result.to.z);
+      rifts.push(buildRift(scene, exitAt, info.css, { radius: 1.5, seam: true }));
+      rifts.push(buildRift(scene, at, info.css, { radius: 1.25, seam: false }));
+      /*
+       * A dash drags everyone it passes. That is the promise Hurricane Dash
+       * makes in its own description, and it is the difference between a dash
+       * and a blink: one is movement, the other is movement that hits.
+       */
+      if (result.kind === 'dash' && damage > 0) {
+        spells.strike({
+          element: spell.element,
+          elements: spell.tiers || spell.elements || [spell.element],
+          delivery: 'nova',
+          damage,
+          origin: at.clone().setY(at.y + 1.0),
+          direction: player.getAimDirection(),
+          radius: Math.max(2.5, spell.radius || 3),
+          range: 3,
+          title: spell.name,
+          spellId: spell.id,
+          archetype: spell.archetype,
+          life: spell.effectLife,
+        });
+      }
+      audio.cast(spell.element, 0.9);
+      hud.flashScreen(info.css);
+      magicCircle.burst(0.8);
+      wand.kick(0.8);
+      hud.toast(
+        result.distance < 0.5
+          ? `${spell.name} — nowhere to go`
+          : `${spell.name} · ${result.distance.toFixed(0)}m`,
+        spell.element,
+        1200,
+      );
+      return true;
+    }
+  }
 
   // A healing ability is a self-buff, like the basic Heal.
   if (analysis.healTotal > 0 && spell.delivery === 'self') {
@@ -1618,6 +1767,16 @@ function fireAbility(analysis) {
       range: spell.range,
       title: spell.name,
       spellId: spell.id,
+      /*
+       * The form the spell promised in its own description, plus how long its
+       * effect should stand. The renderer draws `archetype.form` and keeps it
+       * alive for `life` seconds, so a spell that says it raises a pool of
+       * healing actually leaves a pool on the ground for its duration.
+       */
+      archetype: spell.archetype,
+      life: spell.effectLife,
+      tier: spell.tier,
+      circle: spell.circle,
       analysis,
       speed: spell.speed || 34,
     });
@@ -2716,6 +2875,11 @@ function animate() {
   }
   updateCircleLight(magicCircle.update(dt, state.time));
 
+  // Movement rifts live for half a second and then dispose themselves.
+  for (let i = rifts.length - 1; i >= 0; i--) {
+    if (!rifts[i].update(dt, camera)) rifts.splice(i, 1);
+  }
+
   // The wand breathes, bobs while walking, lifts while chanting, and kicks
   // when a spell leaves it.
   const speed = Math.hypot(player.velocity.x, player.velocity.z);
@@ -2844,6 +3008,13 @@ window.__mageArena = {
   // Exposed so a probe (or the console) can drive a chant end to end without
   // synthesising a keyboard release event.
   submitChant,
+  armComposer,
+  world,
+  previewMove,
+  nameCatalogue,
+  fireAbility,
+  performMove,
+  recallSlot,
   effectsFor,
   buffsFor,
   spellbook: () => spellbook,

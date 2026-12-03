@@ -3142,13 +3142,207 @@ body.typing #chant-advice.show {
   color: rgba(226, 214, 186, 0.66);
 }
 
+/*
+ * THE SUGGESTION WHEEL
+ *
+ * Three spells on an arc, turning around a shared centre. Each is a disc rather
+ * than a row because a spell in this game *is* a circle: the dial outside the
+ * glyph is its tier, and the pips are the schools it draws on. A player reads
+ * "this is an ultimate, and it is fire and water" off the shape before reading a
+ * single word.
+ */
 .advice-list {
   margin: 0;
   padding: 0;
   list-style: none;
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  align-items: flex-end;
+  gap: 2px;
+  /*
+   * The arc. Each disc is pushed sideways by an amount set per child below, so
+   * the three sit on a curve bulging toward the right edge, the way a ring of
+   * circles on the map would.
+   */
+  --arc: 14px;
+}
+
+.adv-cell {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-areas:
+    'disc name'
+    'disc meta';
+  align-items: center;
+  column-gap: 10px;
+  padding: 5px 0;
+  opacity: 0.72;
+  transform: translateX(calc(var(--arc) * var(--i, 0)));
+  transition: opacity 0.25s ease, transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* The middle suggestion is the one the chant is nearest, so it leads. */
+.adv-cell:nth-child(1) { --i: 0; }
+.adv-cell:nth-child(2) { --i: -1; opacity: 1; }
+.adv-cell:nth-child(3) { --i: -2; }
+.advice-list[data-turn='1'] .adv-cell:nth-child(1),
+.advice-list[data-turn='2'] .adv-cell:nth-child(2),
+.advice-list[data-turn='3'] .adv-cell:nth-child(3) {
+  opacity: 1;
+}
+
+.adv-disc {
+  grid-area: disc;
+  position: relative;
+  width: 46px;
+  height: 46px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 45%, rgba(10, 18, 28, 0.96), rgba(6, 10, 16, 0.9));
+  color: var(--adv);
+  cursor: default;
+  pointer-events: none;
+  /* The rim: a thin ring in the spell's own colour. */
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--adv) 42%, transparent),
+    0 0 14px -4px color-mix(in srgb, var(--adv) 55%, transparent);
+}
+
+/*
+ * The tier dial. A conic arc drawn *outside* the disc, its length set by
+ * `--level` (0 for basic … 5 for transformation). Basic spells still get a
+ * visible tick so the dial never looks broken; ultimates close almost the whole
+ * circle and glow.
+ */
+.adv-dial {
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  --sweep: calc(60deg + var(--level, 0) * 54deg);
+  background: conic-gradient(
+    from -90deg,
+    color-mix(in srgb, var(--adv) calc(35% + var(--level, 0) * 11%), transparent) 0 var(--sweep),
+    rgba(226, 214, 186, 0.07) var(--sweep) 360deg
+  );
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px));
+}
+
+.adv-dial-ultimate,
+.adv-dial-transformation {
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--adv) 70%, transparent));
+}
+
+/*
+ * The wheel turns.
+ *
+ * The tier dial is a rotating arc rather than a static one: a slow spin makes the
+ * column read as a device that is *alive*, and it draws the eye to the disc that
+ * matters without a label. The spin is slow (9s) and low-contrast on purpose — a
+ * suggestion column that pulses is noise, one that idles is atmosphere.
+ */
+@keyframes advice-dial-turn {
+  to { transform: rotate(360deg); }
+}
+
+.adv-dial {
+  animation: advice-dial-turn 9s linear infinite;
+}
+
+/* The leader turns a little faster, so the dials are never in lockstep. */
+.adv-cell:nth-child(2) .adv-dial { animation-duration: 7.5s; }
+.adv-cell:nth-child(3) .adv-dial { animation-duration: 11s; }
+
+/*
+ * Landing.
+ *
+ * When the suggestions change, the column gives a small turn and settles rather
+ * than swapping in place. The whole point of a wheel is that it *turns* to show
+ * you something, and a hard content swap loses that entirely.
+ */
+@keyframes advice-land {
+  0%   { opacity: 0; transform: translateX(calc(var(--arc) * var(--i, 0) - 16px)) scale(0.9); }
+  60%  { opacity: 1; }
+  100% { opacity: 0.72; transform: translateX(calc(var(--arc) * var(--i, 0))) scale(1); }
+}
+
+.adv-cell.landing {
+  animation: advice-land 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--i, 0) * -0.06s + var(--stagger, 0s));
+}
+
+/* Schools as pips around the inside edge of the disc — one per element. */
+.adv-ring {
+  position: absolute;
+  inset: 5px;
+  border-radius: 50%;
+}
+
+.adv-pip {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 4px;
+  height: 4px;
+  margin: -2px;
+  border-radius: 50%;
+  background: var(--pip);
+  box-shadow: 0 0 5px var(--pip);
+  transform: rotate(calc(var(--p, 0) * 360deg / var(--n, 1))) translateY(-17px);
+}
+
+.adv-pip:nth-child(1) { --p: 0; }
+.adv-pip:nth-child(2) { --p: 1; }
+.adv-pip:nth-child(3) { --p: 2; }
+
+.adv-glyph {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 17px;
+  color: var(--adv);
+  text-shadow: 0 0 12px color-mix(in srgb, var(--adv) 70%, transparent);
+}
+
+/* A mark for the two tiers that are a different order of thing entirely. */
+.adv-crown {
+  position: absolute;
+  top: -7px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 8px;
+  color: #f6e9c8;
+  text-shadow: 0 0 8px rgba(246, 233, 200, 0.8);
+}
+
+.adv-name {
+  grid-area: name;
+  align-self: end;
+  font-family: var(--font-display);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  color: #f2eee2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 168px;
+}
+
+.adv-meta {
+  grid-area: meta;
+  align-self: start;
+  font-family: var(--font-mono);
+  font-size: 7.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--adv) 62%, rgba(226, 214, 186, 0.5));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 168px;
 }
 
 .advice-item {
@@ -5948,12 +6142,21 @@ body.chanting-words .chant-breakdown {
   --w: 1.8;
 }
 
-/* Core to a triple: the furthest reach of the tree. */
+/*
+ * Up to a triple: the furthest reach of the tree.
+ *
+ * This used to be the sparsest dash on the map — 2.2 on, 7.4 off — which on a
+ * long spoke leaves a few kilometres of nothing between short ticks. It read as
+ * loose dotted lines trailing off into empty space rather than as a connection,
+ * and it was a large part of why the map looked like it had random lines
+ * everywhere. A tighter, slightly brighter dash makes it read as a path you
+ * have not walked yet, which is what it is.
+ */
 .me.secret {
-  stroke: rgba(236, 212, 162, 0.26);
-  --on: 2.2;
-  --off: 7.4;
-  --w: 1.3;
+  stroke: rgba(236, 212, 162, 0.34);
+  --on: 2.6;
+  --off: 5.2;
+  --w: 1.4;
 }
 
 /* A grown branch: you already walked this line. */
@@ -6062,7 +6265,18 @@ body.chanting-words .chant-breakdown {
  */
 .mnode.is-filtered,
 .map-label.is-filtered,
-.map-edge.is-filtered {
+/*
+ * `me`, not `map-edge`.
+ *
+ * This selector said `.map-edge` while `buildEdge` writes `class="me <kind>"` on
+ * every path, so it matched nothing and no edge was ever actually hidden by a
+ * register. Filtering therefore hid the nodes and left every edge belonging to
+ * them on screen — long tethers running out to circles that were not drawn,
+ * which is exactly the "random lines everywhere" the map was accused of. The
+ * node classes in this rule were right, which is why the bug looked like a
+ * layout problem rather than a one-word mistake.
+ */
+.me.is-filtered {
   display: none !important;
 }
 

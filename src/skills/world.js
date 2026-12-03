@@ -48,7 +48,7 @@ export const RING_CAPSTONE = 74.0;
 const RING_HYBRID = [88.0, 95.0, 102.0, 109.0, 116.0, 123.0];
 
 /** Four rings for the triples. */
-const RING_TRIPLE = 137.0;
+const RING_TRIPLE = 132.0;
 
 /** Half-width of a school's angular wedge, in radians. */
 const WEDGE_HALF = 0.36;
@@ -195,7 +195,102 @@ function separate(nodes, iterations = 30, margin = 0.6) {
  * @param {object} tree  assembled TREE
  * @param {object} names optional map of element id -> display name
  */
-export function layoutWorld(tree, names = {}) {
+/**
+ * Ring profiles, one per register.
+ *
+ * Each tab is its own map, not a filtered view of a shared one. That distinction
+ * is the whole point of this table: when every tab shared one layout, opening
+ * "single element" hid the hybrid and triple rings but left the school wedges at
+ * the radii they had been computed for inside a wheel eight rings deep — so the
+ * schools sat crammed against a hub with the outer two-thirds of the canvas
+ * empty, and their branch lines ran out across that emptiness. The map looked
+ * like it had random lines because most of what it was drawn for was off screen.
+ *
+ * A register that only shows schools is laid out for schools: the cores come in
+ * from the rim, the chain rings spread out to use the space, and the wedges get
+ * a wider fan because nothing else is competing for the angle.
+ */
+const REGISTER_PROFILE = {
+  /**
+   * Single element: six schools and nothing else, so the whole canvas belongs to
+   * the wedges. The cores sit close to the hub and the four chain rings fan out
+   * across the space the hybrids would have used, with a wider angular wedge
+   * since there are no seams to leave room for.
+   */
+  1: {
+    core: 8.5,
+    coreRadius: 3.4,
+    school: [17, 29, 41, 53],
+    capstone: 65,
+    wedge: 0.62,
+    capFan: 0.30,
+    schoolRadius: { basic: 1.7, intermediate: 2.0, advanced: 2.3, master: 2.6, ultimate: 3.0, transformation: 3.3 },
+  },
+  /**
+   * Two elements: the pairs are the subject, so they come in close and the
+   * schools shrink to small anchors near the hub that the hybrids visibly grow
+   * away from. The seam posts straddle the middle of that reach.
+   */
+  2: {
+    core: 7.0,
+    coreRadius: 2.8,
+    school: [12, 19, 26, 33],
+    capstone: 40,
+    wedge: 0.5,
+    capFan: 0.26,
+    schoolRadius: { basic: 1.2, intermediate: 1.4, advanced: 1.6, master: 1.8, ultimate: 2.1, transformation: 2.3 },
+    hybrid: [50, 58, 66, 74, 82, 90],
+    hybridRadius: { basic: 2.4, intermediate: 2.7, advanced: 3.0, master: 3.3, ultimate: 3.9, transformation: 4.2 },
+  },
+  /**
+   * Three elements: the great works are the subject. Their contributing schools
+   * are kept as a small inner ring of anchors and each secret sits on its own
+   * spoke, far enough out that the three-way tension that makes it is legible.
+   */
+  3: {
+    core: 7.0,
+    coreRadius: 2.8,
+    school: [12, 19, 26, 33],
+    capstone: 40,
+    wedge: 0.5,
+    capFan: 0.26,
+    schoolRadius: { basic: 1.2, intermediate: 1.4, advanced: 1.6, master: 1.8, ultimate: 2.1, transformation: 2.3 },
+    triple: 52,
+    tripleRadius: { ultimate: 3.9, transformation: 4.6 },
+  },
+};
+
+export function layoutWorld(tree, names = {}, { register = 0 } = {}) {
+  const P = REGISTER_PROFILE[register] || null;
+  /*
+   * With a profile in force the radii come from it; without one the original
+   * wheel constants are used, which is what "everything" shows and what the
+   * register-agnostic callers get.
+   */
+  const R = P
+    ? {
+        RING_CORE: P.core,
+        CORE_NODE_RADIUS: P.coreRadius,
+        RING_SCHOOL: P.school,
+        RING_CAPSTONE: P.capstone,
+        WEDGE_HALF: P.wedge,
+        RING_HYBRID: P.hybrid || RING_HYBRID,
+        RING_TRIPLE: P.triple || RING_TRIPLE,
+        NODE_RADIUS: P.schoolRadius ? { ...NODE_RADIUS, ...P.schoolRadius } : NODE_RADIUS,
+        HYBRID_RADIUS: P.hybridRadius ? { ...NODE_RADIUS, ...P.hybridRadius } : NODE_RADIUS,
+      }
+    : {
+        RING_CORE,
+        CORE_NODE_RADIUS,
+        RING_SCHOOL,
+        RING_CAPSTONE,
+        WEDGE_HALF,
+        RING_HYBRID,
+        RING_TRIPLE,
+        NODE_RADIUS,
+        HYBRID_RADIUS: NODE_RADIUS,
+      };
+
   const nodes = [];
   const edges = [];
   const cores = [];
@@ -206,7 +301,7 @@ export function layoutWorld(tree, names = {}) {
   // ------------------------------------------------------------- school cores
   for (const school of tree.schools) {
     const angle = CORE_ANGLE[school.id];
-    const p = polar(RING_CORE, angle);
+    const p = polar(R.RING_CORE, angle);
     const core = {
       id: `core-${school.id}`,
       kind: 'core',
@@ -214,7 +309,7 @@ export function layoutWorld(tree, names = {}) {
       name: nameOf(school.id),
       x: p.x,
       y: p.y,
-      r: CORE_NODE_RADIUS,
+      r: R.CORE_NODE_RADIUS,
       angle,
     };
     cores.push(core);
@@ -236,15 +331,15 @@ export function layoutWorld(tree, names = {}) {
       let previous = core;
       chain.forEach((node, i) => {
         // The wedge widens with each ring, so branches visibly diverge.
-        const width = WEDGE_HALF * (0.82 + 0.18 * (i / Math.max(1, chain.length - 1)));
+        const width = R.WEDGE_HALF * (0.82 + 0.18 * (i / Math.max(1, chain.length - 1)));
         const a = angle + offset * 2 * width;
-        const radius = RING_SCHOOL[Math.min(i, RING_SCHOOL.length - 1)];
+        const radius = R.RING_SCHOOL[Math.min(i, R.RING_SCHOOL.length - 1)];
         const p = polar(radius, a);
         const placed = {
           ...node,
           x: p.x,
           y: p.y,
-          r: NODE_RADIUS[node.tier] ?? NODE_RADIUS.basic,
+          r: R.NODE_RADIUS[node.tier] ?? R.NODE_RADIUS.basic,
           angle: a,
           element: school.id,
           kind: 'node',
@@ -258,16 +353,28 @@ export function layoutWorld(tree, names = {}) {
         previous = placed;
       });
 
-      // Capstones fan off the branch master onto their own ring.
+      /*
+       * Capstones fan sideways on a shared ring.
+       *
+       * They used to march outward with `+ ci * 5.4`, which threw each one
+       * further out along an almost identical angle — so a branch with three
+       * capstones drew three long hairlines to three distant dots, and the map
+       * acquired the telegraph-pole look that reads as "random lines everywhere".
+       * Spreading them *laterally* on one ring keeps each capstone one short hop
+       * from its parent and still gives every branch its own fan.
+       */
       caps.forEach((node, ci) => {
         const side = caps.length > 1 ? ci / (caps.length - 1) - 0.5 : 0;
-        const a = angle + offset * 2 * WEDGE_HALF * 1.06 + side * 0.13;
-        const p = polar(RING_CAPSTONE + ci * 5.4, a);
+        // A wider fan when there are more to fit, capped so it never invades the
+        // neighbouring branch's wedge.
+        const fanStep = Math.min(R.capFan ?? 0.34, (P ? 0.9 : 1.15) / Math.max(2, caps.length));
+        const a = angle + offset * 2 * R.WEDGE_HALF * 1.06 + side * fanStep * 2;
+        const p = polar(R.RING_CAPSTONE + side * 0.9, a);
         const placed = {
           ...node,
           x: p.x,
           y: p.y,
-          r: NODE_RADIUS[node.tier] ?? NODE_RADIUS.ultimate,
+          r: R.NODE_RADIUS[node.tier] ?? R.NODE_RADIUS.ultimate,
           angle: a,
           element: school.id,
           kind: 'node',
@@ -289,7 +396,7 @@ export function layoutWorld(tree, names = {}) {
     const arranged = slots.map((slot) => pair.nodes.find((n) => n.slot === slot)).filter(Boolean);
 
     arranged.forEach((node, i) => {
-      const radius = RING_HYBRID[Math.min(i, RING_HYBRID.length - 1)];
+      const radius = R.RING_HYBRID[Math.min(i, R.RING_HYBRID.length - 1)];
       // The fan across a shared seam widens with radius, so the inner rings stay
       // clear of the school wedges while the outer rings get room to spread.
       const fan = (placement.angle - placement.seam) * (0.55 + i * 0.14);
@@ -301,7 +408,7 @@ export function layoutWorld(tree, names = {}) {
         ...node,
         x: p.x,
         y: p.y,
-        r: isUlt ? NODE_RADIUS.ultimate : NODE_RADIUS[node.tier] ?? NODE_RADIUS.basic,
+        r: isUlt ? R.HYBRID_RADIUS.ultimate : R.HYBRID_RADIUS[node.tier] ?? R.HYBRID_RADIUS.basic,
         angle: a,
         pair: pair.id,
         kind: 'fusion',
@@ -310,11 +417,62 @@ export function layoutWorld(tree, names = {}) {
 
       const parent = nodes.find((n) => n.kind === 'fusion' && n.id === (node.requires || [])[0]);
       if (i === 0) {
-        // Both parents, so the pairing is legible straight off the map.
+        /*
+         * A hybrid hangs from a seam post, not from two far-off cores.
+         *
+         * It used to draw one edge to each contributing school core. Those cores
+         * sit on the inner ring and the first fusion node sits far out, so each
+         * pairing produced two of the longest lines on the map — and with thirty
+         * fusions that was the dominant visual noise.
+         *
+         * Instead a small post is placed at the *seam* the two schools share,
+         * just inside the hybrid ring, and the node hangs from that: one short
+         * edge. The post is itself tied back to both cores with one edge each,
+         * which states the pairing just as clearly and reads as structure along
+         * the seam instead of a chord across the map.
+         */
+        /*
+         * The post sits *between* the cores and the hybrid ring.
+         *
+         * Placing it just inside the hybrid ring left it still 60-odd units from
+         * the cores it ties together, because the cores are on the inner ring
+         * and the hybrids are on the outer ones. Half-way out is the only place
+         * that makes both of its edges short, and it reads correctly: the seam
+         * emerges from between the two schools, then the hybrids hang off it.
+         */
+        const postAngle = placement.seam;
+        /*
+         * Two posts, not one.
+         *
+         * A single post either sits near the cores and leaves a 60-unit jump to
+         * the hybrid ring, or sits near the hybrids and leaves the same jump back
+         * to the schools. Two of them, at a quarter and two-thirds of the way
+         * out, turn that one long chord into a short, walkable chain — which is
+         * what every other branch on this map already looks like.
+         */
+        const makePost = (radius, tag) => {
+          const pp = polar(radius, postAngle);
+          const post = {
+            id: `seam-${tag}-${pair.id}`,
+            kind: 'seam-post',
+            element: pair.elements[0],
+            elements: pair.elements.slice(),
+            x: pp.x,
+            y: pp.y,
+            r: tag === 'a' ? 1.5 : 1.1,
+            angle: postAngle,
+          };
+          nodes.push(post);
+          return post;
+        };
+        const postA = makePost((R.RING_CORE + R.RING_SCHOOL[0]) / 2, 'a');
+        const postB = makePost(R.RING_SCHOOL[2], 'b');
         for (const el of pair.elements) {
           const core = coreByElement[el];
-          if (core) edges.push({ from: core, to: placed, kind: 'seam' });
+          if (core) edges.push({ from: core, to: postA, kind: 'seam' });
         }
+        edges.push({ from: postA, to: postB, kind: 'seam' });
+        edges.push({ from: postB, to: placed, kind: 'chain' });
       } else if (parent) {
         edges.push({ from: parent, to: placed, kind: 'chain' });
       }
@@ -337,22 +495,87 @@ export function layoutWorld(tree, names = {}) {
     // Several triples share a mean; fan them out so they do not stack.
     const spread = (i - (secrets.length - 1) / 2) * 0.115;
     const a = mean + spread;
-    const radius = RING_TRIPLE + (i % 4) * 4.2;
+    /*
+     * Triples sit just outside the hybrid ring, not far beyond it.
+     *
+     * They used to climb `+ (i % 4) * 4.2`, which for a handful of secrets put
+     * the last ones thirty units past everything else and made their spokes the
+     * longest lines on the map. Two shallow steps are enough to keep them from
+     * stacking without adding a spiral on the outside of an already deep tree.
+     */
+    const radius = R.RING_TRIPLE + (i % 2) * 4.0;
     const p = polar(radius, a);
 
     const placed = {
       ...secret,
       x: p.x,
       y: p.y,
-      r: NODE_RADIUS[secret.tier] ?? NODE_RADIUS.transformation,
+      r: (P?.tripleRadius || NODE_RADIUS)[secret.tier] ?? NODE_RADIUS.transformation,
       angle: a,
       kind: 'secret',
     };
     nodes.push(placed);
 
-    for (const el of secret.elements) {
-      const core = coreByElement[el];
-      if (core) edges.push({ from: core, to: placed, kind: 'secret' });
+    /*
+     * One spoke, not three.
+     *
+     * A triple sits far out, and drawing a line from every contributing school
+     * put two or three very long chords across the entire map — the single
+     * largest source of the "random lines". The node is already coloured by all
+     * of its schools and its panel lists them, so the edge only has to say where
+     * it hangs from: the nearest core it draws on.
+     */
+    /*
+     * A triple hangs from the nearest thing already out there, not from a core.
+     *
+     * Triples sit on the outermost ring — 137 units from the hub — so a spoke
+     * back to an inner core is the longest line the map can draw. Hanging it off
+     * the nearest existing node satisfies the same question ("what does this
+     * grow from?") in a short hop, and `separate()` below keeps the two clear.
+     */
+    /*
+     * Prefer an anchor *outside* the triple, so the edge runs inward.
+     *
+     * An anchor was being chosen from the whole node list, and on the outer ring
+     * the nearest neighbours are other triples a full ring-step away — 70 units
+     * of line to say "grows from over there". Anchoring to something clearly
+     * closer to the hub makes the edge both shorter and meaningful: the triple
+     * grows outward from the branch that feeds it.
+     */
+    const selfRadius = Math.hypot(placed.x - 0, placed.y - 0);
+    let anchor = null;
+    let anchorDist = Infinity;
+    for (const n of nodes) {
+      // The secret itself is already in `nodes`; it cannot hang from itself.
+      if (n === placed) continue;
+      if (n.kind === 'core' || n.kind === 'secret') continue;
+      // Only things nearer the hub than the triple itself.
+      if (n.kind !== 'seam-post' && Math.hypot(n.x, n.y) >= selfRadius) continue;
+      if (!secret.elements.some((el) => n.element === el || (n.elements || []).includes(el))) continue;
+      const d = Math.hypot(n.x - placed.x, n.y - placed.y);
+      if (d < anchorDist) { anchorDist = d; anchor = n; }
+    }
+    if (!anchor) {
+      // Nothing of its schools is close by; fall back to the nearest core.
+      for (const el of secret.elements) {
+        const core = coreByElement[el];
+        if (!core) continue;
+        const d = Math.hypot(core.x - placed.x, core.y - placed.y);
+        if (d < anchorDist) { anchorDist = d; anchor = core; }
+      }
+    }
+    if (anchor) {
+      /*
+       * The anchor is drawn in this register even though it belongs to another.
+       *
+       * A triple has to hang from something, and in the three-element register
+       * none of the school branches are shown — so every secret edge lost its
+       * source and the register rendered as twenty-one floating circles with no
+       * connections at all. Marking the anchor as a stopping point keeps exactly
+       * the circles the spokes need, and nothing more.
+       */
+      anchor.sharedAnchor = true;
+      edges.push({ from: anchor, to: placed, kind: 'secret' });
     }
   });
 

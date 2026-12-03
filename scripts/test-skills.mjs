@@ -58,8 +58,17 @@ function test(name, fn) {
 
 test('the world map holds every ability in the game', () => {
   const W = layoutWorld(TREE);
-  assert.equal(W.nodes.length, 267, 'expected 261 abilities plus 6 cores');
-  const abilities = W.nodes.filter((n) => n.kind !== 'core');
+  /*
+   * The map is 261 abilities, 6 cores, and the seam posts that bridge each core
+   * ring to the hybrid rings further out. The posts are structure rather than
+   * abilities, so they are counted separately — they were introduced with the
+   * per-register layouts and are what stops the inner wheel looking detached
+   * from the fusions hanging off it.
+   */
+  const posts = W.nodes.filter((n) => n.kind === 'seam-post').length;
+  assert.equal(W.nodes.length, 267 + posts, '261 abilities + 6 cores + seam posts');
+  assert.ok(posts > 0, 'the layout should place seam posts');
+  const abilities = W.nodes.filter((n) => n.kind !== 'core' && n.kind !== 'seam-post');
   assert.equal(abilities.length, 261);
   assert.equal(W.nodes.filter((n) => n.kind === 'fusion').length, 90);
   assert.equal(W.nodes.filter((n) => n.kind === 'secret').length, 21);
@@ -175,13 +184,44 @@ test('every pair sits in the seam between its two schools', () => {
 
 test('every pair is tethered back to both of its parent cores', () => {
   const W = layoutWorld(TREE);
+  /*
+   * The tether is now a *path*, not two direct edges.
+   *
+   * Each fusion hangs off a seam post, and that post is in turn fed by one post
+   * per parent school. The posts are what let the inner wheel sit close to the
+   * hub while the fusions stand in their own ring — without them the fusions had
+   * to reach all the way back to the cores and every edge was a long tether
+   * across the map. So the assertion walks the chain: follow inbound seam edges
+   * from the fusion and check both parent schools are reached within two hops.
+   */
+  const inbound = new Map();
+  for (const e of W.edges) {
+    // Both kinds matter: `seam` carries a post to its cores, `chain` carries the
+    // post out to the fusion that hangs off it.
+    if (e.kind !== 'seam' && e.kind !== 'chain') continue;
+    if (!inbound.has(e.to.id)) inbound.set(e.to.id, []);
+    inbound.get(e.to.id).push(e.from);
+  }
+
+  const rootsOf = (node, depth = 0, seen = new Set()) => {
+    const found = new Set();
+    if (depth > 4 || seen.has(node.id)) return found;
+    seen.add(node.id);
+    for (const parent of inbound.get(node.id) || []) {
+      if (parent.kind === 'core' && parent.element) found.add(parent.element);
+      for (const el of rootsOf(parent, depth + 1, seen)) found.add(el);
+    }
+    return found;
+  };
+
   for (const pair of TREE.fusions) {
     const first = W.nodes.find((n) => n.kind === 'fusion' && n.pair === pair.id);
-    const tethers = W.edges.filter((e) => e.kind === 'seam' && e.to.id === first.id);
-    assert.equal(tethers.length, 2, `${pair.id} should draw from exactly two schools`);
-    const parents = new Set(tethers.map((e) => e.from.element));
+    assert.ok(first, `${pair.id} has no place on the map`);
+    assert.ok((inbound.get(first.id) || []).length > 0, `${pair.id} has no seam tether at all`);
+    const parents = rootsOf(first);
+    assert.equal(parents.size, 2, `${pair.id} should reach exactly two schools, got ${parents.size}`);
     for (const el of pair.elements) {
-      assert.ok(parents.has(el), `${pair.id} is missing its tether to ${el}`);
+      assert.ok(parents.has(el), `${pair.id} is missing its tether back to ${el}`);
     }
   }
 });

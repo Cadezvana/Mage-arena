@@ -21,6 +21,7 @@
  */
 import { ELEMENT_INFO, editDistance, typoBudget } from './magic.js';
 import { substanceOf } from './substance.js';
+import { archetypeOf, healsOf, effectDuration, circleFor } from './archetype.js';
 
 /** Every attribute the spell system knows how to draw. */
 export const DELIVERY = {
@@ -256,6 +257,20 @@ export function spellFromNode(node, { rank = 1, mastery = 0 } = {}) {
      * the body it draws and the colour it glows.
      */
     substance: substanceOf(node.name, element, node.combat || node.desc || ''),
+    /*
+     * The form the spell should take on screen, read from its own description.
+     *
+     * This is the layer that makes the picture match the promise. A spell whose
+     * text says it creates a healing pool is drawn as a pool on the ground; one
+     * whose text says a pillar descends is drawn coming down out of the sky.
+     * `null` means the text does not argue for anything in particular and the
+     * renderer should use the default shape for its delivery.
+     */
+    archetype: archetypeOf({ name: node.name, combat: node.combat, desc: node.desc }),
+    heals: healsOf({ combat: node.combat, desc: node.desc }),
+    // How long its effect stays visible, and which circle tier it is drawn with.
+    effectLife: effectDuration(e.duration, archetypeOf({ name: node.name, combat: node.combat, desc: node.desc })),
+    circle: circleFor(node.tier),
     node,
   };
 }

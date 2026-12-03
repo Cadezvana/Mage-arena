@@ -504,19 +504,58 @@ export function createHud() {
       return;
     }
     el.advice.classList.add('show');
+    /*
+     * The wheel.
+     *
+     * A suggestion is drawn as a *circle* rather than a row, because what the
+     * player is choosing between is spells, and every spell in this game is
+     * already a circle on the tree. The dial around each one carries its tier —
+     * a basic is a plain ring, an ultimate is a full heavy dial — so the column
+     * says how far up the tree a suggestion is without a label.
+     *
+     * The three sit on an arc and the whole list turns to bring whichever one the
+     * chant is closest to to the front, so the wheel answers "what am I near?"
+     * rather than presenting three equal options.
+     */
+    const tierRing = (it) => {
+      const tier = it.tier || 'basic';
+      // How far round the dial the tier is: 1 to 6 steps of 60°, so a basic is
+      // a single arc and an ultimate nearly closed.
+      const steps = ['basic', 'intermediate', 'advanced', 'master', 'ultimate', 'transformation'];
+      const level = Math.max(0, steps.indexOf(tier));
+      return `<span class="adv-dial adv-dial-${tier}" style="--level:${level}"></span>`;
+    };
+    const schoolPips = (it) => {
+      const cols = it.schoolColors && it.schoolColors.length ? it.schoolColors : [it.color];
+      // `--n` spaces the pips evenly: a two-school spell puts them opposite each
+      // other, three make a triangle, one sits at the top.
+      return cols.map((c) => `<i class="adv-pip" style="--pip:${c};--n:${cols.length}"></i>`).join('');
+    };
     el.adviceList.innerHTML = items
       .map(
-        (it) => `
-        <li class="advice-item" style="--adv:${it.color || '#e6dcff'}">
-          <span class="advice-glyph">${it.glyph || '✧'}</span>
-          <span class="advice-body">
-            <span class="advice-name">${it.name}</span>
-            <span class="advice-why">${it.why || ''}</span>
-          </span>
-          <span class="advice-shape">${it.shape || ''}</span>
+        (it, i) => `
+        <li class="adv-cell" data-index="${i}" style="--adv:${it.color || '#e6dcff'}">
+          <button type="button" class="adv-disc" aria-label="${it.name}">
+            ${tierRing(it)}
+            <span class="adv-ring">${schoolPips(it)}</span>
+            <span class="adv-glyph">${it.glyph || '✧'}</span>
+            ${it.tier === 'ultimate' || it.tier === 'transformation' ? '<span class="adv-crown">✦</span>' : ''}
+          </button>
+          <span class="adv-name">${it.name}</span>
+          <span class="adv-meta">${(it.tier || 'basic')}${it.linesNeeded ? ` · ${it.linesNeeded} line${it.linesNeeded > 1 ? 's' : ''}` : ''}</span>
         </li>`,
       )
       .join('');
+    /*
+     * Turn the wheel so the strongest suggestion leads, and give the cells the
+     * landing animation so the change reads as the wheel turning rather than as
+     * text being replaced. Staggered by index so they settle in sequence.
+     */
+    el.adviceList.dataset.turn = String(items.length);
+    el.adviceList.querySelectorAll('.adv-cell').forEach((cell, i) => {
+      cell.style.setProperty('--stagger', `${i * 0.05}s`);
+      cell.classList.add('landing');
+    });
   }
 
   /**

@@ -37,8 +37,37 @@ export const LEGACY_REGEN = 14;
  */
 export const ULTIMATE_COST = 99;
 
-/** Seconds of *no* regeneration after an ultimate is cast. */
+/**
+ * Seconds of *no* regeneration after an ultimate is cast, by how many schools
+ * went into it.
+ *
+ * A three-school great work costs the most mana *and* the longest silence: the
+ * deeper the spell, the longer the mage is spent afterwards. That is what makes
+ * reaching for a triple a decision rather than a bigger number.
+ */
 export const ULTIMATE_LOCKOUT = 4;
+
+/** Lockout after an ultimate, keyed by the number of schools it draws on. */
+export const LOCKOUT_BY_SCHOOLS = { 1: 2, 2: 3.5, 3: 4 };
+
+/** The fixed cost of an ultimate, keyed by the number of schools it draws on. */
+export const ULTIMATE_COST_BY_SCHOOLS = { 1: 60, 2: 80, 3: 95 };
+
+/**
+ * Mana cost and lockout for an ultimate, from its school count.
+ *
+ * Monoelement ultimates are the cheapest and recover fastest; a three-school
+ * great work is nearly the whole bar and seals regeneration for four seconds.
+ * Counts outside 1..3 clamp, because a spell with no school list at all is still
+ * *some* ultimate and should not cost nothing.
+ */
+export function ultimateCosts(schoolCount) {
+  const n = Math.min(3, Math.max(1, Math.round(Number(schoolCount) || 1)));
+  return {
+    cost: ULTIMATE_COST_BY_SCHOOLS[n],
+    lockout: LOCKOUT_BY_SCHOOLS[n],
+  };
+}
 
 /**
  * Clamp a spell's mana cost according to its tier.
@@ -51,8 +80,8 @@ export const ULTIMATE_LOCKOUT = 4;
  * @param {string} [tier] the spell's tier
  * @returns {number}
  */
-export function manaCostFor(cost, tier) {
-  if (tier === 'ultimate') return ULTIMATE_COST;
+export function manaCostFor(cost, tier, schoolCount = 1) {
+  if (tier === 'ultimate') return ultimateCosts(schoolCount).cost;
   const n = Number(cost);
   if (!Number.isFinite(n) || n < 1) return 1;
   return Math.max(1, Math.round(n));

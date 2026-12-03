@@ -140,7 +140,17 @@ export function buildEdge(edge, index) {
    * read as one broken line. Bowing along the whole chord keeps neighbours apart
    * at every zoom.
    */
-  const bowAmount = Math.min(len * 0.075, 7.5) * (index % 2 === 0 ? 1 : -1);
+  /*
+   * The bow is proportional to the chord, with a cap that only binds on short
+   * edges.
+   *
+   * A flat 7.5-unit cap meant a 130-unit secret spoke bowed by the same 7.5 as a
+   * 9-unit chain step — the same sag on a line fourteen times its length, which
+   * on screen is a long shallow arc sweeping out past the outer rings. Scaling
+   * to the chord keeps every edge's curvature looking alike, and the floor stops
+   * the shortest hops from being dead straight.
+   */
+  const bowAmount = Math.max(0.6, Math.min(len * 0.075, 6)) * (index % 2 === 0 ? 1 : -1);
   const mx = (from.x + to.x) / 2 - (dy / len) * bowAmount;
   const my = (from.y + to.y) / 2 + (dx / len) * bowAmount;
 

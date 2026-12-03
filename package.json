@@ -11,12 +11,13 @@
     "test:magic": "node scripts/test-magic.mjs",
     "test:status": "node scripts/test-status.mjs",
     "test:skills": "node scripts/test-skills.mjs",
-    "test": "npm run test:magic && npm run test:skills && npm run test:status && npm run test:net && npm run test:accounts",
+    "test": "npm run test:magic && npm run test:chant && npm run test:skills && npm run test:status && npm run test:net && npm run test:accounts",
     "docs": "node scripts/build-codex.mjs",
     "server": "node server/room-server.mjs",
     "server:build": "npm run build && node server/room-server.mjs",
     "test:net": "node scripts/test-net.mjs",
-    "test:accounts": "node scripts/test-accounts.mjs"
+    "test:accounts": "node scripts/test-accounts.mjs",
+    "test:chant": "node scripts/test-chant.mjs"
   },
   "dependencies": {
     "@fontsource/cinzel": "^5.3.0",

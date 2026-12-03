@@ -114,6 +114,16 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
   // ------------------------------------------------------------------- nodes
   const nodeEls = new Map();
   for (const node of world.nodes) {
+    /*
+     * Seam posts are structure, not abilities.
+     *
+     * They exist so a hybrid branch has something short to hang from instead of
+     * a chord across the map, and they carry no ability, cost or tier. Drawing
+     * them as buttons would put an unclickable circle in the way of the map and
+     * invite the question "why does this do nothing", so they are skipped: the
+     * edges still meet at the same point, which is all they were for.
+     */
+    if (node.kind === 'seam-post') continue;
     const b = el('button', 'mnode');
     b.type = 'button';
     b.dataset.node = node.id;
@@ -309,14 +319,89 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
     return Math.min(rect.width, rect.height) / (radius * 2.02);
   }
 
+  /**
+   * The bounding box of everything the current filter shows.
+   *
+   * `null` when nothing is filtered — callers fall back to the whole world.
+   */
+  function visibleBox() {
+    if (!filter) return null;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    let any = false;
+    for (const n of world.nodes) {
+      if (!filter(n)) continue;
+      any = true;
+      minX = Math.min(minX, n.x - n.r);
+      minY = Math.min(minY, n.y - n.r);
+      maxX = Math.max(maxX, n.x + n.r);
+      maxY = Math.max(maxY, n.y + n.r);
+    }
+    if (!any) return null;
+    return { minX, minY, maxX, maxY, w: Math.max(1, maxX - minX), h: Math.max(1, maxY - minY) };
+  }
+
+  /**
+   * The scale at which the filtered nodes exactly fill a rect.
+   *
+   * The filtered counterpart of `elementFitScale`: it is what 100% means on a
+   * register, and the anchor a resize re-frames against, so opening a register
+   * and then resizing the window keeps the same picture at the same proportion.
+   */
+  function visibleFitScale(rect) {
+    const box = visibleBox();
+    if (!box) return elementFitScale(rect);
+    const pad = 1.34;
+    return Math.min(rect.width / (box.w * pad), rect.height / (box.h * pad));
+  }
+
+  /**
+   * The opening view: the hub and the innermost ring, and nothing beyond.
+   *
+   * A player who opens the tree for the first time has five points and can only
+   * afford basic nodes, so opening on the whole wheel shows them a hundred and
+   * fifty circles they cannot touch and buries the handful they can. The map
+   * starts close enough that only the first ring is legible; everything else is
+   * found by zooming out or dragging, which is the natural gesture and costs
+   * nothing.
+   */
   function frameElements() {
     const rect = viewportRect();
     if (!rect.width || !rect.height) return;
-    // Frame the element ring tightly. The opening view should be the six schools
-    // and very little else; the rest of the tree is earned by zooming out, and
-    // pressing Fit always brings the whole map back.
-    fitScale = elementFitScale(rect);
-    scale = fitScale;
+    /*
+     * Frame the *first ring*, not the core ring.
+     *
+     * `elementFitScale` frames the six cores, which sit close to the hub — at
+     * that zoom the first ring of branches is already hanging off the edges. This
+     * uses the outermost radius that is still "basic": the cores plus their first
+     * hop, so the opening view is the hub, the six schools, and the first circle
+     * of abilities around them.
+     */
+    /*
+     * Measured by *distance from the hub*, not by tier.
+     *
+     * Tiers do not follow rings on this map — a basic capstone sits further out
+     * than an advanced branch node — so filtering by tier and taking the
+     * outermost one framed the entire wheel and the opening view was no closer
+     * than before. The first ring of abilities is genuinely the first ring: the
+     * nodes closest to the cores.
+     */
+    const coreR = world.cores.length
+      ? Math.max(...world.cores.map((c) => Math.hypot(c.x - world.cx, c.y - world.cy) + c.r))
+      : 1;
+    // Reach the cores plus roughly their own diameter again: the hub, the six
+    // schools, and the circle of first abilities hanging off them.
+    const radius = coreR * 2.1;
+    /*
+     * `MIN_ZOOM` bounds the other end, so this wants to be *tighter* than the
+     * core fit, not looser: dividing by a radius that includes the first ring
+     * already does that. The 1.18 is air, so the outermost basic circle is not
+     * clipped by the viewport edge.
+     */
+    fitScale = Math.min(rect.width, rect.height) / (radius * 2 * 1.18);
+    scale = clampScale(fitScale);
     tx = rect.width / 2 - world.cx * scale;
     ty = rect.height / 2 - world.cy * scale;
     hasFit = true;
@@ -511,10 +596,20 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
   const observer = new ResizeObserver(() => {
     const rect = viewportRect();
     if (!rect.width || !rect.height) return;
-    // Before the first framing there is no camera to preserve.
+    /*
+     * Before the first framing there is no camera to preserve.
+     *
+     * A *filtered* map is framed on its register, not on the core ring, so it
+     * must never take this branch: it was put here for a freshly built map with
+     * no camera yet, and running it on a map whose filter is already applied
+     * snapped the camera back to the six cores and threw away the framing the
+     * register had just been given. That is how the two-element map opened at 29x
+     * on six enormous cores while ninety pairs sat off screen.
+     */
     if (!hasFit) {
       previousRect = rect;
-      frameElements();
+      if (filter) frameVisible();
+      else frameElements();
       return;
     }
     if (!previousRect) previousRect = rect;
@@ -529,7 +624,11 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
      */
     const ratio = refScale > 0 ? scale / refScale : 1;
     fitScale = Math.min(rect.width / world.width, rect.height / world.height) * 0.94;
-    refScale = elementFitScale(rect);
+    /*
+     * On a filtered map 100% means "these nodes fill the viewport", not "the six
+     * cores fill it" — the core ring is not what the register is showing.
+     */
+    refScale = filter ? visibleFitScale(rect) : elementFitScale(rect);
     scale = clampScale(refScale * ratio);
     previousRect = rect;
     tx = rect.width / 2 - world.cx * scale;
@@ -580,32 +679,19 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
 
   /** Fit the camera to whatever survives the filter, with a little air. */
   function frameVisible() {
-    const shown = world.nodes.filter((n) => !filter || filter(n));
-    if (!shown.length) return;
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-    for (const n of shown) {
-      minX = Math.min(minX, n.x - n.r);
-      minY = Math.min(minY, n.y - n.r);
-      maxX = Math.max(maxX, n.x + n.r);
-      maxY = Math.max(maxY, n.y + n.r);
-    }
     const rect = viewportRect();
     if (!rect.width || !rect.height) return;
-    const w = Math.max(1, maxX - minX);
-    const h = Math.max(1, maxY - minY);
+    const box = visibleBox();
+    if (!box) return;
     /*
-     * Generous padding: the bounding box is built from node *radii*, but a label
-     * hangs off each circle and the outermost cluster needs air around it, so a
-     * tight fit clips the very groups the player opened the tab to read.
+     * Same fit, same anchor, same clamping as the resize path — both go through
+     * `visibleFitScale`, so switching a register and then resizing the window
+     * keeps the same picture instead of jumping between two definitions of 100%.
      */
-    const pad = 1.34;
-    const next = Math.min(rect.width / (w * pad), rect.height / (h * pad));
+    const next = visibleFitScale(rect);
     scale = clampScale(next);
-    tx = rect.width / 2 - ((minX + maxX) / 2) * scale;
-    ty = rect.height / 2 - ((minY + maxY) / 2) * scale;
+    tx = rect.width / 2 - ((box.minX + box.maxX) / 2) * scale;
+    ty = rect.height / 2 - ((box.minY + box.maxY) / 2) * scale;
     hasFit = true;
     refScale = scale;
     applyTransform();

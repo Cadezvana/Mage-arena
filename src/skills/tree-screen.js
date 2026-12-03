@@ -70,8 +70,33 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
     renderTabs();
     selectedId = null;
     panel.close();
-    map.setFilter(filterFor(tier));
-    paintMap();
+    /*
+     * Swap in the map laid out for this register.
+     *
+     * The maps are per-register because each register has its own shape, so this
+     * is a straight replacement rather than a filter change — and the new map
+     * gets the camera callback the old one had, since that wiring lives on the
+     * map and not on the screen.
+     */
+    map = registerMap(tier);
+    host.replaceChildren(map.root);
+    map.onCamera((pct) => {
+      const zoomEl = $('#map-zoom');
+      if (zoomEl) zoomEl.textContent = `${pct}%`;
+    });
+    /*
+     * Frame on the *next* frame, not this one.
+     *
+     * A map that has just been inserted has no layout yet: its viewport reports
+     * a zero-sized rect, and framing against that produced a wildly wrong zoom —
+     * the two-element register opened at 29x, showing six enormous cores and none
+     * of the pairs it exists to show. Waiting one frame means the viewport has a
+     * measured size and the fit is computed from real numbers.
+     */
+    requestAnimationFrame(() => {
+      map.setFilter(filterFor(tier));
+      paintMap();
+    });
     const def = TIERS.find((t) => t.id === tier);
     if (def) paintHint(def, progression.points);
   }
@@ -147,25 +172,46 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
     },
   });
 
-  // ---------------------------------------------------------------------- map
-  const map = createSkillMap({
-    world,
-    stateOf,
-    colorOf,
-    onSelect: (node) => {
-      selectedId = node.id;
-      /*
-       * The circle's own screen rect is the anchor, read here at click time so it
-       * is current even after a pan or zoom. This is the whole interaction: click
-       * a circle, get a card beside it.
-       */
-      const nodeEl = host.querySelector(`.mnode[data-node="${CSS.escape(node.id)}"]`);
-      const rect = nodeEl ? nodeEl.getBoundingClientRect() : null;
-      panel.show(node, rect);
-      paintMap();
-    },
-  });
+  /*
+   * ------------------------------------------------------------------ maps
+   *
+   * One map per register, built on first use and kept.
+   *
+   * Each register is laid out for itself — a schools-only map has its wedges at
+   * schools-only radii, a pairs map puts the pairs near the hub — because a
+   * filtered view of one shared wheel left the visible nodes bunched against the
+   * hub with most of the canvas empty, and their edges running out across that
+   * emptiness. Building four maps is the price of four shapes being right; they
+   * are built lazily, so opening the tree costs one.
+   */
+  const maps = new Map();
+  let map = null;
 
+  function registerMap(tierId) {
+    const key = tierId ?? 0;
+    if (maps.has(key)) return maps.get(key);
+    const built = createSkillMap({
+      world: key === 0 ? world : layoutWorld(TREE, displayNames, { register: key }),
+      stateOf,
+      colorOf,
+      onSelect: (node) => {
+        selectedId = node.id;
+        /*
+         * The circle's own screen rect is the anchor, read here at click time so
+         * it is current even after a pan or zoom. This is the whole interaction:
+         * click a circle, get a card beside it.
+         */
+        const nodeEl = host.querySelector(`.mnode[data-node="${CSS.escape(node.id)}"]`);
+        const rect = nodeEl ? nodeEl.getBoundingClientRect() : null;
+        panel.show(node, rect);
+        paintMap();
+      },
+    });
+    maps.set(key, built);
+    return built;
+  }
+
+  map = registerMap(tier);
   host.replaceChildren(map.root);
 
   const zoomEl = $('#map-zoom');
@@ -235,7 +281,15 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
          * back on the whole wheel — so the second register opened on nothing but
          * six empty cores, scrolled far off screen.
          */
-        map.frameElements();
+        /*
+         * Apply the filter first, then frame what survives it.
+         *
+         * The order used to be the other way round, framing the whole plane and
+         * then filtering — which on the register that only shows six cores left
+         * the camera fitted to two hundred invisible nodes and the register
+         * opened showing nothing but empty space. `setFilter` re-frames on the
+         * visible set itself, so one call does both and they cannot disagree.
+         */
         map.setFilter(filterFor(tier));
         paintMap();
       });

@@ -11,6 +11,14 @@ import { ELEMENT_INFO } from './magic.js';
 
 const RUNES = 'ᚠᚢᚦᚨᚱᚲᚷᚹᚺᚾᛁᛃᛈᛉᛊᛏᛒᛖᛗᛚᛜᛞᛟ';
 
+/**
+ * Tiers, plainest first.
+ *
+ * The caster's circle grows a ring for each step up this list, so the shape of
+ * the sigil itself tells you what tier is loaded without reading a label.
+ */
+export const TIER_ORDER = ['basic', 'intermediate', 'advanced', 'master', 'ultimate', 'transformation'];
+
 function runeDiscTexture(colorCss, { runeCount = 28, inner = false } = {}) {
   const size = inner ? 512 : 1024;
   const canvas = document.createElement('canvas');
@@ -262,6 +270,31 @@ export function createMagicCircle(camera) {
   particles.frustumCulled = false;
   group.add(particles);
 
+  /*
+   * Tier rings.
+   *
+   * Higher magic should not draw the same circle as a basic spell. These extra
+   * discs are built once and faded in only when the spell's tier calls for them,
+   * so a master spell stands inside three or four turning rings and a basic one
+   * inside a single calm disc — the same glyph, argued at different volumes.
+   *
+   * They are added outermost-first so a higher tier always builds outward.
+   */
+  const tierRings = [];
+  for (let i = 0; i < 3; i++) {
+    const tex = runeDiscTexture('#ffffff', { runeCount: 34 + i * 12, inner: true });
+    const mat = glyphMat({ map: tex, color: accent.clone(), opacity: 0 });
+    const size = 1.42 + i * 0.34;
+    const disc = new THREE.Mesh(new THREE.PlaneGeometry(size, size), mat);
+    disc.position.z = -0.01 - i * 0.005;
+    disc.rotation.z = i * 0.7;
+    group.add(disc);
+    tierRings.push({ disc, mat, dir: i % 2 === 0 ? 1 : -1, base: 0.5 - i * 0.12 });
+  }
+  // How many of them are visible right now, and how strongly.
+  let tierLevel = 0; // 0..1, eased toward `tierTarget`
+  let tierTarget = 0;
+
   // --- floating glyph sprites around the ring
   const glyphGroup = new THREE.Group();
   group.add(glyphGroup);
@@ -299,6 +332,13 @@ export function createMagicCircle(camera) {
   const analysisState = { active: false, element: 'arcane', power: 1 };
 
   function setAnalysis(analysis) {
+    /*
+     * How many tier rings this spell earns. The analysis carries the spell tier
+     * when a real ability is being readied; a free-form chant has none and keeps
+     * the single calm disc it has always had.
+     */
+    const tierIndex = TIER_ORDER.indexOf(analysis.tier);
+    tierTarget = tierIndex >= 0 ? (tierIndex + 1) / TIER_ORDER.length : 0;
     const el = analysis.element || 'arcane';
     const palette = CIRCLE_COLORS[el] || CIRCLE_COLORS.arcane;
     // Only the arcane resting state takes the cosmetic colour.
@@ -378,6 +418,23 @@ export function createMagicCircle(camera) {
 
     // Opacities
     const baseOpacity = Math.min(1, appear);
+    /*
+     * Ease the tier level toward its target and hand each tier ring its share.
+     *
+     * `tierLevel` is 0..1 across the whole tier ladder, so at 'master' two of the
+     * three extra rings are lit and the third is just beginning — the sigil
+     * visibly gains a ring per tier rather than switching shape at one threshold.
+     */
+    tierLevel = approach(tierLevel, tierTarget, 7);
+    tierRings.forEach((ring, i) => {
+      // Ring i is fully lit once the level passes (i + 1) / 4.
+      const lit = Math.max(0, Math.min(1, (tierLevel * 3) - i));
+      ring.mat.opacity = ring.base * lit * baseOpacity;
+      ring.disc.visible = lit > 0.01;
+      ring.disc.rotation.z += dt * ring.dir * (0.22 + i * 0.16 + charge * 0.6) + spin * dt * 0.5;
+      ring.disc.scale.setScalar(0.94 + lit * 0.06);
+    });
+
     glowMat.opacity = baseOpacity * (0.4 + charge * 0.3 + flash * 0.35) * breathe;
     outerMat.opacity = baseOpacity * (0.92 + charge * 0.08);
     midMat.opacity = baseOpacity * (0.8 + charge * 0.2);

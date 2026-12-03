@@ -92,9 +92,17 @@ export function tierOf(node) {
  * diagram of nothing.
  */
 export function filterFor(tierId) {
-  if (tierId === 1) return (node) => node.kind === 'core' || tierOf(node) === 1;
-  if (tierId === 2) return (node) => node.kind === 'core' || tierOf(node) === 2;
-  if (tierId === 3) return (node) => node.kind === 'core' || tierOf(node) === 3;
+  /*
+   * `sharedAnchor` nodes are kept in every register.
+   *
+   * They are the handful of school-branch nodes that a higher register's nodes
+   * actually hang from — a triple's spoke has to start somewhere. Without them
+   * the three-element view drew twenty-one circles joined by nothing.
+   */
+  const keep = (node) => node.kind === 'core' || node.sharedAnchor === true;
+  if (tierId === 1) return (node) => keep(node) || tierOf(node) === 1;
+  if (tierId === 2) return (node) => keep(node) || tierOf(node) === 2;
+  if (tierId === 3) return (node) => keep(node) || tierOf(node) === 3;
   return () => true;
 }
 
