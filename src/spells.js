@@ -4404,7 +4404,15 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
         for (const target of targetList) {
           if (!target || target.alive === false) continue;
           const d = Math.hypot(target.position.x - z.centre.x, target.position.z - z.centre.z);
-          const fx = zoneEffectAt(z.shape, d);
+          /*
+           * The zone is a sphere, so height counts: a target's feet are
+           * measured against the sphere's centre, which sits above the floor
+           * plane (see ZONE_SPHERE_LIFT). On flat ground this is the same
+           * circle the rim is drawn on; on a hill above the zone it lets the
+           * sphere reach up instead of stopping at the floor.
+           */
+          const h = (target.position.y ?? 0) - z.centre.y;
+          const fx = zoneEffectAt(z.shape, d, h);
           if (!fx.inside || fx.passiveDps <= 0) continue;
           const dealt = applyHit(target, fx.passiveDps * z.rank, {
             element: z.shape.elements[0],
@@ -4450,7 +4458,10 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
       if (!point) return fx;
       for (const z of zones) {
         const d = Math.hypot(point.x - z.centre.x, point.z - z.centre.z);
-        const e = zoneEffectAt(z.shape, d);
+        // Sphere, not disc: the point's height above the zone's floor plane
+        // counts, measured against the sphere's lifted centre.
+        const h = (point.y ?? 0) - z.centre.y;
+        const e = zoneEffectAt(z.shape, d, h);
         if (!e.inside) continue;
         fx.inside = true;
         // The strongest zone wins rather than stacking: two overlapping zones

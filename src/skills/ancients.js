@@ -114,18 +114,46 @@ export function zoneShape(elements) {
 }
 
 /**
+ * Where the zone's sphere sits above the floor, as a fraction of its radius.
+ *
+ * The domain is a *sphere*, not a disc: `fieldfx.js` draws a full shell whose
+ * centre is this far above the ground plane and whose equator bulges out to the
+ * zone's full radius before the shell curves back in to meet the floor. The
+ * rules use the same fraction, so the ground the rim is drawn on is exactly the
+ * ground the sphere touches, and a target on a hill above the zone can stand
+ * inside it. Change this number and change the one in `fieldfx.js` with it —
+ * `scripts/test-sphere-alignment.mjs` fails if the two drift apart.
+ */
+export const ZONE_SPHERE_LIFT = 0.42;
+
+/**
  * What a zone does to one thing at one place.
  *
  * Both the caster and an enemy are just points; the zone does not care which is
  * which, so the caller asks for the half it wants. `distance` is taken as a
  * number rather than a vector so this stays testable without a scene graph.
  *
+ * The area is a sphere: when the caller knows the target's height above the
+ * zone's floor plane (`height`), the test is the true 3D distance from the
+ * sphere's centre — `distance` across the floor and `height - LIFT*radius`
+ * vertically. Without a height the old flat disc is measured, which keeps every
+ * two-argument call — and every test written before the sphere — honest.
+ *
  * @param {object} shape     from `zoneShape`
- * @param {number} distance  metres from the zone centre
+ * @param {number} distance  metres across the floor from the zone centre
+ * @param {number} [height]  metres above the zone's floor plane
  * @returns {{ inside: boolean, damageScale: number, powerScale: number, passiveDps: number }}
  */
-export function zoneEffectAt(shape, distance) {
-  const inside = !!shape && Number(distance) <= shape.radius;
+export function zoneEffectAt(shape, distance, height = null) {
+  if (!shape) {
+    return { inside: false, damageScale: 1, powerScale: 1, passiveDps: 0 };
+  }
+  let d = Number(distance);
+  if (height !== null && height !== undefined) {
+    const dy = Number(height) - ZONE_SPHERE_LIFT * shape.radius;
+    d = Math.hypot(d, dy);
+  }
+  const inside = d <= shape.radius;
   if (!inside) {
     return { inside: false, damageScale: 1, powerScale: 1, passiveDps: 0 };
   }

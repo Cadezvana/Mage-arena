@@ -16,6 +16,7 @@ import {
   dueGrants,
   tierAllowed,
   zoneColor,
+  ZONE_SPHERE_LIFT,
   MANA_ZONE,
   MANA_ZONE_CHANT,
 } from '../src/skills/ancients.js';
@@ -315,6 +316,46 @@ test('the spec’s constants are the ones the rules read', () => {
   assert.equal(MANA_ZONE.bareNameIsFull, true);
   assert.equal(MANA_ZONE.autoCast, true);
   assert.equal(MANA_ZONE.grantCard, true);
+});
+
+test('the zone is a sphere: on the floor it meets the ground inside the radius', () => {
+  const shape = zoneShape(['fire']);
+  const r = shape.radius;
+  // The shell is clipped where it crosses the floor, at sqrt(1-lift²)·r out.
+  const contact = Math.sqrt(1 - ZONE_SPHERE_LIFT * ZONE_SPHERE_LIFT) * r;
+  assert.equal(zoneEffectAt(shape, contact - 0.05, 0).inside, true);
+  assert.equal(zoneEffectAt(shape, contact + 0.05, 0).inside, false);
+});
+
+test('the sphere reaches its full radius at its equator height', () => {
+  const shape = zoneShape(['fire']);
+  const r = shape.radius;
+  const lift = ZONE_SPHERE_LIFT * r;
+  assert.equal(zoneEffectAt(shape, r - 0.05, lift).inside, true);
+  assert.equal(zoneEffectAt(shape, r + 0.05, lift).inside, false);
+  // ...and nothing is inside however close to the axis, above the crest.
+  assert.equal(zoneEffectAt(shape, 0, 1.5 * r).inside, false);
+});
+
+test('a target on a hill above the zone can stand inside the sphere', () => {
+  const shape = zoneShape(['fire', 'water', 'air']);
+  const r = shape.radius;
+  // 0.95 radii out: past where the sphere meets the floor, so standing on the
+  // floor at that distance is outside...
+  assert.equal(zoneEffectAt(shape, r * 0.95, 0).inside, false);
+  // ...but lifted to the equator's height, the same column is inside — the
+  // sphere reaches up and out where the flat disc had stopped.
+  assert.equal(zoneEffectAt(shape, r * 0.95, ZONE_SPHERE_LIFT * r).inside, true);
+  // And a target out at the stations' ring on the floor is inside.
+  assert.equal(zoneEffectAt(shape, r * 0.86, 0).inside, true);
+});
+
+test('without a height the zone is still the flat disc every old caller measured', () => {
+  const shape = zoneShape(['fire']);
+  assert.equal(zoneEffectAt(shape, shape.radius).inside, true);
+  assert.equal(zoneEffectAt(shape, shape.radius + 0.01).inside, false);
+  assert.equal(zoneEffectAt(null, 0).inside, false);
+  assert.equal(zoneEffectAt(null, 0, 5).inside, false);
 });
 
 console.log(`\n\u001b[1m${results.length - failed} passed\u001b[0m${failed ? `, \u001b[31m${failed} failed\u001b[0m` : ''}`);
