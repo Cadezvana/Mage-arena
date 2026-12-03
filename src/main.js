@@ -66,7 +66,7 @@ import {
   CONSECUTIVE_SHOTS,
   CONSECUTIVE_WINDOW,
 } from './consecutive.js';
-import { buildRitualEcho } from './fieldfx.js';
+import { createVolleyFx } from './volleyfx.js';
 import { moveKind, performMove, buildRift, previewMove } from './movement.js';
 import { substanceOf } from './substance.js';
 import { createShield, damageMultiplier } from './shield.js';
@@ -454,15 +454,6 @@ const cover = createCover(scene);
  * every cast is felt across the arena.
  */
 const rifts = [];
-/*
- * The consecutive volley's ground circles, oldest first.
- *
- * Each entry is { set, side, cx, cy, cz }: the ritual-circle set drawing it,
- * which side of the caster it stands on, and where. The frame loop updates and
- * disposes them; a shot fired from a circle reads its world position from here
- * so bolts leave the *circle*, not the mage's hand.
- */
-const consecCircles = [];
 player.collider = cover;
 
 /*
@@ -919,6 +910,13 @@ magicCircle.burst = (power = 1) => {
  * circles away.
  */
 const rituals = createRituals(scene);
+/*
+ * The consecutive volley's circles. They snap open beside the caster's ritual
+ * anchor the moment the word "consecutive" is spoken, track him through the
+ * wind-up with their beams aimed at the centre dot, and anchor to the world
+ * when the spell fires — `volleyfx.js` owns all three beats.
+ */
+const volleyFx = createVolleyFx(scene);
 const shield = createShield(camera);
 const wand = createWand(camera);
 
@@ -1215,16 +1213,17 @@ function abilityAnalysis(spell, text) {
 /*
  * The consecutive volley.
  *
- * The word "consecutive" in a chant opens two more magic circles on the ground,
- * one to the caster's left and one to their right, and each of them throws
- * three times over the next five seconds at irregular intervals. The main cast
- * has already fired by the time this runs; what it leaves behind is the storm.
+ * The word "consecutive" in a chant opens two more magic circles — but not
+ * here. They snapped open beside the caster's ritual anchor the moment the word
+ * was spoken (see `volleyFx.open` in `beginCast`), stood at his side through
+ * the whole wind-up aimed at the centre dot, and are anchored to the world by
+ * this call when the spell fires. Each circle then throws three times over the
+ * next five seconds at irregular intervals; the main cast has already gone by
+ * the time this runs, and what it leaves behind is the storm.
  *
- * The circles are world-anchored ritual glyphs — the same geometry the release
- * echo uses — so they sit on the terrain and stay where they were drawn even if
- * the caster steps aside. Shots fire *from the circle's position*, fanned
- * around the aim as it stands at fire time, at the same per-shot discount the
- * echoes have always carried.
+ * Shots fire *from the circle's position* — the world anchors `lock()` hands
+ * back — fanned around the aim as it stands at fire time, at the same per-shot
+ * discount the echoes have always carried.
  *
  * @param {object} opts everything a shot needs, resolved at cast time
  */
@@ -1242,39 +1241,31 @@ function launchConsecutiveVolley({
   accent = 0xffffff,
 }) {
   /*
-   * Left and right of the caster, perpendicular to where they are looking.
-   *
-   * The game's convention is forward = (-sin yaw, -cos yaw), so the right-hand
-   * vector is (cos yaw, -sin yaw). Two and a half metres out: close enough to
-   * read as *their* circles, far enough that the three shots from each do not
-   * overlap the main cast's own line.
+   * Anchor the circles that have been standing beside the caster and take back
+   * where they stand. With no wind-up to track through — a basic spell fires
+   * with no cast at all — `lock` opens them and anchors them in the same frame.
    */
-  const rightX = Math.cos(player.yaw);
-  const rightZ = -Math.sin(player.yaw);
+  const anchors = volleyFx.lock({
+    color,
+    accent,
+    position: player.position,
+    yaw: player.yaw,
+    life: CONSECUTIVE_WINDOW + 1.4,
+  });
   const shots = consecutiveVolley();
 
-  for (const side of [-1, 1]) {
-    const cx = player.position.x + rightX * side * 2.6;
-    const cz = player.position.z + rightZ * side * 2.6;
-    const cy = groundHeight(cx, cz);
-    const set = buildRitualEcho(scene, {
-      color,
-      accent,
-      tier: 'master',
-      radius: 1.9,
-      life: CONSECUTIVE_WINDOW + 0.9,
-      at: [{ x: cx, y: cy, z: cz }],
-      scales: [1],
-    });
-    consecCircles.push({ set, side, cx, cy, cz });
-  }
-
   for (const shot of shots) {
+    /*
+     * Each shot remembers *its own* volley's circle, captured at lock time: a
+     * second consecutive cast during the first volley's window must not pull
+     * its shots onto the older rings, and the bolts leave where the circle
+     * actually stood, not wherever a registry happens to find one.
+     */
+    const circle = anchors.find((c) => c.side === shot.side);
+    if (!circle) continue;
     setTimeout(() => {
       // A mage who died, paused or left in the meantime does not keep firing.
       if (!state.started || state.paused) return;
-      const circle = consecCircles.find((c) => c.side === shot.side);
-      if (!circle) return;
       /*
        * Fan out *around* the aim rather than replacing it, and keep the main
        * shot's vertical plane: a flat horizontal direction would ignore where
@@ -1290,7 +1281,7 @@ function launchConsecutiveVolley({
         delivery,
         power: power * CONSECUTIVE_POWER,
         damage: Math.round(damage * CONSECUTIVE_POWER),
-        origin: new THREE.Vector3(circle.cx, circle.cy + 0.9, circle.cz),
+        origin: new THREE.Vector3(circle.x, circle.y + 0.9, circle.z),
         direction: dir.normalize(),
         speed,
         title: `${title} · echo`,
@@ -1338,6 +1329,10 @@ function stepCast(dt) {
    */
   const feet = player.position || player.getPosition?.();
   if (feet) rituals.step(dt, k, feet);
+  // The consecutive circles opened when the word was spoken: they keep pace
+  // beside the caster, beams resting on the centre dot, until the payload
+  // anchors them to the world.
+  if (feet) volleyFx.stepTracking(dt, feet, player.yaw);
 
   /*
    * Sprinting breaks the cast; walking does not.
@@ -1390,6 +1385,8 @@ function breakCast(reason) {
   magicCircle.setCastPose?.(null);
   // A broken ritual is dropped, not flared: a break must not look like a win.
   rituals.abort();
+  // The consecutive circles were a promise; a broken cast withdraws it.
+  volleyFx.abortTracking();
   hud.setCastProgress?.(null);
   audio.deny();
   hud.toast(reason, 'warn', 1400);
@@ -1410,8 +1407,10 @@ function breakCast(reason) {
  *
  * @param {object} analysis the spell being cast, for its tier
  * @param {() => void} payload what to do when the wind-up completes
+ * @param {{ consecutive?: boolean }} [opts] the chant said "consecutive" —
+ *   opens the two volley circles beside the anchor at once, with the wind-up
  */
-function beginCast(analysis, payload) {
+function beginCast(analysis, payload, { consecutive = false } = {}) {
   const total = castTimeFor(analysis);
   /*
    * Basics are thrown, not cast.
@@ -1504,6 +1503,22 @@ function beginCast(analysis, payload) {
     position: feet,
     reach: 1.55 + Math.min(1.2, (analysis?.power || 1) * 0.25),
   });
+
+  /*
+   * The word "consecutive" was part of this chant: the two volley circles snap
+   * open *now*, right beside this anchor — the first circle at the caster's
+   * feet — each aimed at the centre dot by its beam of aim. They stay there
+   * through the whole wind-up; the payload anchors them when the spell fires,
+   * and a broken cast withdraws them.
+   */
+  if (consecutive) {
+    volleyFx.open({
+      color: state.cast.rituals.color,
+      accent: state.cast.rituals.accent,
+      position: feet,
+      yaw: player.yaw,
+    });
+  }
 
   hud.setCastProgress?.(0, 'gathering', analysis?.title || 'Spell');
   audio.hold(analysis?.element || 'arcane');
@@ -1989,6 +2004,8 @@ function returnToMenu() {
   net.disconnect();
   arenaUi?.close();
   if (hud.typing) endChant();
+  // No volley circles left standing over the menu — tracking or locked.
+  volleyFx.disposeAll();
   state.started = false;
   state.paused = false;
   state.arenaDead = false;
@@ -2027,6 +2044,8 @@ function markArenaDeath() {
   if (state.arenaDead) return;
   state.arenaDead = true;
   state.paused = true;
+  // A felled mage does not keep the volley's circles standing at his feet.
+  volleyFx.abortTracking();
   hud.showMenu(false);
   hud.toast('You are down. Respawn is on its way\u2026', 'warn', 2600);
   setTimeout(reviveSelf, 3200);
@@ -2340,7 +2359,7 @@ function fireHeldSpell() {
   hud.setHeldSpell(null);
   endChant();
   refreshBelt();
-  });
+  }, { consecutive: !!plan });
 }
 
 /**
@@ -4042,17 +4061,6 @@ function animate() {
     if (!rifts[i].update(dt, camera)) rifts.splice(i, 1);
   }
 
-  // The consecutive volley's circles live for the length of the volley, then
-  // fold away. `finished` is the ritual set's own death, not a timer here.
-  for (let i = consecCircles.length - 1; i >= 0; i--) {
-    const c = consecCircles[i];
-    c.set.update(dt);
-    if (c.set.finished) {
-      c.set.dispose();
-      consecCircles.splice(i, 1);
-    }
-  }
-
   // The wand breathes, bobs while walking, lifts while chanting, and kicks
   // when a spell leaves it.
   const speed = Math.hypot(player.velocity.x, player.velocity.z);
@@ -4123,6 +4131,8 @@ function animate() {
   // A cast in progress builds, may be broken, and finally fires.
   stepCast(dt);
   rituals.update(dt);
+  // Locked volley circles live out their life; expired ones fold away.
+  volleyFx.update(dt);
 
   // Cooldowns
   if (state.castCooldown > 0) state.castCooldown -= dt;

@@ -48,7 +48,7 @@ const DOMAIN_ELEMENT = {
 };
 
 /**
- * A MANA ZONE: a domain, not a puddle.
+ * A MANA ZONE: a domain, not a puddle — and a *sphere*, not a puddle with a lid.
  *
  * The first version was a disc with a rim — legible, and completely inert. A
  * domain has to feel *occupied*: things are happening at its edge whether or not
@@ -60,16 +60,36 @@ const DOMAIN_ELEMENT = {
  * the thing that actually pays out a spell every five seconds, so the picture and
  * the rule are the same object rather than two things that happen to be nearby.
  * Inside them: an inner orrery, a sigil at the floor, an element signature that
- * rises off the rim in that element's own motion, and a dome hard enough to read
- * as a wall from outside.
+ * rises off the rim in that element's own motion — and all of it held inside a
+ * full **sphere**: meridian arcs and latitude rings like an armillary, a band of
+ * light scanning up and down the shell, rune circles riding the surface, and a
+ * beam standing up out of the centre dot. The shell is clipped where it meets
+ * the floor, so the sphere rests on the domain's plate the way a ball rests on
+ * the ground, and its equator bulges out to the zone's full radius above the rim.
  *
- * @param {number} radius
+ * The gameplay agrees: `zoneEffectAt` measures the true 3D distance from this
+ * same lifted centre (see `ZONE_SPHERE_LIFT` in `src/skills/ancients.js`), so
+ * what the sphere encloses is what the rules protect and burn.
+ *
+ * @param {number} radius      the sphere's radius; its widest horizontal reach
  * @param {number} color       mixed from the zone's elements
  * @param {{ accent?: number, interval?: number, elements?: string[] }} [opts]
  */
 export function buildManaZone(radius, color, { accent = 0xffffff, interval = 5, elements = [] } = {}) {
   const group = new THREE.Group();
   const r = Math.max(2, radius);
+  /*
+   * The sphere's centre sits above the floor plane, and the shell is clipped
+   * where it crosses it. `SPHERE_LIFT` must match `ZONE_SPHERE_LIFT` in
+   * `src/skills/ancients.js` — the rules and the render are one sphere. The
+   * ground plate is drawn at the *contact* radius, sqrt(1 - lift²)·r, which is
+   * exactly where the sphere meets the floor and exactly where a target standing
+   * on flat ground stops being inside.
+   */
+  const SPHERE_LIFT = MANA_ZONE_SPHERE_LIFT;
+  const CONTACT = Math.sqrt(1 - SPHERE_LIFT * SPHERE_LIFT);
+  const rg = r * CONTACT;
+  const THETA_END = Math.acos(-SPHERE_LIFT);
   // Every layer's base opacity, collected as it is created so the fade and the
   // payday pulse can multiply the same numbers the layers were built with.
   const parts = [];
@@ -78,10 +98,11 @@ export function buildManaZone(radius, color, { accent = 0xffffff, interval = 5, 
    *
    * This is the difference between a domain and a flashbang. The floor, three
    * bands, three rim lines, six stations with four layers each, three orrery
-   * rings, a sigil, eight petals, two shells and two element signatures all add
-   * on the framebuffer, and at their authored opacities the sum went well past
-   * what the screen can show — the whole domain clipped to white and the
-   * casting circles disappeared into it.
+   * rings, a sigil, eight petals, the sphere's shells and armillary, a scan
+   * band, surface motes and two element signatures all add on the framebuffer,
+   * and at their authored opacities the sum went well past what the screen can
+   * show — the whole domain clipped to white and the casting circles
+   * disappeared into it.
    *
    * `lightBudget` divides the authored values by their total, so the *relative*
    * brightness survives (the rim still reads brighter than the floor, the
@@ -107,13 +128,16 @@ export function buildManaZone(radius, color, { accent = 0xffffff, interval = 5, 
      *
      * The first attempt added every layer's opacity together and divided, which
      * is wrong in the other direction: the six stations sit around the rim and
-     * never overlap each other, and the dome covers the whole footprint at a
-     * fortieth of the rim's brightness. Summing them as though they stacked put
-     * the whole domain at a tenth of its authored brightness and it vanished.
+     * never overlap each other, and the sphere's shells cover the whole
+     * footprint at a twentieth of the rim's brightness. Summing them as though
+     * they stacked put the whole domain at a tenth of its authored brightness
+     * and it vanished.
      *
-     * What genuinely stacks at the worst point — a station on the rim — is the
-     * floor, one band, the rim, the rim's inner line, that station's four layers
-     * and the dome. That is the number the budget is set against.
+     * What genuinely stacks at the worst point — a station on the rim with the
+     * scan band sweeping past it — is the floor, one band, the rim, the rim's
+     * inner line, that station's four layers, the element signature, and the
+     * sphere's shells, one meridian, the band, a rune circle and the centre
+     * beam. That is the number the budget is set against.
      */
     const worstPixel =
       0.085 +        // floor
@@ -122,14 +146,24 @@ export function buildManaZone(radius, color, { accent = 0xffffff, interval = 5, 
       0.55 +         // the inner rim line
       0.85 + 0.6 + 0.9 + 0.34 + // one station, four layers
       0.62 +         // one element signature
-      0.05;          // the dome
+      /*
+       * The sphere stacks on the same pixel when its scan band sweeps past a
+       * station: shell, inner shell, one meridian arc, the band itself, a rune
+       * circle riding the surface and the centre beam behind it.
+       */
+      0.055 +        // the sphere shell
+      0.04 +         // the inner shell
+      0.16 +         // one meridian arc
+      0.42 +         // the scan band crossing the same pixel
+      0.3 +          // one floating rune circle
+      0.1;           // the centre beam
     return Math.min(1, DOMAIN_LIGHT / worstPixel);
   })();
   const add = (mat, base) => { parts.push({ mat, base }); return mat; };
 
   // ---------------------------------------------------------------- the floor
   const floorMat = add(glowMat(color, 0.085 * budget), 0.085 * budget);
-  const floor = new THREE.Mesh(new THREE.CircleGeometry(r, 96), floorMat);
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(rg, 96), floorMat);
   floor.rotation.x = -Math.PI / 2;
   floor.position.y = 0.012;
   group.add(floor);
@@ -143,7 +177,7 @@ export function buildManaZone(radius, color, { accent = 0xffffff, interval = 5, 
    */
   const bands = [];
   for (let i = 0; i < 3; i++) {
-    const br = r * (0.82 - i * 0.22);
+    const br = rg * (0.82 - i * 0.22);
     const m = add(glowMat(color, 0.05 * budget), 0.05 * budget);
     const ring = new THREE.Mesh(new THREE.RingGeometry(br * 0.97, br, 96), m);
     ring.rotation.x = -Math.PI / 2;
@@ -154,7 +188,7 @@ export function buildManaZone(radius, color, { accent = 0xffffff, interval = 5, 
 
   // The exact boundary the rules use, drawn hard.
   const rimMat = add(glowMat(accent, 1.15 * budget), 1.15 * budget);
-  const rim = new THREE.Mesh(new THREE.RingGeometry(r * 0.988, r, 160), rimMat);
+  const rim = new THREE.Mesh(new THREE.RingGeometry(rg * 0.988, rg, 160), rimMat);
   rim.rotation.x = -Math.PI / 2;
   rim.position.y = 0.022;
   group.add(rim);
@@ -167,13 +201,13 @@ export function buildManaZone(radius, color, { accent = 0xffffff, interval = 5, 
    * two that slide is a mechanism.
    */
   const rimInnerMat = add(glowMat(color, 0.55 * budget), 0.55 * budget);
-  const rimInner = new THREE.Mesh(new THREE.RingGeometry(r * 0.94, r * 0.962, 128), rimInnerMat);
+  const rimInner = new THREE.Mesh(new THREE.RingGeometry(rg * 0.94, rg * 0.962, 128), rimInnerMat);
   rimInner.rotation.x = -Math.PI / 2;
   rimInner.position.y = 0.024;
   group.add(rimInner);
 
   const rimOuterMat = add(glowMat(accent, 0.42 * budget), 0.42 * budget);
-  const rimOuter = new THREE.Mesh(new THREE.RingGeometry(r * 1.012, r * 1.035, 128), rimOuterMat);
+  const rimOuter = new THREE.Mesh(new THREE.RingGeometry(rg * 1.012, rg * 1.035, 128), rimOuterMat);
   rimOuter.rotation.x = -Math.PI / 2;
   rimOuter.position.y = 0.018;
   group.add(rimOuter);
@@ -193,12 +227,12 @@ export function buildManaZone(radius, color, { accent = 0xffffff, interval = 5, 
   const stationCount = 6;
   for (let i = 0; i < stationCount; i++) {
     const a = (i / stationCount) * Math.PI * 2;
-    const sx = Math.cos(a) * r * 0.86;
-    const sz = Math.sin(a) * r * 0.86;
+    const sx = Math.cos(a) * rg * 0.86;
+    const sz = Math.sin(a) * rg * 0.86;
     const station = new THREE.Group();
     station.position.set(sx, 0.03, sz);
 
-    const ringR = Math.min(2.2, r * 0.17);
+    const ringR = Math.min(2.2, rg * 0.17);
 
     // The station's own outer circle.
     const sm = add(glowMat(accent, 0.85 * budget), 0.85 * budget);
@@ -275,7 +309,7 @@ export function buildManaZone(radius, color, { accent = 0xffffff, interval = 5, 
 
   // A sigil flat on the floor at the centre, so the middle is marked.
   const sigilMat = add(glowMat(accent, 0.78 * budget), 0.78 * budget);
-  const sigil = new THREE.Mesh(new THREE.RingGeometry(r * 0.1, r * 0.13, 48), sigilMat);
+  const sigil = new THREE.Mesh(new THREE.RingGeometry(rg * 0.1, rg * 0.13, 48), sigilMat);
   sigil.rotation.x = -Math.PI / 2;
   sigil.position.y = 0.028;
   group.add(sigil);
@@ -283,39 +317,193 @@ export function buildManaZone(radius, color, { accent = 0xffffff, interval = 5, 
   // Petals around the sigil — eight short radial marks, the classic magic-circle
   // inner star. Cheap geometry, and it is what makes the floor look *drawn on*.
   const petalMat = add(glowMat(accent, 0.5 * budget), 0.5 * budget);
-  const petalGeo = new THREE.PlaneGeometry(r * 0.012, r * 0.2);
+  const petalGeo = new THREE.PlaneGeometry(rg * 0.012, rg * 0.2);
   const petals = new THREE.Group();
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * Math.PI * 2;
     const petal = new THREE.Mesh(petalGeo, petalMat);
-    petal.position.set(Math.cos(a) * r * 0.16, 0.026, Math.sin(a) * r * 0.16);
+    petal.position.set(Math.cos(a) * rg * 0.16, 0.026, Math.sin(a) * rg * 0.16);
     petal.rotation.x = -Math.PI / 2;
     petal.rotation.z = -a;
     petals.add(petal);
   }
   group.add(petals);
 
-  // ----------------------------------------------------------------- the dome
+  // --------------------------------------------------------------- the sphere
   /*
-   * Two shells: one faint, one barely there and larger.
+   * The domain is a sphere: a full shell, clipped where it meets the floor,
+   * with its equator bulging out to the zone's full radius above the rim. Two
+   * shells — one faint, one barely there and larger — read as a wall with
+   * thickness, which is what the zone actually has, since the rules apply to
+   * everything inside the sphere and nothing outside it.
    *
-   * A single dome reads as a bubble about to pop. Two, offset, read as a wall
-   * with thickness — which is what the zone actually has, since the rules apply
-   * to everything inside the radius and nothing outside it.
+   * On top of the shells, an armillary: meridian arcs standing on the contact
+   * circle and sweeping over the pole, latitude rings riding the shell, a band
+   * of light scanning up and down it, and rune circles crawling across the
+   * surface. Everything hangs off the `sphere` group so the entrance can
+   * inflate the whole thing at once, out of the floor plate.
    */
-  const domeMat = add(glowMat(color, 0.05 * budget), 0.05 * budget);
+  const sphere = new THREE.Group();
+  sphere.position.y = r * SPHERE_LIFT;
+  group.add(sphere);
+
+  const domeMat = add(glowMat(color, 0.055 * budget), 0.055 * budget);
   const dome = new THREE.Mesh(
-    new THREE.SphereGeometry(r, 56, 28, 0, Math.PI * 2, 0, Math.PI / 2),
+    new THREE.SphereGeometry(r, 64, 40, 0, Math.PI * 2, 0, THETA_END),
     domeMat,
   );
-  group.add(dome);
+  sphere.add(dome);
 
-  const shellMat = add(glowMat(accent, 0.03 * budget), 0.03 * budget);
+  const shellMat = add(glowMat(accent, 0.04 * budget), 0.04 * budget);
   const shell = new THREE.Mesh(
-    new THREE.SphereGeometry(r * 1.02, 40, 20, 0, Math.PI * 2, 0, Math.PI / 2),
+    new THREE.SphereGeometry(r * 0.982, 48, 28, 0, Math.PI * 2, 0, THETA_END),
     shellMat,
   );
-  group.add(shell);
+  sphere.add(shell);
+
+  /*
+   * Meridian arcs: four great-circle rings standing on their contact points,
+   * crossing over the pole, precessing slowly against each other like the
+   * rings of an armillary sphere. The arc's span is the clipped shell's
+   * silhouette exactly — foot, crest, foot — so the arcs end on the contact
+   * circle where the rim is drawn rather than hanging in the air.
+   */
+  const ARC = Math.PI + 2 * Math.asin(SPHERE_LIFT);
+  const ARC_RZ = -Math.asin(SPHERE_LIFT);
+  const merGeo = new THREE.TorusGeometry(r * 0.999, Math.max(0.03, r * 0.011), 6, 84, ARC);
+  const merMat = add(glowMat(accent, 0.16 * budget), 0.16 * budget);
+  const meridians = [];
+  for (let i = 0; i < 4; i++) {
+    const pivot = new THREE.Group();
+    pivot.rotation.y = (i / 4) * Math.PI;
+    const arc = new THREE.Mesh(merGeo, merMat);
+    arc.rotation.z = ARC_RZ;
+    pivot.add(arc);
+    sphere.add(pivot);
+    meridians.push({ pivot, base: (i / 4) * Math.PI, rate: (i % 2 ? -1 : 1) * (0.05 + i * 0.03) });
+  }
+
+  // Latitude rings: three horizontal circles riding just inside the shell.
+  for (let i = 0; i < 3; i++) {
+    const h = r * (0.3 + i * 0.27);
+    const pr = Math.sqrt(Math.max(0.01, r * r - h * h)) * 0.999;
+    const pm = add(glowMat(i % 2 ? color : accent, (0.14 - i * 0.02) * budget), (0.14 - i * 0.02) * budget);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(pr, Math.max(0.02, r * 0.007), 6, 72), pm);
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = h;
+    sphere.add(ring);
+  }
+
+  /*
+   * The scan band: a bright ring of light sweeping up the sphere and back
+   * down, its radius tracking the shell's cross-section at whatever height it
+   * stands. This is the layer that says *sphere* rather than *tent* — a dome
+   * has nothing to scan.
+   */
+  const scanMat = add(glowMat(accent, 0.42 * budget), 0.42 * budget);
+  const scan = new THREE.Mesh(new THREE.TorusGeometry(r, Math.max(0.05, r * 0.016), 6, 96), scanMat);
+  scan.rotation.x = Math.PI / 2;
+  sphere.add(scan);
+
+  /*
+   * Rune circles riding the surface: six small magic circles sitting tangent to
+   * the shell at two latitudes, orbiting the axis with it. More circles, and
+   * they are *on* the sphere — which is how you tell it is a sphere even where
+   * the shell alone is too faint to read.
+   */
+  const orbitPivot = new THREE.Group();
+  sphere.add(orbitPivot);
+  const floaters = [];
+  const floatR = Math.max(0.42, r * 0.05);
+  const Z_AXIS = new THREE.Vector3(0, 0, 1);
+  const _radial = new THREE.Vector3();
+  for (let i = 0; i < 6; i++) {
+    const theta = i % 2 ? 1.02 : 1.38;
+    const phi = (i / 6) * Math.PI * 2 + (i % 2 ? 0.52 : 0);
+    const px = Math.sin(theta) * Math.cos(phi);
+    const py = Math.cos(theta);
+    const pz = Math.sin(theta) * Math.sin(phi);
+    const holder = new THREE.Group();
+    holder.position.set(px * r * 1.008, py * r * 1.008, pz * r * 1.008);
+    holder.quaternion.setFromUnitVectors(Z_AXIS, _radial.set(px, py, pz));
+    const fm = add(glowMat(i % 2 ? accent : color, 0.3 * budget), 0.3 * budget);
+    const ring = new THREE.Mesh(new THREE.RingGeometry(floatR * 0.86, floatR, 32), fm);
+    holder.add(ring);
+    const ring2 = new THREE.Mesh(new THREE.RingGeometry(floatR * 0.4, floatR * 0.5, 24), fm);
+    holder.add(ring2);
+    const tickGeo = new THREE.PlaneGeometry(floatR * 0.1, floatR * 0.3);
+    for (let j = 0; j < 6; j++) {
+      const a = (j / 6) * Math.PI * 2;
+      const tick = new THREE.Mesh(tickGeo, fm);
+      tick.position.set(Math.cos(a) * floatR * 0.66, Math.sin(a) * floatR * 0.66, 0.002);
+      tick.rotation.z = a;
+      holder.add(tick);
+    }
+    orbitPivot.add(holder);
+    floaters.push({ ring2, spin: (i % 2 ? -1 : 1) * (0.7 + (i % 3) * 0.25) });
+  }
+
+  /*
+   * The centre beam and its core: a column standing up out of the floor sigil
+   * to just under the sphere's crest, with a bright core at its foot. The
+   * domain's centre dot — the point the whole sphere is built around.
+   */
+  const beamMat = add(glowMat(color, 0.1 * budget), 0.1 * budget);
+  const centreBeam = new THREE.Mesh(
+    new THREE.CylinderGeometry(r * 0.012, r * 0.05, r * 1.3, 10, 1, true),
+    beamMat,
+  );
+  centreBeam.position.y = 0.05 + r * 0.65;
+  group.add(centreBeam);
+
+  const coreMat = add(glowMat(0xffffff, 0.5 * budget), 0.5 * budget);
+  const core = new THREE.Mesh(new THREE.SphereGeometry(Math.max(0.12, r * 0.028), 12, 10), coreMat);
+  core.position.y = 0.1;
+  group.add(core);
+
+  /*
+   * Surface motes: points crawling *up the shell itself*, from the contact
+   * circle to near the crest, wrapping and starting again. The ground motes
+   * fill the volume; these trace the sphere.
+   */
+  const SURF_COUNT = 64;
+  const SURF_R = r * 1.012;
+  const surfGeo = new THREE.BufferGeometry();
+  const surfPos = new Float32Array(SURF_COUNT * 3);
+  const surfSeed = [];
+  for (let i = 0; i < SURF_COUNT; i++) {
+    surfSeed.push({
+      theta: 0.2 + Math.random() * (THETA_END - 0.25),
+      phi: Math.random() * Math.PI * 2,
+      rate: 0.14 + Math.random() * 0.24,
+      drift: (Math.random() - 0.5) * 0.3,
+    });
+  }
+  surfGeo.setAttribute('position', new THREE.BufferAttribute(surfPos, 3));
+  const surfMat = add(new THREE.PointsMaterial({
+    color: accent,
+    size: 0.1,
+    transparent: true,
+    opacity: 0.7,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    sizeAttenuation: true,
+  }), 0.7);
+  const surf = new THREE.Points(surfGeo, surfMat);
+  surf.frustumCulled = false;
+  sphere.add(surf);
+
+  /*
+   * The entrance shockwave: one ring racing outward across the floor the moment
+   * the domain lands. Deliberately *not* in `parts` — it is a one-shot, and the
+   * payday pulse must never relight it.
+   */
+  const waveMat = glowMat(accent, 0);
+  const wave = new THREE.Mesh(new THREE.RingGeometry(r * 0.86, r * 0.94, 96), waveMat);
+  wave.rotation.x = -Math.PI / 2;
+  wave.position.y = 0.035;
+  wave.visible = false;
+  group.add(wave);
 
   // ------------------------------------------------------- the element signature
   /*
@@ -335,10 +523,10 @@ export function buildManaZone(radius, color, { accent = 0xffffff, interval = 5, 
     const bits = [];
     const sigGroup = new THREE.Group();
     for (let i = 0; i < key.count; i++) {
-      const geo = SIGNATURE_GEO(key.shape, r);
+      const geo = SIGNATURE_GEO(key.shape, rg);
       const mesh = new THREE.Mesh(geo, sigMat);
       const a = Math.random() * Math.PI * 2;
-      const rr = r * (0.9 + Math.random() * 0.1);
+      const rr = rg * (0.9 + Math.random() * 0.1);
       bits.push({
         mesh,
         a,
@@ -355,8 +543,10 @@ export function buildManaZone(radius, color, { accent = 0xffffff, interval = 5, 
     signatures.push({ bits, mat: sigMat, key });
   }
 
-  // Motes rising through the whole volume, so the inside of the dome is not bare.
-  const m = motes(40, r * 0.9, 3.6, accent, 0.085);
+  // Motes rising through the whole volume, so the inside of the sphere is not
+  // bare: more of them than the old dome carried, and the column reaches most of
+  // the way up the shell instead of stopping at head height.
+  const m = motes(96, rg * 0.94, r * 0.62, accent, 0.085);
   group.add(m);
 
   const bases = new Map();
@@ -449,9 +639,65 @@ export function buildManaZone(radius, color, { accent = 0xffffff, interval = 5, 
     m.material.opacity = (bases.get(m.material) ?? 0.085) * envelope;
     stepMotes(m, dt, t);
 
+    /*
+     * The sphere: the whole armillary inflates out of the floor plate over the
+     * first second, then keeps moving — shells breathing, meridians
+     * precessing, rune circles orbiting, the scan band sweeping, surface motes
+     * crawling, the centre beam pulsing.
+     */
+    const inflate = 1 - Math.pow(1 - Math.min(1, t / 0.8), 3);
+    sphere.scale.setScalar(0.55 + 0.45 * inflate);
+
     if (dome.material) dome.material.opacity = (bases.get(domeMat) ?? 0.055) * envelope * (0.8 + 0.2 * Math.sin(t * 0.9));
     dome.scale.setScalar(1 + Math.sin(t * 0.9) * 0.008);
     shell.scale.setScalar(1 + Math.sin(t * 0.6 + 1) * 0.012);
+
+    for (const md of meridians) {
+      md.pivot.rotation.y = md.base + t * md.rate;
+    }
+
+    // The scan band sweeps from the contact circle to near the crest and back,
+    // its radius tracking the shell's cross-section at its height.
+    const yLocal = r * (0.285 + 0.685 * Math.sin(t * 0.5));
+    const sr = Math.sqrt(Math.max(0.0004, r * r - yLocal * yLocal));
+    scan.scale.set(sr / r, sr / r, 1);
+    scan.position.y = yLocal;
+    scan.material.opacity = (bases.get(scanMat) ?? 0.42) * envelope * pulse *
+      (0.72 + 0.28 * Math.cos(t));
+
+    orbitPivot.rotation.y += dt * 0.12;
+    for (const fl of floaters) fl.ring2.rotation.z += dt * fl.spin;
+
+    centreBeam.rotation.y += dt * 0.35;
+    centreBeam.material.opacity = (bases.get(beamMat) ?? 0.1) * envelope * (0.75 + 0.25 * Math.sin(t * 1.7));
+    core.scale.setScalar(1 + Math.sin(t * 2.3) * 0.2);
+    core.material.opacity = (bases.get(coreMat) ?? 0.5) * envelope * (0.7 + 0.3 * pulse);
+
+    // Surface motes climb the shell and wrap at the crest.
+    for (let i = 0; i < SURF_COUNT; i++) {
+      const sd = surfSeed[i];
+      sd.theta -= sd.rate * dt;
+      sd.phi += sd.drift * dt;
+      if (sd.theta < 0.14) {
+        sd.theta = THETA_END - 0.05;
+        sd.phi = Math.random() * Math.PI * 2;
+      }
+      const st = Math.sin(sd.theta);
+      surfPos[i * 3] = SURF_R * st * Math.cos(sd.phi);
+      surfPos[i * 3 + 1] = SURF_R * Math.cos(sd.theta);
+      surfPos[i * 3 + 2] = SURF_R * st * Math.sin(sd.phi);
+    }
+    surfGeo.attributes.position.needsUpdate = true;
+
+    // The entrance shockwave: one ring, one direction, once.
+    if (t < 0.9) {
+      const k = t / 0.9;
+      wave.visible = true;
+      wave.scale.setScalar(0.25 + k * 1.35);
+      waveMat.opacity = 0.8 * (1 - k) * (1 - k) * envelope;
+    } else if (wave.visible) {
+      wave.visible = false;
+    }
 
     return t >= life;
   }
@@ -528,8 +774,21 @@ export const FIELD_LIGHT = 0.62;
  * a hit that is gone in a second, while a domain is a place you stand inside and
  * look at for twenty. It has to stay legible for the whole time without being so
  * dim that it stops reading as power at all.
+ *
+ * It grew with the sphere: an armillary of meridian arcs, latitude rings, a scan
+ * band, floating rune circles and a centre beam all draw over the old dome's two
+ * shells, and at the old ceiling the division left every new layer under the
+ * grass. The worst pixel is still the number being protected — see `worstPixel`
+ * inside `buildManaZone`.
  */
-const DOMAIN_LIGHT = 2.1;
+const DOMAIN_LIGHT = 2.7;
+
+/**
+ * The sphere's centre height as a fraction of its radius, exported so the
+ * alignment test can prove the render and the rules (`ZONE_SPHERE_LIFT` in
+ * `src/skills/ancients.js`) still agree.
+ */
+export const MANA_ZONE_SPHERE_LIFT = 0.42;
 
 /**
  * The factor to multiply a set of layer opacities by so they sum to at most
