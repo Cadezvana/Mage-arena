@@ -30,7 +30,17 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
   const index = TREE.__index;
   const stats = treeStats();
   const displayNames = Object.fromEntries(ELEMENTS.map((id) => [id, ELEMENT_META[id].name]));
-  const world = layoutWorld(TREE, displayNames);
+  /*
+   * The everything-layout is built on first use, not at boot.
+   *
+   * Building the UI used to lay out the whole wheel eagerly, every page load,
+   * for a map that no register ever shows: the tabs are registers 1–3, and
+   * each of those lays itself out separately. That was a large synchronous
+   * freeze before the title screen could even appear. Laid out lazily here it
+   * costs nothing until something actually asks for register 0.
+   */
+  let baseWorld = null;
+  const baseLayout = () => (baseWorld ??= layoutWorld(TREE, displayNames));
 
   const screen = $('#skill-screen');
   const host = $('#tree-canvas');
@@ -192,7 +202,7 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
     const key = tierId ?? 0;
     if (maps.has(key)) return maps.get(key);
     const built = createSkillMap({
-      world: key === 0 ? world : layoutWorld(TREE, displayNames, { register: key }),
+      world: key === 0 ? baseLayout() : layoutWorld(TREE, displayNames, { register: key }),
       stateOf,
       colorOf,
       onSelect: (node) => {

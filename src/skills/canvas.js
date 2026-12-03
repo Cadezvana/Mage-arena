@@ -251,15 +251,31 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
   /**
    * Only one ability name is visible at a time: the hovered one, or the selected
    * one when nothing is hovered. Everything else stays a clean circle.
+   *
+   * The highlight is tracked, not rescanned. This runs on every pointer enter
+   * and leave — the pointer crosses circles constantly while panning — and the
+   * old full scan walked every node on the map twice per event to toggle a
+   * class on at most two of them. Now the previously lit circle is remembered
+   * and only the two that actually change are touched.
    */
+  let shownLabelId = null;
   function syncLabels() {
     const shown = hovered || selected;
-    for (const { el: b, node, label } of nodeEls.values()) {
-      if (!label) continue;
-      label.classList.toggle('show', node.id === shown);
+    if (shown === shownLabelId) return;
+    if (shownLabelId) {
+      const prev = nodeEls.get(shownLabelId);
+      if (prev) {
+        if (prev.label) prev.label.classList.remove('show');
+        prev.el.classList.remove('named');
+      }
     }
-    for (const { el: b, node } of nodeEls.values()) {
-      b.classList.toggle('named', node.id === shown);
+    shownLabelId = shown;
+    if (shown) {
+      const next = nodeEls.get(shown);
+      if (next) {
+        if (next.label) next.label.classList.add('show');
+        next.el.classList.add('named');
+      }
     }
   }
 

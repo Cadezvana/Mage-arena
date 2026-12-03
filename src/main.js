@@ -3673,6 +3673,19 @@ let lastRhymePairs = 0;
 let lastChargeBucket = -1;
 let lastTypedLength = 0;
 
+/*
+ * When the skill tree has been covering the screen long enough that the arena
+ * behind it is invisible, stop rendering the 3D scene altogether.
+ *
+ * The tree is a full-screen overlay with a near-opaque background, so every
+ * frame spent drawing the world behind it was a frame stolen from the thing
+ * the player is actually looking at — panning and zooming a few thousand DOM
+ * nodes. The first moments after opening keep rendering so the overlay's
+ * fade-in reveals a live scene; `treeFreezeAt` is the timestamp at which the
+ * scene may go still, and it resets the moment the tree closes.
+ */
+let treeFreezeAt = 0;
+
 function animate() {
   requestAnimationFrame(animate);
   timer.update();
@@ -4001,7 +4014,21 @@ function animate() {
   hud.setManaLockout?.(manaState.lockout);
   hud.vitals.tick(dt);
 
-  renderer.render(scene, camera);
+  /*
+   * Skip the 3D render while the skill tree fully covers the screen (see
+   * `treeFreezeAt`). Everything else in this loop keeps running — the netcode,
+   * the vitals and the cast state must not freeze just because the map is up —
+   * only the draw call is elided, and it resumes on the very next frame once
+   * the tree closes.
+   */
+  if (skillTree.isOpen()) {
+    if (!treeFreezeAt) treeFreezeAt = performance.now() + 450;
+  } else if (treeFreezeAt) {
+    treeFreezeAt = 0;
+  }
+  if (!treeFreezeAt || performance.now() >= treeFreezeAt) {
+    renderer.render(scene, camera);
+  }
 
   // FPS
   fpsAccum += dt;
