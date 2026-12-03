@@ -429,7 +429,18 @@ export function createHud() {
       }
 
       const attr = title ? ` title="${escapeHtml(title)}"` : '';
-      html += `<span class="w ${cls}"${attr}>${escapeHtml(tok.raw)}</span>`;
+      /*
+       * Carry the element on the word itself.
+       *
+       * The glow is per element — fire orange, air pale blue, water deep blue,
+       * earth brown, dark purple, light yellow — and the painter needs to know
+       * *which* element a word resolved to, not merely that it resolved. Passing
+       * it as a data attribute keeps the CSS mechanical: one rule per element,
+       * no per-word JavaScript, and no class explosion as the lexicon grows.
+       */
+      const elName = c && c.cls && c.cls.element ? c.cls.element : '';
+      const elAttr = elName ? ` data-el="${escapeHtml(elName)}"` : '';
+      html += `<span class="w ${cls}"${elAttr}${attr}>${escapeHtml(tok.raw)}</span>`;
     }
     if (openName) html += '</span>';
 
@@ -806,12 +817,27 @@ export function createHud() {
   }
 
   // ------------------------------------------------------------- typing mode
+  /*
+   * The chant survives being put down.
+   *
+   * A refused chant closes the composer — it must, because the composer is a
+   * modal state that swallows movement and the whole point of a refusal is that
+   * the player goes back to playing. But the words are the player's work, and
+   * losing them because they made one mistake is the behaviour that makes people
+   * stop chanting.
+   *
+   * So the text is kept here rather than in the caller: closing stashes it, and
+   * the next opening restores it. `setTyping` is the only thing that turns the
+   * composer on or off, so this is the only place the stash needs to live.
+   */
+  let draft = '';
+
   function setTyping(on) {
     typing = on;
     document.body.classList.toggle('typing', on);
 
     if (on) {
-      el.chantInput.value = '';
+      el.chantInput.value = draft || '';
       heldSpell = null;
       document.body.classList.remove('holding');
       refresh();
@@ -832,6 +858,16 @@ export function createHud() {
         }
       }, 0);
     } else {
+      /*
+       * Keep what was typed, and recall it next time.
+       *
+       * A successful cast clears the draft (nothing is left to correct) while a
+       * refusal keeps it. The caller says which by clearing the input before
+       * closing, so "close and the box is empty" means "this chant finished" and
+       * "close with words still in the box" means "come back to this".
+       */
+      const text = String(el.chantInput.value || '');
+      draft = text.trim() ? text : '';
       el.chantInput.blur();
       el.chantMirror.innerHTML = '<span class="w w-stop">…</span>';
       el.chantStatus.textContent = '';
@@ -917,6 +953,14 @@ export function createHud() {
   const api = {
     get typing() {
       return typing;
+    },
+    /** Words left over from the last chant, waiting to be resumed. */
+    get draft() {
+      return draft;
+    },
+    /** Throw the saved draft away (a fresh start, or a chant that succeeded). */
+    clearDraft() {
+      draft = '';
     },
     get analysis() {
       return analysis;

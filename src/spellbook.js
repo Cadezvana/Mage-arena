@@ -410,13 +410,39 @@ function matcherFor(spell) {
       .replace(/\s+of\s+/g, ' ');
     if (short && short !== spoken) terms.add(short);
   }
-  const compiled = [...terms]
-    .sort((a, b) => b.length - a.length)
-    .map((term) => ({
-      term,
-      words: term.split(/\s+/).filter(Boolean),
-      re: new RegExp(`(^|[^a-z])${term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+')}([^a-z]|$)`),
-    }));
+  /*
+   * Every term also matches with its spaces *removed*.
+   *
+   * Players write spell names the way they say them, and "mana zone" said aloud
+   * is one run of syllables. Typing `manazone` used to match nothing at all,
+   * because the compiled pattern demanded the space — and because the whole-name
+   * term is the only thing that can resolve Mana Zone (a bare "mana" is a
+   * stopword-adjacent fragment and "zone" alone is not a name), the spell was
+   * simply unreachable without the space.
+   *
+   * The squashed form is added as a *separate* term rather than by making the
+   * separator optional in one pattern. Optional separators would also let
+   * "manazone" match inside "manazoned" and would let a two-word term match a
+   * collision of the end of one word and the start of the next ("...mana
+   * zone..." across a line break is fine; "hurricane zone" is not "hurricane"). A
+   * distinct term has to start and end on a non-letter like any other.
+   */
+  const out = [];
+  for (const term of terms) {
+    const re = new RegExp(`(^|[^a-z])${term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+')}([^a-z]|$)`);
+    out.push({ term, words: term.split(/\s+/).filter(Boolean), re, squashed: false });
+    const squashTerm = term.replace(/\s+/g, '');
+    if (squashTerm !== term) {
+      out.push({
+        term: squashTerm,
+        words: term.split(/\s+/).filter(Boolean),
+        re: new RegExp(`(^|[^a-z])${squashTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z]|$)`),
+        squashed: true,
+        spaced: term,
+      });
+    }
+  }
+  const compiled = out.sort((a, b) => b.term.length - a.term.length);
   matcherCache.set(spell.id, compiled);
   return compiled;
 }

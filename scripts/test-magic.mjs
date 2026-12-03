@@ -2311,6 +2311,104 @@ test('every substance has a burst palette, distinct from the element it lands in
   assert.notEqual(anonymous.ring, IMPACT_PALETTES.fire.ring);
 });
 
+test('a spell name matches with or without its space', () => {
+  /*
+   * "Mana zone won't cast without a space." The compiler demanded the literal
+   * space, so `manazone` — the way the name is actually said — matched nothing,
+   * and because Mana Zone is only reachable by its whole name it was simply
+   * unreachable without the space.
+   */
+  const NAMES = [
+    { id: 'mz', name: 'Mana Zone', tier: 'ancient', element: 'light' },
+    { id: 'hg', name: "Heaven's Gate", tier: 'ultimate', element: 'light' },
+  ];
+  for (const text of ['mana zone', 'manazone', 'ManaZone', 'MANAZONE']) {
+    const hits = spellNameMatches(text, NAMES);
+    assert.equal(hits.length, 1, `${text} should reach Mana Zone`);
+    assert.equal(hits[0].spell.name, 'Mana Zone');
+  }
+  // The apostrophe in a name must survive the squash on both spellings.
+  assert.equal(spellNameMatches('heavens gate', NAMES).length, 1);
+  assert.equal(spellNameMatches('heavensgate', NAMES).length, 1);
+  /*
+   * A squashed term still has to sit on word boundaries. Without that, the
+   * name would be found inside a longer word and a chant could reach a spell by
+   * accident — which is the failure mode the optional-space version would have
+   * introduced.
+   */
+  assert.equal(spellNameMatches('the manazoned era', NAMES).length, 0);
+  assert.equal(spellNameMatches('amanazone', NAMES).length, 0);
+});
+
+test('every inflection of a keyword reaches its element', () => {
+  /*
+   * "Make keywords accept every variation of the word. So if a keyword is
+   * heaven then heavenly should work."
+   *
+   * The lexicon lists inflections by hand, which meant "heaven" counted and
+   * "heavenly" did not. Families are recognised from the stem instead, so the
+   * table does not have to be extended every time English adds an ending.
+   */
+  const cases = [
+    ['heaven', 'light'], ['heavenly', 'light'], ['heavenliness', 'light'],
+    ['holiness', 'light'], ['holy', 'light'],
+    ['flame', 'fire'], ['flaming', 'fire'], ['blaze', 'fire'], ['blazing', 'fire'],
+    ['burn', 'fire'], ['burned', 'fire'], ['burning', 'fire'],
+    ['frost', 'water'], ['frosty', 'water'], ['ice', 'water'], ['icy', 'water'],
+    ['stone', 'earth'], ['stony', 'earth'], ['stones', 'earth'],
+    ['shadow', 'dark'], ['shadowy', 'dark'], ['shadows', 'dark'],
+    ['wind', 'air'], ['windy', 'air'],
+  ];
+  for (const [word, element] of cases) {
+    const a = analyzeChant(word);
+    const tok = a.tokens.find((t) => t.word === word);
+    assert.ok(tok, `${word} was not even tokenised`);
+    assert.equal(tok.element, element, `${word} should be ${element}, got ${tok.element || 'none'}`);
+    // Spelling it correctly must not be charged as a typo.
+    assert.equal(tok.typo || 0, 0, `${word} should not be a typo`);
+  }
+  /*
+   * And the mechanism must not turn prose into magic. These are ordinary words
+   * one suffix away from a keyword; none may resolve.
+   */
+  for (const word of ['word', 'friend', 'bless', 'ic', 'as']) {
+    const a = analyzeChant(word);
+    const tok = a.tokens.find((t) => t.word === word);
+    if (!tok) continue;
+    if (word === 'bless') continue; // a real Light word in the lexicon
+    assert.ok(!tok.element, `${word} must not resolve to an element (got ${tok.element})`);
+  }
+});
+
+test('every elemental word a chant names is a keyword, not just the leading one', () => {
+  /*
+   * MANA ZONE asks for five keywords and names up to six elements. Counting
+   * only the words that matched the chant's single dominant element made a
+   * six-element verse score three, so the spell that rewards breadth was
+   * measuring a contest instead.
+   */
+  const verse = [
+    'fire and flame burning bright',
+    'water tide and freezing deep',
+    'aery wind over the stone',
+    'holy light upon the earth',
+    'shadow and dark beneath it all',
+  ].join('\n');
+  const a = analyzeChant(verse);
+  // Fifteen elemental words across six elements, all distinct.
+  assert.ok(a.keywordCount >= 12, `expected a broad keyword count, got ${a.keywordCount}`);
+  for (const el of ['fire', 'water', 'air', 'earth', 'light', 'dark']) {
+    assert.ok(a.elementScores[el] > 0, `${el} was named but not scored`);
+  }
+  /*
+   * Damage still comes from the leading element alone, whatever it is. The
+   * assertion is that it is *one* element and not a blend, not which one — the
+   * verse is deliberately balanced, so naming a winner here would be testing
+   * the tie-break order rather than the rule.
+   */
+  assert.ok(ELEMENTS.includes(a.element), `expected one leading element, got ${a.element}`);
+});
+
 test('each substance bursts in its own way, and every motif is distinct', () => {
   /*
    * Substance was only applied to the body in flight; two spells made of

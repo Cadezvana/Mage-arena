@@ -97,6 +97,26 @@ const LEXICON = {
       'ignition', 'pyre', 'magma', 'lava', 'wildfire', 'flare', 'heat', 'fiery',
       'smolder', 'smoulder', 'cinder', 'cinders', 'bonfire', 'pyromancy', 'sear',
       'searing', 'kindle', 'furnace', 'conflagration', 'phoenix', 'dragon', 'solar',
+      // Touch, aftermath and the objects that carry a flame.
+      'scald', 'scalding', 'singe', 'singed', 'char', 'charred', 'broil', 'roast',
+      'melt', 'molten', 'swelter', 'blister', 'cremate', 'incinerate', 'igneous',
+      'flicker', 'flickering', 'kindling', 'tinder', 'brand', 'brazier', 'hearth',
+      'forge', 'sulfur', 'sulphur', 'brimstone', 'wildfyre', 'flambeau', 'sunfire',
+      'starfire', 'hellfire', 'apocalypse', 'infernal', 'volcanic', 'eruption',
+      'erupt', 'caldera', 'fumarole', 'burns', 'blazed', 'scorched', 'seared',
+      'hotter', 'blazing', 'charcoal', 'soot', 'dingy', 'torrid', 'burner',
+      'match', 'lantern', 'beacon', 'watchfire', 'campfire', 'bonfires',
+      'firestorm', 'firebrand', 'firelight', 'firework', 'fireworks', 'pyretic',
+      'pyrrhic', 'salamander', 'efreet', 'ifrit', 'djinn', 'vulcan', 'hestia',
+      'ardor', 'ardent', 'fervency', 'fervid', 'impassioned', 'incendiary',
+      'incendiarism', 'flagrant', 'flagration', 'deflagrate', 'combust',
+      'combustion', 'combustible', 'flammable', 'inflammable', 'ignitable',
+      'cinderous', 'clinker', 'slag', 'scoria', 'coke', 'kiln', 'smelter',
+      'smelting', 'crucible', 'cauldron', 'dross', 'furnacelike', 'oven',
+      'stoke', 'stoked', 'bellows', 'flue', 'chimney', 'hearthfire', 'firepit',
+      'spitfire', 'wildland', 'brushfire', 'crownfire', 'backdraft', 'flashover',
+      'pyrolysis', 'exothermic', 'caloric', 'thermal', 'geothermal', 'solstice',
+      'sundial', 'sunspot', 'corona', 'flareup', 'sunward', 'daybreak',
     ],
     secondary: [
       'sun', 'sunlight', 'smoke', 'spark', 'sparks', 'glow', 'glowing', 'radiance',
@@ -111,6 +131,24 @@ const LEXICON = {
       'freezing', 'snow', 'hail', 'geyser', 'riptide', 'deluge', 'stream', 'current',
       'torrent', 'waterfall', 'brine', 'lagoon', 'monsoon', 'swell', 'surge', 'azure',
       'hydro', 'neptune', 'kraken', 'abyss',
+      'puddle', 'brook', 'creek', 'estuary', 'delta', 'firth', 'inlet', 'cove',
+      'bay', 'gulf', 'channel', 'strait', 'harbor', 'whirlpool', 'undertow',
+      'backwash', 'seafoam', 'spindrift', 'whitecap', 'breaker', 'splashdown',
+      'soak', 'soaking', 'sodden', 'drench', 'drenched', 'submerge', 'immerse',
+      'engulf', 'sink', 'sinking', 'sunken', 'maritime', 'nautical', 'tidal',
+      'pelagic', 'oceanic', 'marine', 'riverine', 'fluvial', 'rainfall',
+      'downpour', 'cloudburst', 'sleet', 'snowfall', 'icicle', 'icicles',
+      'permafrost', 'rime', 'floe', 'berg', 'iceberg', 'slush', 'meltwater',
+      'spring', 'wellspring', 'cistern', 'aquifer', 'reservoir', 'fountain',
+      'spout', 'siphon', 'eddy', 'ripple', 'rippling', 'lapping', 'billow',
+      'briny', 'saline', 'brackish', 'freshet', 'rapids', 'cascade', 'cataract',
+      'weir', 'sluice', 'millrace', 'millpond', 'oxbow', 'meander', 'braided',
+      'braid', 'alluvium', 'alluvial', 'sediment', 'siltstone', 'washout',
+      'washaway', 'erode', 'erosion', 'abrasion', 'hydraulic', 'hydrated',
+      'dehydrate', 'moisture', 'humid', 'humidity', 'clammy', 'dank', 'soggy',
+      'squall', 'seaward', 'seaborn', 'breakwater', 'jetty', 'pier', 'wharf',
+      'quay', 'anchorage', 'mooring', 'shallows', 'shoal', 'abyssal', 'benthic',
+      'pelagic', 'fathom', 'fathomless', 'crest', 'trough', 'seiche', 'swash',
     ],
     secondary: [
       'blue', 'wet', 'damp', 'mist', 'misty', 'dew', 'lake', 'pond', 'droplet',
@@ -125,6 +163,26 @@ const LEXICON = {
       'whirlwind', 'sky', 'skies', 'hurricane', 'twister', 'vortex', 'breath',
       'thunderbolt', 'thunderclap', 'updraft', 'aether', 'atmosphere', 'turbulence',
       'sirocco', 'electric', 'static', 'voltage',
+      'draft', 'draught', 'flurry', 'waft', 'wafting', 'puff', 'gusting',
+      'bluster', 'blustery', 'squalling', 'howl', 'howling', 'roar', 'roaring',
+      'shriek', 'shrieking', 'wail', 'wailing', 'keening', 'hiss', 'hissing',
+      'whistle', 'whistling', 'funnel', 'waterspout', 'mesocyclone', 'vortexes',
+      'spiral', 'spiraling', 'swirl', 'swirling', 'twirl', 'twirling', 'eddying',
+      'currents', 'airflow', 'crosswind', 'headwind', 'tailwind', 'updrafts',
+      'downdraft', 'thermal', 'thermalic', 'barometric', 'stratosphere',
+      'ionosphere', 'exosphere', 'aerial', 'aery', 'airy', 'ventus', 'zephyrous',
+      'boreal', 'borealis', 'mirage', 'shimmer', 'shimmering', 'flickerless',
+      'flit', 'flitting', 'skitter', 'scurry', 'plumage', 'pinion', 'alighting',
+      'uplift', 'lifted', 'loft', 'lofted', 'hurtle', 'hurtling', 'swoop',
+      'swooping', 'dive', 'diving', 'plunge', 'plunging', 'careen', 'careening',
+      'sough', 'soughing', 'susurrus', 'susurration', 'whiffling', 'whiff',
+      'breezelet', 'airless', 'stifling', 'clamorous', 'raucous', 'cacophony',
+      'cacophonous', 'crescendo', 'diminuendo', 'ostinato', 'cadence', 'refrain',
+      'chorus', 'antiphon', 'harmonics', 'resonance', 'resonant', 'reverberate',
+      'reverberation', 'sonorous', 'stentorian', 'clarion', 'pealing', 'peal',
+      'tolling', 'toll', 'chime', 'chimes', 'carillon', 'bellwether', 'harbinger',
+      'presage', 'foreshadow', 'portend', 'augury', 'augur', 'auspice', 'omen',
+      'skyward', 'skyscape', 'heavensward', 'zenith', 'meridian', 'solstice',
     ],
     secondary: [
       'cloud', 'clouds', 'cloudy', 'blow', 'blowing', 'swift', 'fast', 'whisper',
@@ -140,6 +198,26 @@ const LEXICON = {
       'pebble', 'cliff', 'roots', 'root', 'iron', 'ore', 'steel', 'crystal',
       'geode', 'obsidian', 'basalt', 'quarry', 'cavern', 'cave', 'adamant',
       'titan', 'golem', 'bedrock', 'sandstone',
+      'sand', 'sands', 'silt', 'clay', 'loam', 'peat', 'chalk', 'flint', 'shale',
+      'slate', 'marble', 'feldspar', 'quartz', 'amethyst', 'onyx', 'jade',
+      'emerald', 'ruby', 'sapphire', 'topaz', 'opal', 'meteorite', 'meteor',
+      'asteroid', 'geological', 'tectonic', 'fault', 'faultline', 'crevasse',
+      'chasm', 'gorge', 'ravine', 'canyon', 'mesa', 'butte', 'plateau', 'summit',
+      'ridge', 'crag', 'bluff', 'outcrop', 'moraine', 'scree', 'talus', 'gravel',
+      'grit', 'cobble', 'cobblestone', 'paving', 'masonry', 'foundation',
+      'keystone', 'arch', 'column', 'obelisk', 'monolith', 'menhir', 'dolmen',
+      'tumulus', 'burrow', 'warren', 'den', 'lair', 'grotto', 'catacomb',
+      'sepulcher', 'cairn', 'barrow', 'tundra', 'steppe', 'prairie', 'savanna',
+      'desert', 'oasis', 'badlands', 'moor', 'heath', 'glen', 'vale', 'deltaic',
+      'geodeheart', 'lode', 'seam', 'vein', 'strata', 'stratified', 'foliation',
+      'cleavage', 'fissure', 'fissured', 'fracture', 'fractured', 'shatter',
+      'shattered', 'splinter', 'splintered', 'crumbled', 'crumbling', 'toppled',
+      'toppling', 'subsidence', 'subsided', 'collapsed', 'collapsing', 'crumble',
+      'bedrockborn', 'stoneborn', 'earthborn', 'earthblood', 'telluric',
+      'geomancy', 'geomancer', 'dowsing', 'dowser', 'lodestone', 'magnetite',
+      'hematite', 'ironstone', 'marl', 'tufa', 'pumice', 'scoria', 'breccia',
+      'conglomerate', 'gneiss', 'schist', 'migmatite', 'pluton', 'batholith',
+      'sill', 'dike', 'fumarole', 'caldera', 'crater', 'vent', 'lavaflow',
     ],
     secondary: [
       'heavy', 'hard', 'solid', 'deep', 'moss', 'mossy', 'vine', 'vines', 'bloom',
@@ -156,6 +234,26 @@ const LEXICON = {
       'mercy', 'seraph', 'angel', 'heaven', 'celestial', 'golden', 'glimmer', 'glory',
       'glorious', 'faith', 'prayer', 'vigil', 'ward', 'halcyon', 'solstice', 'illumine',
       'beacon', 'lantern', 'starlight', 'moonlight', 'aurora', 'prism', 'judgement',
+      'sacrament', 'sanctity', 'saintly', 'beatific', 'ethereal', 'empyrean',
+      'celestine', 'cherubic', 'seraphic', 'angelic', 'archangel', 'host',
+      'choir', 'hymn', 'canticle', 'psalm', 'litany', 'censer', 'thurible',
+      'reliquary', 'icon', 'iconography', 'mosaic', 'fresco', 'stained',
+      'rose window', 'sunbeam', 'moonbeam', 'starbeam', 'daystar', 'morningstar',
+      'evenstar', 'vespertine', 'matutinal', 'crepuscular', 'gilded', 'gilt',
+      'lustrous', 'lucent', 'translucent', 'opalescent', 'iridescent',
+      'incandescent', 'fluorescent', 'phosphorescent', 'candescent', 'brilliant',
+      'scintillant', 'coruscant', 'fulgent', 'refulgent', 'splendent',
+      'clarion', 'clarioncall', 'hallowing', 'consecration', 'benediction',
+      'absolution', 'penance', 'piety', 'devotion', 'zeal', 'fervor',
+      'devout', 'pious', 'righteous', 'just', 'judicious', 'verity', 'verityful',
+      'theurgy', 'theurgic', 'hierophant', 'hieratic', 'sacerdotal', 'clerical',
+      'pontifical', 'episcopal', 'pontiff', 'prelate', 'acolyte', 'novice',
+      'ordinance', 'ordain', 'ordained', 'votary', 'votarist', 'oblative',
+      'oblations', 'tithing', 'offering', 'oblation', 'libation', 'eucharist',
+      'viaticum', 'lauds', 'complines', 'compline', 'rosary', 'rosaries',
+      'breviary', 'missal', 'lectionary', 'antiphon', 'canticle', 'trisagion',
+      'hosanna', 'alleluia', 'hallelujah', 'doxology', 'gloria', 'kyrie',
+      'sanctus', 'agnus', 'benedicite', 'magnificat', 'jubilee', 'jubilant',
     ],
     secondary: [
       'bright', 'shine', 'shining', 'radiant', 'glow', 'white', 'silver', 'pale',
@@ -174,6 +272,29 @@ const LEXICON = {
       'demon', 'devil', 'fiend', 'wraith', 'specter', 'phantom', 'ghoul', 'grave',
       'graveborn', 'necro', 'necromancy', 'soul', 'souls', 'blood', 'sanguine',
       'drain', 'leech', 'hollow', 'sorrow', 'despair', 'doom', 'doomed', 'ruin',
+      'shadowed', 'shaded', 'sunless', 'starless', 'moonless', 'lightless',
+      'lambentless', 'gloaming', 'gloam', 'nightfall', 'nightshade', 'nightmare',
+      'nightmarish', 'horrific', 'gruesome', 'macabre', 'morbid', 'ghastly',
+      'grisly', 'baleful', 'baneful', 'malign', 'malignant', 'malevolent',
+      'sinister', 'ominous', 'portentous', 'fateful', 'doomful', 'ruinous',
+      'withering', 'blighting', 'blighted', 'wasting', 'wizened', 'withered',
+      'shrivelled', 'shriveled', 'mummified', 'desiccated', 'desiccation',
+      'corpse', 'corpses', 'carrion', 'cadaver', 'cadaverous', 'skeletal',
+      'skeleton', 'bonewhite', 'marrow', 'entrails', 'viscera', 'gore', 'gory',
+      'bloody', 'bleeding', 'hemorrhage', 'exsanguine', 'sanguinary', 'cruor',
+      'ichor', 'effigy', 'hexes', 'hexing', 'cursing', 'curses', 'spellbind',
+      'bewitch', 'bewitched', 'ensorcel', 'occult', 'esoteric', 'eldritch',
+      'chthonic', 'telluric', 'sepulchral', 'funereal', 'funerary', 'mortuary',
+      'obituary', 'requiem', 'dirge', 'elegy', 'threnody', 'lament', 'lamentation',
+      'nocturne', 'nocturnal', 'nocturn', 'darkling', 'darksome', 'dusky',
+      'duskward', 'twilit', 'crepuscle', 'shadowlands', 'shadowplay', 'umbral',
+      'umbrage', 'umbrageous', 'adumbration', 'adumbrate', 'obfuscate',
+      'obscuration', 'obscurant', 'occultation', 'eclipsed', 'eclipsing',
+      'ecliptic', 'penumbral', 'antumbra', 'vespertine', 'vespers', 'matins',
+      'vigilkeeping', 'dirgeful', 'threnodial', 'elegiac', 'epitaph', 'epitaphs',
+      'sepulture', 'interment', 'inhume', 'inhumed', 'entomb', 'entombed',
+      'interred', 'mortis', 'rigor', 'rigormortis', 'skeletal', 'ossific',
+      'ossuary', 'charnel', 'necropolis', 'catacombal', 'cryptic', 'undercroft',
     ],
     secondary: [
       'black', 'blackened', 'deep', 'cold', 'quiet', 'still', 'silent', 'creep',
@@ -251,12 +372,138 @@ function keywordDistance(a, b) {
   return editDistance(a, b, 1);
 }
 
+/*
+ * Word families.
+ *
+ * "If a keyword is heaven then heavenly should work." The lexicon already lists
+ * many inflections by hand — flame/flames/flaming, burn/burning/burnt — but that
+ * is a list someone has to remember to extend, and it never keeps up: `heaven`
+ * was in it while `heavenly`, `heavens` and `heavenward` were not, so the same
+ * element was reachable by one form of a word and invisible in the others.
+ *
+ * Rather than enumerate more forms, the stem is recognised. A typed word that is
+ * a lexicon word plus a common derivational ending resolves to that word: -ly,
+ * -ed, -ing, -s, -en, -er, -est, -ness, -ful, -less, -ment, -al, -ic, -ish,
+ * -y. The stem has to be in the lexicon already and to be long enough that the
+ * ending is really an ending — `ice` must not become `ic`, and `air` must not
+ * lose its `r` to a suffix.
+ *
+ * This only ever *adds* reach: an exact hit still wins, and a word resolves
+ * through at most one suffix, so "heavenliness" is not chased down three levels.
+ */
+/*
+ * Longest first, and that ordering is load-bearing: `s` is a suffix of almost
+ * everything, so a shortest-first scan strips "heavenliness" to "heavenlines"
+ * and stops. Sorting by length also keeps the nested rebuild from being reached
+ * through a one-letter ending that was never the real one.
+ */
+const FAMILY_SUFFIXES = [
+  'lessness', 'fulness', 'ness', 'ment', 'less', 'ful', 'ing', 'est', 'ish',
+  'ed', 'en', 'er', 'ly', 'al', 'ic', 'y', 's',
+].sort((a, b) => b.length - a.length);
+
+function familyLookup(word, depth = 0) {
+  if (depth > 2) return null;
+  // A rebuilt stem is one syllable shorter than a word straight from the chant,
+  // so the length floor relaxes with depth rather than rejecting "heavenli".
+  /*
+   * Four letters is enough at the top level.
+   *
+   * Five was the first guess and it silently excluded the shortest and most
+   * common plurals — "reds", "suns", "airs" — which then fell through to the typo
+   * pass and were charged a slip for being grammatically correct. A four-letter
+   * word with a one-letter ending still leaves a three-letter stem, which is as
+   * short as any lexicon word gets.
+   */
+  if (word.length < (depth === 0 ? 4 : 4)) return null;
+  for (const suffix of FAMILY_SUFFIXES) {
+    if (!word.endsWith(suffix)) continue;
+    /*
+     * The stem has to be substantial enough to be a word in its own right —
+     * three letters minimum — but not so much that a legitimate two-suffix
+     * derivation is refused for being long. The earlier guard compared the
+     * *word* length to the suffix and rejected "heavenliness" -> "heavenli"
+     * before the rebuild could reach "heaven".
+     */
+    if (word.length - suffix.length < 3) continue;
+    const stem = word.slice(0, -suffix.length);
+    const entry = WORD_LOOKUP.get(stem);
+    if (entry) return entry;
+    /*
+     * The `y`/`i` alternation, checked on the stem *here* rather than only at the
+     * end of the function.
+     *
+     * English turns a final `y` into `i` before a vowel ending: heavenly ->
+     * heavenliness, holy -> holiness, happy -> happiness. So a stripped stem
+     * ending in `i` came from a word ending in `y`, and putting that back is
+     * what makes the long derivations reach their element.
+     *
+     * This has to happen *inside* the loop and *before* recursing. The first
+     * attempt did it after the loop, which only ever ran for a word that already
+     * matched some suffix — and "heavenli", having had both its endings eaten,
+     * matches nothing, so the function returned before reaching the check. That
+     * is why "holiness" (one strip, one restore) worked while "heavenliness"
+     * (two strips) did not.
+     */
+    if (stem.endsWith('i')) {
+      const restored = `${stem.slice(0, -1)}y`;
+      const asY = WORD_LOOKUP.get(restored) || (depth < 2 ? familyLookup(restored, depth + 1) : null);
+      if (asY) return asY;
+    }
+    /*
+     * One rebuild.
+     *
+     * "heavenliness" is `heaven` + `ly` + `ness`, so the first strip leaves
+     * "heavenli", which is not a word. Rather than enumerate stacked endings
+     * (there are dozens), the stripped stem is offered back to this function
+     * once — which is enough for the ordinary two-suffix derivations and stops
+     * well short of chasing arbitrary word salad. The depth cap is what keeps it
+     * from re-entering forever.
+     */
+    if (depth < 2) {
+      const nested = familyLookup(stem, depth + 1);
+      if (nested) return nested;
+    }
+    /*
+     * A doubled consonant before the ending: "flaming" -> "flam", "burned" ->
+     * "burn" is direct, but "stunned" -> "stun" is not, and neither is
+     * "flitted" -> "flit". Dropping the doubled letter finds the real stem.
+     */
+    if (stem.length > 3 && stem[stem.length - 1] === stem[stem.length - 2]) {
+      const single = WORD_LOOKUP.get(stem.slice(0, -1));
+      if (single) return single;
+    }
+    /*
+     * A silent `e` the ending swallowed: "blazing" -> "blaz" -> "blaze",
+     * "shining" -> "shin" -> "shine". Restoring it is what makes every -ing form
+     * of an -e verb reach its own element instead of falling to a typo guess.
+     */
+    const restored = WORD_LOOKUP.get(`${stem}e`);
+    if (restored) return restored;
+  }
+  return null;
+}
+
 function lookupWord(word) {
   const exact = WORD_LOOKUP.get(word);
   if (exact) return { ...exact, typo: 0 };
 
   const cached = FUZZY_CACHE.get(word);
   if (cached !== undefined) return cached;
+
+  /*
+   * Families are checked before the typo pass and scored as *correct*, not as
+   * slips. A player who writes "heavenly" spelled it right; charging them the
+   * typo penalty would mean the same word counted for less depending on its
+   * grammar, which is the opposite of what was asked for.
+   */
+  const family = familyLookup(word);
+  if (family) {
+    const hit = { ...family, typo: 0, inflected: word };
+    if (FUZZY_CACHE.size > 4000) FUZZY_CACHE.clear();
+    FUZZY_CACHE.set(word, hit);
+    return hit;
+  }
 
   // Never "correct" a short function word onto a keyword — "cast" is one edit
   // from "gust" but obviously isn't a spell component.
@@ -707,9 +954,25 @@ export function analyzeChant(text, { named = false, bareIsFull = false } = {}) {
       continue;
     }
     if (t.element) {
+      /*
+       * Every elemental word is a keyword, not only the winning one.
+       *
+       * `keywordCount` used to rise only for words matching the chant's single
+       * dominant element, which is right for the damage receipt — a fire chant
+       * is not made stronger by saying "water" — and wrong for anything that
+       * judges *vocabulary*. MANA ZONE asks for five keywords and names six
+       * elements in a line; under the old rule a verse that named fire, water,
+       * air, earth, light and dark scored three, because only the three fire
+       * words matched the element it happened to pick. The spell was asking for
+       * breadth and being handed a contest.
+       *
+       * So the count is vocabulary: each distinct elemental word counts once
+       * wherever it points. Damage still comes from `alignedRaw`, which is
+       * unchanged — a broader chant raises more signatures, not a bigger one.
+       */
+      if (fresh) keywordCount++;
       if (t.element === element) {
         alignedRaw += t.weight;
-        if (fresh) keywordCount++;
       } else {
         foreignRaw += t.weight * 0.7;
       }

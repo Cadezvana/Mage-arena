@@ -82,8 +82,22 @@ export const MANA_ZONE = {
     // chant is not automatically a stronger tick — it is a wider one.
   },
 
-  /** How the zone grows with the number of elements in the chant. */
-  radius: { base: 7, perElement: 1.6, max: 12 },
+  /**
+   * How the zone grows with the number of elements in the chant.
+   *
+   * Radii are 1.58x what they were — the square root of 2.5 — because the ask
+   * was for the zone's *area* to be two and a half times bigger. Area goes as
+   * the square of the radius, so multiplying the radius by 2.5 would have made
+   * the zone six and a quarter times the area, not two and a half. Getting this
+   * wrong is the difference between a bigger place and the whole arena.
+   *
+   * The old values were base 7 / +1.6 per element / max 12, which made a
+   * three-element zone 10.2m across — smaller than the spread between two cover
+   * pillars, so it read as a puddle. The new set makes the same zone 16.1m and
+   * a six-element one 19m, which is a place you can stand in and move around
+   * inside rather than a ring around your feet.
+   */
+  radius: { base: 11, perElement: 2.5, max: 19 },
   /** How long it stands. Long on purpose: it is a place, not a hit. */
   duration: 22,
   cooldown: 40,

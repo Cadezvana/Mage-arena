@@ -35,6 +35,7 @@ import { createWardrobe, LEVEL_REWARD } from './wardrobe.js';
 import { resolveLook } from './cosmetics.js';
 import { createProgression, TREE } from './skills/index.js';
 import { MANA_ZONE, judgeZoneChant } from './skills/ancients.js';
+import { spellNameMatches } from './spellbook.js';
 import { castTimeFor, castPose, castStage, sprintBreaksCast, isMajorCast, LADDER_TIER_OF } from './casttime.js';
 import { createRituals } from './rituals.js';
 import { createSkillTreeUi } from './skills/tree-screen.js';
@@ -1459,8 +1460,18 @@ function submitChant(text) {
       elementScores: chantAnalysis.elementScores || {},
     });
     if (!verdict.ok) {
+      /*
+       * A refusal ends the chant, it does not merely fail it.
+       *
+       * This returned `null` with the composer still open, so a chant that named
+       * a real spell but did not say enough for it left the player holding a
+       * textarea that swallowed every movement key. The words are kept — this is
+       * a "say more", not a "say something else" — and the toast says what was
+       * missing.
+       */
       hud.toast(verdict.reason, 'warn', 3200);
       audio.deny();
+      endChant({ keepWords: true });
       return null;
     }
   }
@@ -1477,12 +1488,20 @@ function submitChant(text) {
   if (!analysis.wordCount && !named) {
     hud.toast('Your chant is empty — speak words of power', 'warn');
     audio.deny();
+    endChant();
     return null;
   }
 
   if (!named && (!analysis.element || analysis.element === 'arcane')) {
     hud.toast('No element found — name a force: fire, water, air or earth', 'warn', 2400);
     audio.deny();
+    /*
+     * Keep the words here as well: "no element found" is the single most likely
+     * refusal in the game, and it is a request to add a word rather than to start
+     * over. Closing the box and eating the line would make the most common
+     * mistake in the game also the most annoying one.
+     */
+    endChant({ keepWords: true });
     return null;
   }
 
@@ -2162,6 +2181,18 @@ function fireAbility(analysis) {
         spell.element,
         1200,
       );
+      /*
+       * A blink is a *cast*, so it ends the chant like every other success.
+       *
+       * This branch returns early instead of falling through to the shared tail
+       * at the bottom of this function, and it was the one success path that
+       * never closed the composer. The reported symptom was Mana Zone — "after
+       * casting Mana Zone I get locked in chanting mode" — but the same hole was
+       * under every movement spell too; Mana Zone is simply the one that is hard
+       * to miss because its cast is loud and its result is loud and the composer
+       * staying open on top of both is unmistakable.
+       */
+      endChant();
       return true;
     }
   }
@@ -2538,24 +2569,32 @@ function endChant({ keepWords = false } = {}) {
   state.chanting = false;
   state.shiftDown = false;
   /*
-   * A refusal that keeps the words does not close the composer at all.
+   * The composer always closes. What differs is what happens to the words.
    *
-   * Closing and reopening is the tempting shape and it does not work: `setTyping`
-   * manages focus and the browser's transition, so a false/true pair in the same
-   * tick tears the textarea down and back up, and the words the whole exercise
-   * was about are gone. The useful behaviour is simpler — stay open, keep what is
-   * written, and let the toast explain what is missing. The player corrects the
-   * verse and presses Shift again.
+   * An earlier version kept the composer *open* on a refusal, on the reasoning
+   * that closing and reopening in one tick would tear the textarea down and lose
+   * the text. That reasoning was about the old `setTyping`, which wiped the box
+   * on every open — so the "fix" for losing words was to never close, and the
+   * cost was a modal state that stayed up after the chant had already failed.
+   * That is exactly what "after casting Mana Zone I get locked in chanting mode"
+   * described, and it is also what made item 4 impossible to honour: you cannot
+   * require Shift to be held for chanting and then leave chanting on after Shift
+   * is released.
    *
-   * Everything else ends the chant outright.
+   * `setTyping(false)` now stashes whatever is in the box, so closing is free:
+   * a refusal keeps the words and reopens with them next time, a success clears
+   * them. Chanting is therefore exactly true while the composer is open, and the
+   * composer is open exactly while Shift is held.
    */
   if (keepWords) {
-    hud.setHeldSpell?.(state.heldSpell);
+    // Leave the text in the box so `setTyping(false)` stashes it.
     showPreview(state.heldSpell || analyzeChant(hud.el.chantInput.value || ''));
-    hud.refocus?.();
+    hud.setHeldSpell?.(state.heldSpell);
+    hud.setTyping(false);
     return;
   }
   hud.setTyping(false);
+  hud.clearDraft?.();
   hud.resetChant?.();
   showPreview(state.heldSpell || analyzeChant(''));
   hud.setHeldSpell?.(state.heldSpell);
@@ -2568,6 +2607,21 @@ function armComposer() {
     return;
   }
   if (state.paused || !state.started) return;
+  /*
+   * Chanting requires Shift to be *held*, not merely to have been pressed.
+   *
+   * This is the invariant the whole composer rests on, and it is checked here
+   * because this is the only way in. `state.shiftDown` is set by the keydown
+   * handler immediately before it calls this, so the check is a guard against
+   * every other future caller rather than against the one that exists — a chant
+   * with no Shift behind it is a modal state the player did not ask for and has
+   * no obvious way out of.
+   *
+   * The physical key is still down at this point, which is why the guard reads
+   * the *logical* flag and not `e.shiftKey`: the logical flag is what the keyup
+   * handler clears, so the two agree about when a chant is legal.
+   */
+  if (!state.shiftDown) return;
   state.chanting = true;
   beginTyping();
   hud.primeInput();
@@ -2730,6 +2784,11 @@ function releaseShift() {
    * The correct guard is the composer, not the modifier: if the composer is open,
    * a Shift release is the player saying they have finished speaking, whatever
    * the logical modifier state says.
+   */
+  /*
+   * Item-4 invariant, enforced from the release rather than the press: when
+   * Shift is not held, chanting is not active. There is no path that keeps a
+   * chant alive after its modifier is gone.
    */
   if (!hud.typing) {
     state.shiftDown = false;
@@ -3575,6 +3634,7 @@ window.__mageArena = {
   net,
   duelUi,
   analyzeChant,
+  spellNameMatches,
   ELEMENT_INFO,
   ARENA_RADIUS,
   groundHeight,
