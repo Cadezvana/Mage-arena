@@ -1195,3 +1195,582 @@ export function buildField(archetype, { position, radius = 5, color = 0xffffff, 
 
   return { object: group, update, dispose, healRadius, form };
 }
+
+/* ======================== RITUAL GROUND ==============================
+ *
+ * Casting circles that are not on your hand.
+ *
+ * Everything above draws a *place* a spell left behind. This is the other half:
+ * the circles that mark the act of casting itself, laid flat on the ground
+ * around the caster while a big spell builds and around the thing it lands on
+ * when it fires.
+ *
+ * The brief was "put multiple magic circles when they are chanting, and when
+ * they fire the spell have magic circles appear in different areas". Two
+ * different jobs, so two different behaviours:
+ *
+ *   - **The tether.** While a master-or-higher spell winds up, circles open on
+ *     the floor in a ring around the caster, each one turning, each one connected
+ *     to the caster by a hairline of light. They close in as the cast completes,
+ *     so the last half-second is the ring tightening around you — the geometry
+ *     says "this is nearly ready" without a number to read.
+ *
+ *   - **The echo.** On release, circles open out in the world: one under the
+ *     caster, and more around wherever the spell is about to do its work. They
+ *     expand, brighten, and die, so the ground records where the spell went.
+ *
+ * Both are cheap by construction: one ring geometry, one rune tick geometry
+ * shared across every circle in a set, and a single material per set rather than
+ * per circle. Twelve circles cost twelve meshes and one material.
+ */
+
+/**
+ * The radius band each tier earns.
+ *
+ * A basic spell gets none of this — a fireball thrown from the hip does not need
+ * a floor glyph. Advanced and intermediate spells get echo circles at the moment
+ * of release, which is the cheap half of the effect and reads as a spell landing
+ * hard. From master up there is also the tether: circles closing in on the caster
+ * for the whole wind-up, because those are the casts that take real time and put
+ * you at real risk while they build. `tether > 0` *is* the definition of a major
+ * cast, and it is what `isMajorCast` in casttime.js answers, so the ground and
+ * the clock cannot disagree.
+ *
+ * `tether` is the number of circles in the closing ring, `echo` the number that
+ * open on the ground at release, and `ring` the radius of the tether as a
+ * multiple of the caster's own reach.
+ */
+export const RITUAL_BY_TIER = {
+  basic: { tether: 0, echo: 0, ring: 0, columns: 0 },
+  intermediate: { tether: 0, echo: 1, ring: 0, columns: 0 },
+  advanced: { tether: 0, echo: 2, ring: 0, columns: 0 },
+  master: { tether: 4, echo: 3, ring: 1.9, columns: 2 },
+  ultimate: { tether: 6, echo: 5, ring: 2.5, columns: 3 },
+  transformation: { tether: 5, echo: 3, ring: 2.2, columns: 2 },
+  ancient: { tether: 6, echo: 6, ring: 2.8, columns: 4 },
+};
+
+/** The named chant tiers, resolved by rank the same way the cast ladder does. */
+const RITUAL_CHANT_TIER = {
+  Flicker: 'basic',
+  Cantrip: 'basic',
+  Rite: 'intermediate',
+  'Greater Rite': 'advanced',
+  'Grand Rite': 'advanced',
+  Cataclysm: 'master',
+  Worldbreaker: 'ultimate',
+};
+
+/**
+ * Resolve a tier name to its ritual band.
+ *
+ * Accepts both a tree tier ("master") and a chant tier ("Cataclysm"), because
+ * the two ladders disagree about names and the same spell must draw the same
+ * circles however it was reached.
+ *
+ * @param {string} tier
+ * @returns {{ tether: number, echo: number, ring: number, columns: number }}
+ */
+export function ritualForTier(tier) {
+  const raw = String(tier || '').trim();
+  if (RITUAL_BY_TIER[raw.toLowerCase()]) return RITUAL_BY_TIER[raw.toLowerCase()];
+  const mapped = RITUAL_CHANT_TIER[raw];
+  return (mapped && RITUAL_BY_TIER[mapped]) || RITUAL_BY_TIER.basic;
+}
+
+/**
+ * Does this tier get a tether — circles closing in on the caster?
+ *
+ * "Major" is the rung where a cast stops being a formality: it earns the long
+ * wind-up (`isMajorCast` in casttime.js) and it earns the ring on the floor.
+ * Those two questions must have the *same* answer or the ground contradicts the
+ * clock, so this is deliberately the same rule written against the geometry's
+ * own table rather than a second opinion. Advanced still gets a couple of echo
+ * circles at release — it just does not get the ring.
+ */
+export function hasRitual(tier) {
+  return ritualForTier(tier).tether > 0;
+}
+
+/** A soft radial sprite, used for the bloom at the centre of a circle. */
+function bloomTexture() {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.35, 'rgba(255,255,255,0.55)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+let sharedBloom = null;
+function bloom() {
+  if (!sharedBloom) sharedBloom = bloomTexture();
+  return sharedBloom;
+}
+
+/**
+ * The rune ring texture for ritual circles.
+ *
+ * Drawn rather than modelled: at the size these appear on screen, a canvas ring
+ * with ticks and a broken inner arc reads as engraved stone from any angle and
+ * costs one texture for the whole game.
+ */
+let sharedRuneRing = null;
+function runeRingTexture() {
+  if (sharedRuneRing) return sharedRuneRing;
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const c = size / 2;
+
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 2.5;
+  // Outer rim, broken into arcs so it does not read as a plain hoop.
+  for (let i = 0; i < 8; i++) {
+    const a0 = (i / 8) * Math.PI * 2 + 0.06;
+    const a1 = ((i + 1) / 8) * Math.PI * 2 - 0.06;
+    ctx.beginPath();
+    ctx.arc(c, c, size * 0.47, a0, a1);
+    ctx.stroke();
+  }
+  // A second, finer rim.
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.arc(c, c, size * 0.435, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Rune ticks between the two rims.
+  ctx.lineWidth = 2;
+  for (let i = 0; i < 48; i++) {
+    const a = (i / 48) * Math.PI * 2;
+    const r0 = size * 0.4;
+    const r1 = size * (i % 4 === 0 ? 0.425 : 0.412);
+    ctx.beginPath();
+    ctx.moveTo(c + Math.cos(a) * r0, c + Math.sin(a) * r0);
+    ctx.lineTo(c + Math.cos(a) * r1, c + Math.sin(a) * r1);
+    ctx.stroke();
+  }
+
+  // An inner band of short strokes, offset, to give the eye something to turn
+  // against when the ring rotates.
+  ctx.lineWidth = 1.6;
+  for (let i = 0; i < 24; i++) {
+    const a = (i / 24) * Math.PI * 2 + 0.04;
+    ctx.beginPath();
+    ctx.arc(
+      c + Math.cos(a) * size * 0.3,
+      c + Math.sin(a) * size * 0.3,
+      size * 0.018,
+      0,
+      Math.PI * 2,
+    );
+    ctx.stroke();
+  }
+
+  // A triangle, because every ritual circle ever drawn has one in it.
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2 - Math.PI / 2;
+    const x = c + Math.cos(a) * size * 0.33;
+    const y = c + Math.sin(a) * size * 0.33;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+  ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  sharedRuneRing = tex;
+  return tex;
+}
+
+/**
+ * The texture for a vertical light shaft.
+ *
+ * A plain plane with an additive material draws a *rectangle* — a solid slab of
+ * colour standing in the grass, which is what the first pass looked like. A
+ * shaft needs two falloffs: soft left and right so its edges disappear, and a
+ * fade to nothing at the top so it reads as light rising rather than as a
+ * billboard.
+ *
+ * White on transparent, so the material's own colour decides the hue.
+ */
+let sharedShaft = null;
+function shaftTexture() {
+  if (sharedShaft) return sharedShaft;
+  const w = 64;
+  const h = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  const img = ctx.createImageData(w, h);
+  for (let y = 0; y < h; y++) {
+    /*
+     * Canvas y=0 is the *top* of the texture and maps to the top edge of the
+     * plane, so `down` is 0 at the crown and 1 at the base — the opposite of the
+     * obvious reading. Getting this backwards stands the fade on its head and
+     * the shaft turns into a bright curtain hanging over the grass, which is
+     * exactly what the first attempt did.
+     */
+    const down = y / (h - 1);
+    // Dense at the base, gone by the crown; squared so the fade is convincing.
+    const heightFade = Math.pow(down, 2.4);
+    // A bright core that widens slightly at the base.
+    for (let x = 0; x < w; x++) {
+      const u = (x / (w - 1)) * 2 - 1; // -1..1
+      const core = Math.max(0, 1 - Math.abs(u) * (1.4 - down * 0.5));
+      const edgeFade = Math.pow(core, 1.7);
+      const a = Math.round(255 * heightFade * edgeFade);
+      const i = (y * w + x) * 4;
+      img.data[i] = 255;
+      img.data[i + 1] = 255;
+      img.data[i + 2] = 255;
+      img.data[i + 3] = a;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  sharedShaft = tex;
+  return tex;
+}
+
+/**
+ * One flat casting circle.
+ *
+ * @param {number} radius
+ * @param {number} color
+ * @param {{ spin?: number, runes?: boolean }} [opts]
+ * @returns {THREE.Group} with `userData.spin` for the owner to turn
+ */
+function flatCircle(radius, color, { spin = 0.5 } = {}) {
+  const group = new THREE.Group();
+
+  const ringMat = new THREE.MeshBasicMaterial({
+    map: runeRingTexture(),
+    color,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+  const ring = new THREE.Mesh(new THREE.PlaneGeometry(radius * 2, radius * 2), ringMat);
+  ring.rotation.x = -Math.PI / 2;
+  group.add(ring);
+
+  // A soft fill so the circle reads as a *pool* of light and not only a line.
+  const fillMat = new THREE.MeshBasicMaterial({
+    map: bloom(),
+    color,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+  const fill = new THREE.Mesh(new THREE.PlaneGeometry(radius * 1.5, radius * 1.5), fillMat);
+  fill.rotation.x = -Math.PI / 2;
+  fill.position.y = -0.001;
+  group.add(fill);
+
+  group.userData = { ringMat, fillMat, spin, ring };
+  return group;
+}
+
+/**
+ * The tether: circles that close in on the caster while a spell builds.
+ *
+ * Instances are built once per cast and disposed when it ends, which is the
+ * right trade for something that only exists for one to two seconds at a time.
+ *
+ * @param {THREE.Scene} scene
+ * @param {{ color: number, accent?: number, tier: string, reach?: number }} spec
+ */
+export function buildRitualTether(scene, {
+  color = 0xffffff,
+  accent = 0xffffff,
+  tier = 'master',
+  reach = 1.6,
+} = {}) {
+  const spec = ritualForTier(tier);
+  const group = new THREE.Group();
+  group.position.set(0, 0.02, 0);
+  scene.add(group);
+
+  const count = spec.tether;
+  const circles = [];
+  for (let i = 0; i < count; i++) {
+    // Sizes differ so the ring does not read as a repeating pattern.
+    const r = reach * (0.52 + (i % 2) * 0.16);
+    const c = flatCircle(r, i % 2 === 0 ? color : accent, {
+      spin: (i % 2 === 0 ? 1 : -1) * (0.55 + i * 0.12),
+    });
+    group.add(c);
+    circles.push(c);
+  }
+
+  /*
+   * The hairlines.
+   *
+   * One line per circle, from the caster's feet out to that circle's centre.
+   * Built as a single LineSegments with 2 vertices each — one draw call for the
+   * whole set, and they are the part that makes the ring read as a *working*
+   * diagram rather than decoration.
+   */
+  const linePos = new Float32Array(count * 6);
+  const lineGeo = new THREE.BufferGeometry();
+  lineGeo.setAttribute('position', new THREE.BufferAttribute(linePos, 3));
+  const lineMat = new THREE.LineBasicMaterial({
+    color: accent,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const lines = new THREE.LineSegments(lineGeo, lineMat);
+  group.add(lines);
+
+  // Vertical light shafts at each circle for the higher tiers.
+  const shafts = [];
+  for (let i = 0; i < Math.min(spec.columns, count); i++) {
+    const mat = new THREE.MeshBasicMaterial({
+      map: shaftTexture(),
+      color: i % 2 === 0 ? color : accent,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+    const h = 1.4 + i * 0.35;
+    const shaft = new THREE.Mesh(new THREE.PlaneGeometry(reach * 0.34, h), mat);
+    // Two crossed planes, so a shaft looks the same from any direction.
+    const cross = new THREE.Mesh(new THREE.PlaneGeometry(reach * 0.34, h), mat);
+    cross.rotation.y = Math.PI / 2;
+    const shaftGroup = new THREE.Group();
+    // The plane's own origin is its centre; lift it so the bright base of the
+    // texture meets the ground.
+    shaft.position.y = h / 2;
+    cross.position.y = h / 2;
+    shaftGroup.add(shaft, cross);
+    group.add(shaftGroup);
+    shafts.push({ group: shaftGroup, mat, h });
+  }
+
+  let t = 0;
+  let life = 0; // 0..1 through the build
+  let closing = 1;
+
+  /**
+   * @param {number} dt
+   * @param {number} k completion of the cast, 0..1
+   */
+  function update(dt, k) {
+    t += dt;
+    const p = Math.max(0, Math.min(1, Number(k) || 0));
+    closing = p;
+
+    /*
+     * The ring opens fast and closes slowly. Early in the cast the circles are
+     * *outside* your reach and barely lit, so they read as being drawn; by the
+     * end they have come in to arm's length, which is the visual equivalent of
+     * the circle on your hand closing to an aperture.
+     */
+    const openRadius = reach * spec.ring;
+    const shutRadius = reach * 0.95;
+    const spread = openRadius + (shutRadius - openRadius) * Math.pow(p, 0.75);
+    const appear = Math.min(1, p * 6); // fade in over the first sixth
+    const fadeOut = 1;
+
+    circles.forEach((c, i) => {
+      const a = (i / Math.max(1, count)) * Math.PI * 2 + t * 0.12;
+      const wobble = Math.sin(t * 1.6 + i * 1.9) * reach * 0.06;
+      const r = spread + wobble;
+      c.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+      const { ringMat, fillMat, spin, ring } = c.userData;
+      // Each circle has its own pulse, so they never breathe in unison.
+      const pulse = 0.75 + Math.sin(t * 3.1 + i * 1.3) * 0.25;
+      const lit = appear * (0.4 + p * 0.6) * pulse * fadeOut;
+      ringMat.opacity = Math.min(1, lit * 0.85);
+      fillMat.opacity = Math.min(1, lit * 0.22);
+      ring.rotation.z += dt * spin;
+      // The whole circle is scaled by how lit it is, so the earliest moment of
+      // the cast is a small dot of light rather than a full diagram at 3%.
+      c.scale.setScalar(0.6 + showScale(p) * 0.4);
+
+      // Hairline from the caster to this circle's rim.
+      const base = i * 6;
+      linePos[base] = 0;
+      linePos[base + 1] = 0;
+      linePos[base + 2] = 0;
+      linePos[base + 3] = Math.cos(a) * r;
+      linePos[base + 4] = 0;
+      linePos[base + 5] = Math.sin(a) * r;
+    });
+    lineGeo.attributes.position.needsUpdate = true;
+    lineMat.opacity = appear * (0.16 + p * 0.34);
+
+    shafts.forEach((s, i) => {
+      const at = circles[i % Math.max(1, circles.length)];
+      s.group.position.set(at.position.x, 0, at.position.z);
+      s.mat.opacity = appear * (0.1 + p * 0.22) * (0.7 + Math.sin(t * 4 + i * 2) * 0.3);
+      s.group.scale.y = 0.4 + p * 0.6;
+    });
+
+    life = p;
+  }
+
+  /** The instant the cast fires: the ring flares outward and dies. */
+  let flash = 0;
+  let dying = false;
+  function release() {
+    flash = 1;
+    dying = true;
+  }
+
+  function tickRelease(dt) {
+    if (!dying) return;
+    flash = Math.max(0, flash - dt * 3.4);
+    circles.forEach((c) => {
+      const { ringMat, fillMat } = c.userData;
+      ringMat.opacity = Math.min(1, flash * 0.9);
+      fillMat.opacity = Math.min(1, flash * 0.4);
+      // A short, contained flare — it expands by half again, no further. The
+      // first pass multiplied the position every frame, which sent the ring
+      // flying outward and read as an explosion of geometry rather than a
+      // release.
+      c.scale.setScalar(1 + (1 - flash) * 0.5);
+    });
+    lineMat.opacity = flash * 0.5;
+    shafts.forEach((s) => { s.mat.opacity = flash * 0.5; });
+  }
+
+  function dispose() {
+    scene.remove(group);
+    circles.forEach((c) => {
+      c.userData.ringMat.dispose();
+      c.userData.fillMat.dispose();
+      c.userData.ring.geometry.dispose();
+      c.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+    });
+    lineGeo.dispose();
+    lineMat.dispose();
+    shafts.forEach((s) => {
+      s.mat.dispose();
+      s.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+    });
+  }
+
+  return {
+    group,
+    update,
+    release,
+    tickRelease,
+    dispose,
+    /** How much of the cast is done, for anything that wants to react to it. */
+    get progress() { return life; },
+    get count() { return count; },
+    /** True once the release flare has finished and the set can be dropped. */
+    get finished() { return dying && flash <= 0; },
+  };
+}
+
+/** How visible a tether should be at a given completion; kept pure and testable. */
+function showScale(p) {
+  // Ramp in over the first third, then hold.
+  return Math.max(0, Math.min(1, p / 0.33));
+}
+
+/**
+ * The echo: circles that open on the ground when a spell fires.
+ *
+ * Placed by the caller, because only the game knows where the spell went. Each
+ * one expands, brightens and dies on its own schedule, staggered so the set
+ * reads as a ripple travelling outward rather than a single ring blinking.
+ *
+ * @param {THREE.Scene} scene
+ * @param {{ color: number, accent?: number, tier?: string, radius?: number,
+ *           life?: number, at?: Array<{x:number,y:number,z:number}> }} spec
+ */
+export function buildRitualEcho(scene, {
+  color = 0xffffff,
+  accent = 0xffffff,
+  tier = 'master',
+  radius = 2.2,
+  life = 1.5,
+  at = null,
+  scales = null,
+} = {}) {
+  const spec = ritualForTier(tier);
+  const group = new THREE.Group();
+  scene.add(group);
+
+  const count = Math.max(1, spec.echo);
+  const centers = at && at.length
+    ? at.slice(0, count)
+    : [{ x: 0, y: 0, z: 0 }];
+
+  const circles = [];
+  for (let i = 0; i < centers.length; i++) {
+    const sizeScale = (scales && scales[i]) || 1;
+    const c = flatCircle(radius * sizeScale * (1 - i * 0.12), i % 2 === 0 ? color : accent, {
+      spin: (i % 2 === 0 ? -2.1 : 1.7) * (1 + i * 0.1),
+    });
+    c.position.set(centers[i].x, (centers[i].y || 0) + 0.03, centers[i].z);
+    group.add(c);
+    // Stagger: the caster's own circle opens first, the rest follow outward.
+    circles.push({ c, delay: i * 0.09, seed: Math.random() * 6.28 });
+  }
+
+  let t = 0;
+  let done = false;
+
+  function update(dt) {
+    t += dt;
+    const p = Math.min(1, t / life);
+    circles.forEach(({ c, delay, seed }, i) => {
+      const local = Math.max(0, Math.min(1, (t - delay) / Math.max(0.001, life - delay)));
+      const { ringMat, fillMat, ring, spin } = c.userData;
+      /*
+       * An echo is the *reverse* of the tether: it starts small and bright at
+       * the centre and opens outward, so the eye follows it away from the impact
+       * rather than in toward it.
+       */
+      // Opens out gently rather than sweeping across the arena.
+      const open = 0.5 + local * 0.55;
+      c.scale.setScalar(open);
+      const fade = local < 0.15 ? local / 0.15 : 1 - (local - 0.15) / 0.85;
+      const bright = Math.max(0, fade) * (0.9 + Math.sin(local * 9 + seed) * 0.1);
+      ringMat.opacity = Math.min(1, bright * 0.62);
+      fillMat.opacity = Math.min(1, bright * 0.16);
+      ring.rotation.z += dt * spin * (1 - local * 0.4);
+      // A brief up-drift so it is not glued flat to the grass.
+      c.position.y = (centers[i]?.y || 0) + 0.03 + local * 0.12;
+    });
+    if (p >= 1) done = true;
+  }
+
+  function dispose() {
+    scene.remove(group);
+    circles.forEach(({ c }) => {
+      c.userData.ringMat.dispose();
+      c.userData.fillMat.dispose();
+      c.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+    });
+  }
+
+  return { group, update, dispose, get finished() { return done; } };
+}

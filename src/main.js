@@ -35,7 +35,8 @@ import { createWardrobe, LEVEL_REWARD } from './wardrobe.js';
 import { resolveLook } from './cosmetics.js';
 import { createProgression, TREE } from './skills/index.js';
 import { MANA_ZONE, judgeZoneChant } from './skills/ancients.js';
-import { castTimeFor, castPose, castStage, sprintBreaksCast } from './casttime.js';
+import { castTimeFor, castPose, castStage, sprintBreaksCast, isMajorCast, LADDER_TIER_OF } from './casttime.js';
+import { createRituals } from './rituals.js';
 import { createSkillTreeUi } from './skills/tree-screen.js';
 import { createAudio } from './audio.js';
 import { createWand } from './wand.js';
@@ -726,6 +727,13 @@ chat = createChat({
 });
 
 const magicCircle = createMagicCircle(camera);
+/*
+ * The ritual layer: circles on the floor around the caster while a big spell
+ * builds, and more of them opening out where it lands. Its own module because a
+ * cast can end four different ways and every one of those paths has to put the
+ * circles away.
+ */
+const rituals = createRituals(scene);
 const shield = createShield(camera);
 const wand = createWand(camera);
 
@@ -1032,6 +1040,16 @@ function stepCast(dt) {
   if (magicCircle.setCastPose) magicCircle.setCastPose(pose);
 
   /*
+   * And the floor is the ritual.
+   *
+   * Only the major casts get one — `begin` decides using the same tier rule the
+   * cast time does — so a Fireball still leaves nothing on the ground while a
+   * Sunfall draws four circles that close in on the caster as it builds.
+   */
+  const feet = player.position || player.getPosition?.();
+  if (feet) rituals.step(dt, k, feet);
+
+  /*
    * Sprinting breaks the cast; walking does not.
    *
    * `player.velocity` is horizontal here, so strafing at walking pace is fine and
@@ -1056,6 +1074,20 @@ function stepCast(dt) {
     magicCircle.setCastPose?.(null);
     hud.setCastProgress?.(null);
     magicCircle.burst(0.7 + Math.min(1, c.total) * 0.5);
+    /*
+     * The ritual flares where it stood and the echo opens where the spell is
+     * aimed. `pending` carries the aim point captured when the cast *began*, so
+     * the circles land where the player committed rather than where they happen
+     * to be looking at the moment it fires.
+     */
+    rituals.release({
+      tier: c.pending?.tier,
+      color: c.rituals?.color ?? 0xffffff,
+      accent: c.rituals?.accent ?? 0xd8c8ff,
+      caster: feet ? { ...feet, facing: c.rituals?.facing || null } : null,
+      at: c.rituals?.at || [],
+      radius: c.rituals?.radius || 2.2,
+    });
     payload();
   }
 }
@@ -1066,6 +1098,8 @@ function breakCast(reason) {
   state.cast = null;
   if (!c) return;
   magicCircle.setCastPose?.(null);
+  // A broken ritual is dropped, not flared: a break must not look like a win.
+  rituals.abort();
   hud.setCastProgress?.(null);
   audio.deny();
   hud.toast(reason, 'warn', 1400);
@@ -1102,11 +1136,64 @@ function beginCast(analysis, payload) {
     return;
   }
   if (state.cast) return;
+
+  /*
+   * Where the spell is aimed, captured now.
+   *
+   * The ritual echo is drawn on the ground where the spell lands, and it has to
+   * be decided here rather than at release: a caster who turns their head while
+   * a two-second wind-up plays should not be able to re-aim the circles. The
+   * same rule the projectile follows — you commit, then it goes.
+   */
+  const element = analysis?.element || analysis?.elementInfo?.id || 'arcane';
+  const palette = ELEMENT_INFO[element] || ELEMENT_INFO.arcane;
+  const feet = player.position || null;
+  const vision = camera.getWorldDirection?.(new THREE.Vector3()) || null;
+  /*
+   * The echo lands where the spell is going, not at its maximum reach.
+   *
+   * A bolt's nominal range is 30-odd metres; drawing its circles out there puts
+   * them over the horizon, where the player never sees them. This aims at a
+   * comfortable reading distance in the direction actually being faced — close
+   * enough to be in frame, far enough to be in front of the caster rather than
+   * around their boots.
+   */
+  const aimPoint = vision && feet
+    ? {
+        x: feet.x + vision.x * 7,
+        z: feet.z + vision.z * 7,
+      }
+    : null;
+
   state.cast = {
     total,
     elapsed: 0,
     pending: analysis,
     payload,
+    /*
+     * Everything the ritual needs, resolved once. Doing it here rather than in
+     * `stepCast` keeps the per-frame work to a position copy.
+     */
+    rituals: {
+      // `ELEMENT_INFO` carries its palette as numbers, which is what the
+      // materials want; no conversion is needed and none is done.
+      color: typeof palette.color === 'number' ? palette.color : 0xffffff,
+      accent: typeof palette.accent === 'number' ? palette.accent : 0xffffff,
+      at: aimPoint ? [aimPoint] : [],
+      // Unit vector the caster is facing, used to place the anchor circle
+      // behind them rather than under the camera.
+      facing: vision ? { x: vision.x, z: vision.z } : null,
+      /*
+       * The echo's own radius, and it is *not* the spell's area of effect.
+       *
+       * Deriving it from `analysis.radius` made an ultimate draw ten-metre
+       * circles, which is a courtyard rather than a ritual — the ground glyph
+       * should read as a diagram drawn under the spell, not as the spell's
+       * damage footprint. A fixed small size per tier keeps it legible from
+       * standing height and stops the biggest spells from papering the floor.
+       */
+      radius: Math.min(3.4, 1.9 + (analysis?.power || 1) * 0.35),
+    },
     /*
      * Damage interrupts, but only damage that lands *after* the cast began —
      * otherwise a hit taken during the previous cast would cancel this one on
@@ -1114,6 +1201,20 @@ function beginCast(analysis, payload) {
      */
     hitCheck: null,
   };
+
+  /*
+   * The major casts open their ritual now, at zero, so the circles are already
+   * being drawn when the first frame of the wind-up is painted. `begin` returns
+   * false below master and nothing is created.
+   */
+  rituals.begin({
+    tier: analysis?.tier,
+    color: state.cast.rituals.color,
+    accent: state.cast.rituals.accent,
+    position: feet,
+    reach: 1.55 + Math.min(1.2, (analysis?.power || 1) * 0.25),
+  });
+
   hud.setCastProgress?.(0, 'gathering', analysis?.title || 'Spell');
   audio.hold(analysis?.element || 'arcane');
 }
@@ -3280,6 +3381,7 @@ function animate() {
 
   // A cast in progress builds, may be broken, and finally fires.
   stepCast(dt);
+  rituals.update(dt);
 
   // Cooldowns
   if (state.castCooldown > 0) state.castCooldown -= dt;
@@ -3336,6 +3438,7 @@ window.__mageArena = {
   spells,
   dummies,
   magicCircle,
+  rituals,
   wand,
   hud,
   shield,

@@ -17,15 +17,25 @@
  * and cannot drift apart from the animation that is supposed to match them.
  */
 
-/** Seconds of wind-up, by the tier of the spell being cast. */
+/**
+ * Seconds of wind-up, by the tier of the spell being cast.
+ *
+ * The master-and-above figures were raised once the rituals landed: below master
+ * the wind-up is a formality you barely notice, and from master up it is a
+ * *scene* — circles opening on the floor, shafts of light, a ring closing in.
+ * A two-second build with nothing happening in it is a stutter; a two-second
+ * build with a ritual in it is a summoning. The lower tiers were left alone,
+ * because a Fireball that takes a second to leave your hand is not more
+ * impressive, just slower.
+ */
 export const CAST_TIME = {
   basic: 0.18,
-  intermediate: 0.42,
-  advanced: 0.78,
-  master: 1.25,
-  ultimate: 1.9,
-  transformation: 1.6,
-  ancient: 2.4,
+  intermediate: 0.48,
+  advanced: 0.95,
+  master: 1.85,
+  ultimate: 2.75,
+  transformation: 2.4,
+  ancient: 3.3,
 };
 
 /**
@@ -44,6 +54,40 @@ export const CHANT_TIER_CAST = {
   Cataclysm: CAST_TIME.master,
   Worldbreaker: CAST_TIME.ultimate,
 };
+
+/**
+ * The tier each chant name corresponds to on the *tree* ladder.
+ *
+ * `RITUAL_BY_TIER` in fieldfx.js speaks in tree tiers ("master", "ultimate") and
+ * a chanted spell arrives with a chant tier ("Cataclysm"). This maps across so a
+ * spell draws the same circles however it was reached — a Fireball that climbed
+ * to Cataclysm has earned a master's ritual, and it would be wrong for the
+ * ground to disagree with the cast time about how big the spell is.
+ */
+export const LADDER_TIER_OF = {
+  Flicker: 'basic',
+  Cantrip: 'basic',
+  Rite: 'intermediate',
+  'Greater Rite': 'advanced',
+  'Grand Rite': 'advanced',
+  Cataclysm: 'master',
+  Worldbreaker: 'ultimate',
+};
+
+/**
+ * Does this cast get the long wind-up treatment?
+ *
+ * Master and above. This is deliberately a *rank* question rather than a list of
+ * names, so a new tier added above ultimate inherits the behaviour without
+ * anyone remembering to add it here.
+ */
+export function isMajorCast(spell) {
+  if (!spell) return false;
+  const ladder = ['basic', 'intermediate', 'advanced', 'master', 'ultimate', 'transformation', 'ancient'];
+  const raw = LADDER_TIER_OF[String(spell.tier || '').trim()] || String(spell.tier || '').trim().toLowerCase();
+  const rank = ladder.indexOf(raw);
+  return rank >= ladder.indexOf('master');
+}
 
 /**
  * How long this cast should take.
@@ -93,15 +137,38 @@ export function castPose(k) {
   // Ease-in: the first half of a cast barely moves, the last half accelerates.
   // That is what makes the moment of release feel like a release.
   const eased = t * t * (3 - 2 * t);
+  /*
+   * Three beats, not one ramp.
+   *
+   * A single smooth curve made every cast feel the same whatever its length —
+   * the eye reads shape, not duration, so a 0.9s cast and a 2.75s cast looked
+   * identical and only the clock differed. Splitting the build into a gather, a
+   * shape and a release gives the long casts something to *do*:
+   *
+   *   gather (0.00–0.42)  the circle opens wide and dims — it is being drawn
+   *   shape  (0.42–0.82)  it snaps inward, brightens, and begins to turn fast
+   *   hold   (0.82–1.00)  everything stops accelerating and the frame trembles
+   *
+   * The last beat is the important one: holding the pose still at full charge is
+   * what makes the release feel like a spring letting go instead of a curve
+   * reaching its end.
+   */
+  const gather = Math.min(1, t / 0.42);
+  const shape = Math.max(0, Math.min(1, (t - 0.42) / 0.4));
+  const hold = Math.max(0, Math.min(1, (t - 0.82) / 0.18));
   return {
     eased,
-    // The circle closes in as the spell builds, like an aperture.
-    scale: 1.35 - eased * 0.35,
-    glow: 0.25 + eased * 0.75,
-    spin: 0.4 + eased * 2.6,
-    // A shake that only becomes visible in the final third, so it reads as
-    // strain rather than as instability.
-    shake: Math.max(0, (t - 0.66) / 0.34) * 0.045,
+    gather,
+    shape,
+    hold,
+    // The circle opens out during the gather, then closes to an aperture.
+    scale: 1.15 + gather * 0.32 - shape * 0.5 - hold * 0.02,
+    glow: 0.18 + eased * 0.6 + hold * 0.22,
+    spin: 0.3 + gather * 0.5 + shape * 2.4,
+    // A shake that only becomes visible in the final fifth, so it reads as
+    // strain rather than as instability — and it keeps growing while the pose
+    // holds, which is what sells the last beat.
+    shake: Math.max(0, (t - 0.8) / 0.2) * 0.05 + hold * 0.02,
   };
 }
 

@@ -22,7 +22,7 @@ import {
   regenDone,
 } from '../src/basics.js';
 import { SHIELD_REDUCTION, damageMultiplier } from '../src/shield.js';
-import { CAST_TIME, castTimeFor, castPose, castStage, sprintBreaksCast } from '../src/casttime.js';
+import { CAST_TIME, castTimeFor, castPose, castStage, sprintBreaksCast, isMajorCast } from '../src/casttime.js';
 import {
   COSMETICS,
   COSMETIC_GROUPS,
@@ -45,6 +45,7 @@ import {
   SUMMON_SLOTS,
 } from '../src/wardrobe.js';
 import { regenStep, REGEN_PER_SECOND, REGEN_DELAY, MAX_HEALTH } from '../src/hud.js';
+import { RITUAL_BY_TIER, ritualForTier, hasRitual } from '../src/fieldfx.js';
 import { chantStrength, keywordMultiplier, countLines, powerWordsIn, BARE_CHANT } from '../src/chant-power.js';
 import { spellFromNode, namedSpellIn, boundSpells, recommendSpells, deliveryOf, DELIVERY, spellNameMatches, partialSpellName, schoolsOf } from '../src/spellbook.js';
 import { substanceOf, SUBSTANCES, IMPACT_PALETTES, impactPaletteFor } from '../src/substance.js';
@@ -2013,6 +2014,95 @@ test('a passive with no numbers has nothing to channel', () => {
   assert.equal(channelBuffFor({ id: 'x', name: 'X', passive: {} }), null);
   assert.equal(channelBuffFor({ id: 'y', name: 'Y' }), null);
   assert.equal(channelBuffFor(null), null);
+});
+
+test('a major cast is major however it was reached', () => {
+  /*
+   * Two ladders name the same spell differently: the tree says "master" and a
+   * chant says "Cataclysm". Everything downstream — the length of the wind-up
+   * and the number of circles drawn on the floor — has to agree about which
+   * rung a spell is on, or the ground contradicts the clock.
+   */
+  assert.equal(isMajorCast({ tier: 'master' }), true);
+  assert.equal(isMajorCast({ tier: 'ultimate' }), true);
+  assert.equal(isMajorCast({ tier: 'Cataclysm' }), true);
+  assert.equal(isMajorCast({ tier: 'Worldbreaker' }), true);
+  // Below master there is no ritual, and the cast stays short.
+  assert.equal(isMajorCast({ tier: 'advanced' }), false);
+  assert.equal(isMajorCast({ tier: 'Rite' }), false);
+  assert.equal(isMajorCast({ tier: 'basic' }), false);
+  assert.equal(isMajorCast(null), false);
+
+  // The same answer, from the geometry's side of the fence.
+  assert.equal(hasRitual('basic'), false);
+  assert.equal(hasRitual('advanced'), false);
+  assert.equal(hasRitual('master'), true);
+  /*
+   * A chant tier resolves to its tree tier rather than falling back to basic.
+   * Compared field by field rather than with `deepEqual`, because every band is
+   * the *same* frozen object and identity would make the assertion vacuous.
+   */
+  const sameBand = (a, b) => a.tether === b.tether && a.echo === b.echo
+    && a.ring === b.ring && a.columns === b.columns;
+  assert.ok(sameBand(ritualForTier('Cataclysm'), ritualForTier('master')));
+  assert.ok(sameBand(ritualForTier('Worldbreaker'), ritualForTier('ultimate')));
+  // And an unknown tier is the quietest band, not a crash.
+  assert.ok(sameBand(ritualForTier('nonsense'), RITUAL_BY_TIER.basic));
+  assert.ok(sameBand(ritualForTier(null), RITUAL_BY_TIER.basic));
+});
+
+test('the ritual grows with the tier, and a basic spell gets none', () => {
+  /*
+   * The brief: master and higher should feel like an event. What makes it one is
+   * that there is *more* of it at each rung — more circles closing in, more
+   * circles opening out where it lands, and a wider ring around the caster.
+   */
+  const ladder = ['basic', 'intermediate', 'advanced', 'master', 'ultimate'];
+  let lastTether = -1;
+  let lastEcho = -1;
+  let lastRing = -1;
+  for (const tier of ladder) {
+    const spec = ritualForTier(tier);
+    assert.ok(spec.tether >= lastTether, `${tier} has fewer tether circles than the tier below`);
+    assert.ok(spec.echo >= lastEcho, `${tier} has fewer echoes than the tier below`);
+    assert.ok(spec.ring >= lastRing, `${tier} draws a tighter ring than the tier below`);
+    lastTether = spec.tether;
+    lastEcho = spec.echo;
+    lastRing = spec.ring;
+  }
+  // A basic spell leaves the floor alone entirely.
+  assert.equal(ritualForTier('basic').tether, 0);
+  assert.equal(ritualForTier('basic').echo, 0);
+  // And an ultimate is unmistakably bigger than a master.
+  assert.ok(ritualForTier('ultimate').tether > ritualForTier('master').tether);
+});
+
+test('the wind-up goes somewhere after the click', () => {
+  /*
+   * A cast time that ticks by while nothing changes is just a delay. The pose has
+   * three beats and the last one *holds*, which is what makes the release read as
+   * a spring letting go rather than a curve reaching its end.
+   */
+  const at = (k) => castPose(k);
+  // The circle opens out first, then closes to an aperture: the scale at 40%
+  // is larger than the scale at rest.
+  assert.ok(at(0.4).scale > at(0).scale);
+  // By the end it has closed well inside where it started.
+  assert.ok(at(1).scale < at(0).scale);
+  // Glow only ever rises.
+  for (let k = 0; k <= 1.001; k += 0.1) {
+    assert.ok(at(k).glow >= at(Math.max(0, k - 0.1)).glow - 1e-9);
+  }
+  // The hold beat exists and is still — it must not keep accelerating at the end.
+  assert.ok(at(0.9).hold > 0);
+  assert.ok(at(1).hold === 1);
+  assert.ok(at(0.9).spin <= at(1).spin + 1e-9);
+  // And all three beats are reported, so the HUD can name them if it wants to.
+  assert.equal(at(0).gather, 0);
+  assert.equal(at(1).shape, 1);
+  // Clamped rather than throwing on garbage.
+  assert.deepEqual(at(-5), at(0));
+  assert.deepEqual(at(9), at(1));
 });
 
 test('cast time rises with tier, and a basic spell is effectively instant', () => {
