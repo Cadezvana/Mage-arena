@@ -1,28 +1,32 @@
 /**
  * MAGE ARENA — the *consecutive* chant.
  *
- * Saying "consecutive" in a chant commits the mage to three casts instead of
- * one: the spell fires where they aimed it, and then again to the left and to
- * the right a second apart, each at partial power. It costs extra mana up front
- * for the two echoes.
+ * Saying "consecutive" in a chant commits the mage to a volley instead of a
+ * single cast: the spell fires where they aimed it, and two more magic circles
+ * open on the ground to the caster's left and right. Each of those circles
+ * fires three times over the next five seconds, at partial power and at
+ * irregular intervals — the word now buys a *storm*, not a pair of follow-ups.
+ * It costs extra mana up front for the volley.
  *
  * Everything about it is arithmetic, so it lives here rather than inside the
- * cast path: what the word costs, what the echoes are worth, and where they go.
- * The cast path then only has to schedule three shots on a clock.
+ * cast path: what the word costs, what each shot is worth, and when the six
+ * shots go off. The cast path then only has to open the two circles and fire
+ * the schedule.
  *
  * Three rules, and the reasons they are the numbers they are:
  *
- *   - **20 extra mana, charged once.** The echoes are not free spells; they are
+ *   - **20 extra mana, charged once.** The volley is not free spells; they are
  *     the same cast thrown again, so the price should be in the same league as
- *     the cast rather than a separate cast's worth. Twenty is also what a mage
- *     can afford next to an ordinary spell, which is what makes the choice real
+ *     the cast rather than six casts' worth. Twenty is also what a mage can
+ *     afford next to an ordinary spell, which is what makes the choice real
  *     rather than theoretical.
- *   - **65% power each.** Two echoes at full power would be a 230% damage
- *     increase for 20 mana, which is not a decision, it is a tax on not saying
- *     the word. At 65% the pair is worth 130% — a real gain, priced honestly.
- *   - **One second apart.** Long enough that the echoes read as follow-ups and
- *     can catch someone who has stepped out of the first shot; short enough that
- *     all three are still the same exchange.
+ *   - **65% power per shot.** The shot that leaves the caster's own hand is the
+ *     real cast; everything the circles throw is an echo of it at the same
+ *     honest discount it has always carried.
+ *   - **Irregular intervals across a five-second window.** Fixed gaps read as a
+ *     metronome and can be sidestepped on a count; a volley whose shots land
+ *     0.9–2.2 seconds apart keeps pressure on a moving target for the whole
+ *     window without ever feeling scripted.
  */
 
 /** Extra mana the word costs, charged once on top of the spell. */
@@ -31,11 +35,11 @@ export const CONSECUTIVE_COST = 20;
 /** Fraction of the cast's power each echo carries. */
 export const CONSECUTIVE_POWER = 0.65;
 
-/** Seconds between the main cast and each echo. */
-export const CONSECUTIVE_INTERVAL = 1;
+/** How many shots each side circle throws. */
+export const CONSECUTIVE_SHOTS = 3;
 
-/** How many echoes follow the cast. Left and right: two. */
-export const CONSECUTIVE_ECHOES = 2;
+/** The whole volley plays out across this many seconds. */
+export const CONSECUTIVE_WINDOW = 5;
 
 /** The word that turns this on, and the spellings that count as the same word. */
 export const CONSECUTIVE_WORD = 'consecutive';
@@ -65,40 +69,49 @@ export function wantsConsecutive(text) {
 }
 
 /**
- * The full shape of a consecutive cast, from the base numbers.
+ * What the word costs, on top of the spell itself.
  *
  * `power` and `manaCost` are the *resolved* figures for the main cast — after
- * passives, buffs and the zone the mage is standing in — because the echoes are
+ * passives, buffs and the zone the mage is standing in — because the volley is
  * the same spell and should inherit whatever shaped it.
  *
- * @param {{ power: number, manaCost: number, element?: string }} base
- * @returns {{
- *   cost: number, totalCost: number, interval: number,
- *   echoes: Array<{ index: number, side: -1 | 0 | 1, power: number, delay: number }>
- * }}
+ * @param {{ power: number, manaCost: number }} base
+ * @returns {{ cost: number, totalCost: number }}
  */
 export function consecutivePlan({ power, manaCost } = {}) {
-  const basePower = Number(power) > 0 ? Number(power) : 1;
   const baseCost = Number(manaCost) > 0 ? Number(manaCost) : 0;
-
-  /*
-   * The two echoes, in firing order: one second to the left, two to the right.
-   *
-   * Alternating rather than both at once, and left-then-right rather than both
-   * together, so the volley reads as a sequence a player can follow and an
-   * opponent can dodge — a simultaneous pair would just be a bigger spell.
-   */
-  const echoes = [
-    { index: 1, side: -1, power: basePower * CONSECUTIVE_POWER, delay: CONSECUTIVE_INTERVAL },
-    { index: 2, side: 1, power: basePower * CONSECUTIVE_POWER, delay: CONSECUTIVE_INTERVAL * 2 },
-  ].slice(0, CONSECUTIVE_ECHOES);
-
   return {
     cost: CONSECUTIVE_COST,
     totalCost: baseCost + CONSECUTIVE_COST,
-    interval: CONSECUTIVE_INTERVAL,
-    echoes,
   };
+}
+
+/**
+ * The volley schedule: two circles, three shots each, one five-second window.
+ *
+ * The shots are generated with jitter so no two consecutive casts fire on the
+ * same rhythm, and the gaps are compressed only if the natural spread would
+ * overrun the window — the last shot always lands by five seconds.
+ *
+ * @param {{ random?: () => number }} [opts]
+ * @returns {Array<{ side: -1 | 1, delay: number }>} sorted by `delay`
+ */
+export function consecutiveVolley({ random = Math.random } = {}) {
+  const shots = [];
+  for (const side of [-1, 1]) {
+    // First shot 0.45–1.1 s in; the next two gaps vary between 0.85 and 2.3 s.
+    const cuts = [0.45 + random() * 0.65];
+    for (let i = 1; i < CONSECUTIVE_SHOTS; i++) {
+      cuts.push(cuts[i - 1] + 0.85 + random() * 1.45);
+    }
+    const span = cuts[cuts.length - 1];
+    const scale = span > CONSECUTIVE_WINDOW ? CONSECUTIVE_WINDOW / span : 1;
+    for (const c of cuts) {
+      shots.push({ side, delay: Number((c * scale).toFixed(3)) });
+    }
+  }
+  shots.sort((a, b) => a.delay - b.delay);
+  return shots;
 }
 
 /**

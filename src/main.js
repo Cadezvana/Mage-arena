@@ -59,9 +59,13 @@ import { checkChant, schoolsRequired, linesRequired } from './chant-rules.js';
 import {
   wantsConsecutive,
   consecutivePlan,
+  consecutiveVolley,
   echoDirection,
   CONSECUTIVE_POWER,
+  CONSECUTIVE_SHOTS,
+  CONSECUTIVE_WINDOW,
 } from './consecutive.js';
+import { buildRitualEcho } from './fieldfx.js';
 import { moveKind, performMove, buildRift, previewMove } from './movement.js';
 import { substanceOf } from './substance.js';
 import { createShield, damageMultiplier } from './shield.js';
@@ -441,6 +445,15 @@ const cover = createCover(scene);
  * every cast is felt across the arena.
  */
 const rifts = [];
+/*
+ * The consecutive volley's ground circles, oldest first.
+ *
+ * Each entry is { set, side, cx, cy, cz }: the ritual-circle set drawing it,
+ * which side of the caster it stands on, and where. The frame loop updates and
+ * disposes them; a shot fired from a circle reads its world position from here
+ * so bolts leave the *circle*, not the mage's hand.
+ */
+const consecCircles = [];
 player.collider = cover;
 
 /*
@@ -1176,6 +1189,105 @@ function abilityAnalysis(spell, text) {
  * Losing a cast has to be *visible*, or a player reads it as a bug. Every break
  * says so in the HUD and drops the circle back to rest.
  */
+/*
+ * The consecutive volley.
+ *
+ * The word "consecutive" in a chant opens two more magic circles on the ground,
+ * one to the caster's left and one to their right, and each of them throws
+ * three times over the next five seconds at irregular intervals. The main cast
+ * has already fired by the time this runs; what it leaves behind is the storm.
+ *
+ * The circles are world-anchored ritual glyphs — the same geometry the release
+ * echo uses — so they sit on the terrain and stay where they were drawn even if
+ * the caster steps aside. Shots fire *from the circle's position*, fanned
+ * around the aim as it stands at fire time, at the same per-shot discount the
+ * echoes have always carried.
+ *
+ * @param {object} opts everything a shot needs, resolved at cast time
+ */
+function launchConsecutiveVolley({
+  element,
+  elements = null,
+  delivery = null,
+  power,
+  damage,
+  title,
+  spellId = null,
+  analysis = null,
+  speed,
+  color = 0xd8c8ff,
+  accent = 0xffffff,
+}) {
+  /*
+   * Left and right of the caster, perpendicular to where they are looking.
+   *
+   * The game's convention is forward = (-sin yaw, -cos yaw), so the right-hand
+   * vector is (cos yaw, -sin yaw). Two and a half metres out: close enough to
+   * read as *their* circles, far enough that the three shots from each do not
+   * overlap the main cast's own line.
+   */
+  const rightX = Math.cos(player.yaw);
+  const rightZ = -Math.sin(player.yaw);
+  const shots = consecutiveVolley();
+
+  for (const side of [-1, 1]) {
+    const cx = player.position.x + rightX * side * 2.6;
+    const cz = player.position.z + rightZ * side * 2.6;
+    const cy = groundHeight(cx, cz);
+    const set = buildRitualEcho(scene, {
+      color,
+      accent,
+      tier: 'master',
+      radius: 1.9,
+      life: CONSECUTIVE_WINDOW + 0.9,
+      at: [{ x: cx, y: cy, z: cz }],
+      scales: [1],
+    });
+    consecCircles.push({ set, side, cx, cy, cz });
+  }
+
+  for (const shot of shots) {
+    setTimeout(() => {
+      // A mage who died, paused or left in the meantime does not keep firing.
+      if (!state.started || state.paused) return;
+      const circle = consecCircles.find((c) => c.side === shot.side);
+      if (!circle) return;
+      /*
+       * Fan out *around* the aim rather than replacing it, and keep the main
+       * shot's vertical plane: a flat horizontal direction would ignore where
+       * the mage is pointing, so a shot at a target on a slope would sail
+       * level off the circle.
+       */
+      const d = echoDirection(player.yaw, shot.side, 14);
+      const dir = new THREE.Vector3(d.x, 0, d.z);
+      dir.y = dir.length() * Math.tan(player.pitch || 0);
+      spells.cast({
+        element,
+        elements,
+        delivery,
+        power: power * CONSECUTIVE_POWER,
+        damage: Math.round(damage * CONSECUTIVE_POWER),
+        origin: new THREE.Vector3(circle.cx, circle.cy + 0.9, circle.cz),
+        direction: dir.normalize(),
+        speed,
+        title: `${title} · echo`,
+        spellId,
+        analysis,
+      });
+      magicCircle.burst(0.4);
+      audio.cast(element, 0.55);
+      wand.kick(0.3);
+      player.shakeCamera(0.07);
+    }, shot.delay * 1000);
+  }
+
+  hud.toast(
+    `Consecutive · 2 circles × ${CONSECUTIVE_SHOTS} shots at ${Math.round(CONSECUTIVE_POWER * 100)}%`,
+    element,
+    2200,
+  );
+}
+
 function stepCast(dt) {
   const c = state.cast;
   if (!c) return;
@@ -2133,57 +2245,22 @@ function fireHeldSpell() {
   hud.flashScreen(info.css);
 
   /*
-   * Consecutive: two more castings, left then right, a second apart.
-   *
-   * Each echo is a real `spells.cast` from the caster's own origin along a
-   * direction fanned out from the aim, at the plan's reduced power. Resolving
-   * direction and damage *now* rather than at fire time is the same rule the
-   * wind-up follows: the volley is committed where the mage aimed, and does not
-   * follow them round as they turn.
-   *
-   * The echoes are ordinary casts as far as everything downstream is
-   * concerned — same substance, same visuals, same collision — which is why this
-   * is a small block rather than a parallel spell system.
+   * Consecutive: the word opens the volley — two magic circles beside the
+   * caster's own, three shots each over five seconds. Everything about the
+   * schedule lives in `launchConsecutiveVolley` and `consecutive.js`; this is
+   * just the hand-off.
    */
   if (plan) {
-    for (const echo of plan.echoes) {
-      setTimeout(() => {
-        // A mage who died or left in the meantime does not keep firing.
-        if (!state.started || state.paused) return;
-        const dir = echoDirection(player.yaw, echo.side);
-        const echoOrigin = player.getCastOrigin();
-        /*
-         * Fan out *around* the aim rather than replacing it.
-         *
-         * A flat horizontal direction would ignore where the mage was pointing
-         * up or down, so an echo fired at a target on a slope would sail level.
-         * Keeping the main shot's vertical component and re-normalising gives a
-         * fan that stays in the plane the player was actually aiming in.
-         */
-        const echoDir = new THREE.Vector3(dir.x, 0, dir.z);
-        echoDir.y = echoDir.length() * Math.tan(player.pitch || 0);
-        spells.cast({
-          element,
-          power: echo.power,
-          damage: Math.round(damage * CONSECUTIVE_POWER),
-          origin: echoOrigin,
-          direction: echoDir.normalize(),
-          speed: element === 'earth' ? 27 : element === 'air' ? 40 : 33,
-          title: `${analysis.title} · echo`,
-          analysis,
-        });
-        magicCircle.burst(echo.power);
-        hud.flashScreen(info.css);
-        audio.cast(element, echo.power);
-        wand.kick(0.35);
-        player.shakeCamera(0.1);
-      }, echo.delay * 1000);
-    }
-    hud.toast(
-      `Consecutive · ${plan.echoes.length} echoes at ${Math.round(CONSECUTIVE_POWER * 100)}%`,
+    launchConsecutiveVolley({
       element,
-      1800,
-    );
+      power,
+      damage,
+      title: analysis.title,
+      analysis,
+      speed: element === 'earth' ? 27 : element === 'air' ? 40 : 33,
+      color: info.color,
+      accent: info.accent,
+    });
   }
 
   // A cast spends the card it came from — the slot empties and can be refilled
@@ -2636,44 +2713,24 @@ function castBasic(spell, { quiet = false, strength = null, consecutive = false 
    * told to draw it.
    */
   /*
-   * Consecutive echoes, from the basic path.
-   *
-   * The same shape as the chant path's: fan out around the aim, a second apart,
-   * at 65% power. Deliberately sharing `consecutivePlan` and `echoDirection` with
-   * it rather than re-deriving the numbers, so a cheap spell and an expensive one
-   * echo identically apart from their power.
+   * Consecutive from the basic path: the same volley the chant path opens,
+   * sharing `consecutiveVolley` and `echoDirection` so a cheap spell and an
+   * expensive one storm identically apart from their power.
    */
   if (plan) {
-    for (const echo of plan.echoes) {
-      setTimeout(() => {
-        if (!state.started || state.paused) return;
-        const d = echoDirection(player.yaw, echo.side);
-        const echoDir = new THREE.Vector3(d.x, 0, d.z);
-        echoDir.y = echoDir.length() * Math.tan(player.pitch || 0);
-        spells.cast({
-          element: spell.element,
-          elements: spell.tiers || spell.elements || (spell.element ? [spell.element] : []),
-          delivery: spell.delivery,
-          power: spell.power * CONSECUTIVE_POWER,
-          damage: Math.round(analysis.damage * CONSECUTIVE_POWER),
-          origin: player.getCastOrigin(),
-          direction: echoDir.normalize(),
-          speed: spell.speed,
-          title: `${spell.name} · echo`,
-          spellId: spell.id,
-          analysis,
-        });
-        magicCircle.burst(0.5);
-        audio.cast(spell.element, 0.6);
-        wand.kick(0.35);
-        player.shakeCamera(0.08);
-      }, echo.delay * 1000);
-    }
-    hud.toast(
-      `Consecutive · ${plan.echoes.length} echoes at ${Math.round(CONSECUTIVE_POWER * 100)}%`,
-      spell.element,
-      1800,
-    );
+    launchConsecutiveVolley({
+      element: spell.element,
+      elements: spell.tiers || spell.elements || (spell.element ? [spell.element] : []),
+      delivery: spell.delivery,
+      power: spell.power,
+      damage: analysis.damage,
+      title: spell.name,
+      spellId: spell.id,
+      analysis,
+      speed: spell.speed,
+      color: info.color,
+      accent: info.accent,
+    });
   }
 
   state.lastCastAt = state.time;
@@ -3833,6 +3890,17 @@ function animate() {
   // Movement rifts live for half a second and then dispose themselves.
   for (let i = rifts.length - 1; i >= 0; i--) {
     if (!rifts[i].update(dt, camera)) rifts.splice(i, 1);
+  }
+
+  // The consecutive volley's circles live for the length of the volley, then
+  // fold away. `finished` is the ritual set's own death, not a timer here.
+  for (let i = consecCircles.length - 1; i >= 0; i--) {
+    const c = consecCircles[i];
+    c.set.update(dt);
+    if (c.set.finished) {
+      c.set.dispose();
+      consecCircles.splice(i, 1);
+    }
   }
 
   // The wand breathes, bobs while walking, lifts while chanting, and kicks

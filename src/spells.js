@@ -1202,13 +1202,13 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
     };
     projectiles.push(projectile);
 
-    // Small muzzle flash.
-    spawnFlash(origin, info.color, 0.9 * Math.min(2, power * 0.4));
+    // Muzzle flash — the cast lighting up the mage's own face.
+    spawnFlash(origin, info.color, 1.15 * Math.min(2, power * 0.4));
     impactLight.color.copy(new THREE.Color(info.accent));
     impactLight.position.copy(origin);
-    impactLight.intensity = 9 * Math.min(1.6, 0.5 + power * 0.25);
+    impactLight.intensity = 13 * Math.min(2, 0.55 + power * 0.3);
     lightColor.copy(new THREE.Color(info.accent));
-    lightT = 0.28;
+    lightT = 0.34;
 
     return projectile;
   }
@@ -1225,18 +1225,18 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
       }),
     );
     sprite.position.copy(position);
-    sprite.scale.setScalar(0.45 * strength);
+    sprite.scale.setScalar(0.62 * strength);
     scene.add(sprite);
     effects.push({
       kind: 'flash',
       object: sprite,
       t: 0,
-      life: 0.3,
+      life: 0.36,
       update(dt) {
         this.t += dt;
         const k = this.t / this.life;
-        sprite.material.opacity = (1 - k) * (1 - k) * 0.55;
-        sprite.scale.setScalar((0.45 + k * 1.1) * strength);
+        sprite.material.opacity = (1 - k) * (1 - k) * 0.72;
+        sprite.scale.setScalar((0.62 + k * 1.5) * strength);
         return k >= 1;
       },
       dispose() {
@@ -1264,7 +1264,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
         const k = Math.min(1, this.t / this.life);
         const e = 1 - Math.pow(1 - k, 3);
         ring.scale.setScalar(0.25 + e * maxRadius);
-        ring.material.opacity = (1 - k) * (1 - k) * 0.6;
+        ring.material.opacity = (1 - k) * (1 - k) * 0.78;
         return k >= 1;
       },
       dispose() {
@@ -1359,16 +1359,16 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
     const pal = paletteFor(p);
     spawnRing(pos, pal.ring, 2.2 * scale, 0.45, { flat: true, thickness: 0.07 });
     spawnRing(pos.clone().setY(pos.y + 0.03), pal.body, 2.6 * scale, 0.6, { flat: true, thickness: 0.045 });
-    spawnDebris(pos, pal.debris, 16, { speed: 7 * scale, gravity: 10, size: 0.08, elem: 'fire' });
-    spawnFlash(pos, pal.flash, 1.5 * scale);
+    spawnDebris(pos, pal.debris, 26, { speed: 7 * scale, gravity: 10, size: 0.08, elem: 'fire' });
+    spawnFlash(pos, pal.flash, 1.9 * scale);
 
     // Rising flame pillar
     const pillar = new THREE.Group();
-    const count = 7;
+    const count = 9;
     for (let i = 0; i < count; i++) {
       const c = new THREE.Mesh(
         new THREE.ConeGeometry(0.3 + Math.random() * 0.2, 1.2 + Math.random(), 6),
-        additiveMat({ color: i % 2 ? pal.rim : pal.body, opacity: 0.42 }),
+        additiveMat({ color: i % 2 ? pal.rim : pal.body, opacity: 0.55 }),
       );
       c.position.set((Math.random() - 0.5) * 1.2, 0, (Math.random() - 0.5) * 1.2);
       pillar.add(c);
@@ -1404,8 +1404,8 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
     const scale = 0.8 + Math.min(2.2, p.power * 0.3);
     const pal = paletteFor(p);
     spawnRing(pos, pal.ring, 2.0 * scale, 0.5, { flat: true, thickness: 0.06 });
-    spawnDebris(pos, pal.debris, 22, { speed: 8 * scale, gravity: 18, size: 0.06, elem: 'fire' });
-    spawnFlash(pos, pal.flash, 1.3 * scale);
+    spawnDebris(pos, pal.debris, 34, { speed: 8 * scale, gravity: 18, size: 0.06, elem: 'fire' });
+    spawnFlash(pos, pal.flash, 1.7 * scale);
 
     // Splash crown of water droplets
     const splash = new THREE.Group();
@@ -1502,8 +1502,8 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
     const pal = paletteFor(p);
     spawnRing(pos, pal.ring, 2.6 * scale, 0.38, { flat: false, thickness: 0.05 });
     spawnRing(pos, pal.body, 1.8 * scale, 0.55, { flat: true, thickness: 0.04 });
-    spawnFlash(pos, pal.flash, 1.2 * scale);
-    spawnDebris(pos, pal.debris, 10, { speed: 10 * scale, gravity: 4, size: 0.05, elem: 'fire' });
+    spawnFlash(pos, pal.flash, 1.6 * scale);
+    spawnDebris(pos, pal.debris, 16, { speed: 10 * scale, gravity: 4, size: 0.05, elem: 'fire' });
 
     // Expanding shockwave disc
     const disc = new THREE.Mesh(
@@ -1577,8 +1577,8 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
     const scale = 0.8 + Math.min(2.2, p.power * 0.3);
     const pal = paletteFor(p);
     spawnRing(pos, pal.ring, 2.4 * scale, 0.5, { flat: true, thickness: 0.09 });
-    spawnDebris(pos, pal.debris, 24, { speed: 8 * scale, gravity: 22, size: 0.11, elem: 'earth' });
-    spawnFlash(pos, pal.flash, 1.1 * scale);
+    spawnDebris(pos, pal.debris, 38, { speed: 8 * scale, gravity: 22, size: 0.11, elem: 'earth' });
+    spawnFlash(pos, pal.flash, 1.5 * scale);
 
     // Rising stone spikes
     const spikeGroup = new THREE.Group();
@@ -1640,7 +1640,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
     const pal = paletteFor(p);
     spawnRing(pos, pal.rim, 2.2 * scale, 0.45, { flat: true, thickness: 0.05 });
     spawnRing(pos, pal.ring, 1.5 * scale, 0.65, { flat: false, thickness: 0.03 });
-    spawnFlash(pos, pal.flash, 1.6 * scale);
+    spawnFlash(pos, pal.flash, 2.1 * scale);
 
     const sparks = [];
     const sparkGroup = new THREE.Group();
@@ -1689,7 +1689,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
     const scale = 0.8 + Math.min(2.2, p.power * 0.3);
     const pal = paletteFor(p);
     spawnRing(pos, pal.ring, 2.0 * scale, 0.55, { flat: true, thickness: 0.06 });
-    spawnFlash(pos, pal.flash, 1.0 * scale);
+    spawnFlash(pos, pal.flash, 1.4 * scale);
 
     // A dark sphere that shrinks to nothing.
     const collapse = new THREE.Mesh(
@@ -2212,7 +2212,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
      * Both run for one detonation, and the motif is the shorter of the two so it
      * accents the burst rather than competing with it.
      */
-    spawnMotif(p, pos, 0.8 + Math.min(2.2, p.power * 0.3));
+    spawnMotif(p, pos, 1 + Math.min(2.6, p.power * 0.35));
 
     /*
      * The flash of light thrown onto the world is the *substance's* colour too.
@@ -2225,9 +2225,9 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
     const burstPal = paletteFor(p);
     impactLight.color.copy(new THREE.Color(burstPal.flash || p.info.accent));
     impactLight.position.copy(pos);
-    impactLight.intensity = 8 * Math.min(1.8, 0.5 + p.power * 0.22);
+    impactLight.intensity = 14 * Math.min(2.4, 0.6 + p.power * 0.3);
     lightColor.copy(new THREE.Color(burstPal.flash || p.info.accent));
-    lightT = 0.4;
+    lightT = 0.55;
 
     // Screen shake is handled by callers via the returned event.
     const radius = p.radiusDamage;
@@ -2622,6 +2622,25 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
     origin2.y = Math.max(origin2.y, 1.1);
 
     /*
+     * Grand sky-forms get grander areas — and they follow.
+     *
+     * Heaven's Gate and its Judgement-rain cousins are ultimates about a
+     * *place*: a column of light standing on the field. At ultimate tier and
+     * above the area is widened by half again (and never below ten metres), and
+     * the field is flagged to walk slowly toward the nearest living enemy — a
+     * gate that pursues, rather than a monument to wherever the crosshair
+     * happened to be when the chant finished.
+     */
+    const skyForm = !!archetype && (archetype.form === 'pillar' || archetype.form === 'rain');
+    const grandTier =
+      tier === 'ultimate' || tier === 'ancient' || tier === 'transformation';
+    const skyGrand = skyForm && grandTier;
+    if (skyGrand) {
+      const base = radius > 0 ? radius : archetype.form === 'pillar' ? 6 : 5;
+      radius = Math.max(radius, base * 1.55, 10);
+    }
+
+    /*
      * The archetype decides where the spell happens.
      *
      * A form that owns a place in the world — a pool, a pillar, a wall, a swarm
@@ -2692,6 +2711,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
       scene.add(placed.object);
       abilities.push({
         kind: 'archetype',
+        tracks: skyGrand,
         field: placed,
         centre: placed.object.position.clone(),
         reach: placed.healRadius || radius || 5,
@@ -2839,14 +2859,42 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
       // -------------------------------------------------------------- beam
       case 'beam': {
         const length = Math.min(range, 60);
-        const geo = new THREE.CylinderGeometry(0.16, 0.05, length, 7, 1, true);
-        geo.translate(0, length / 2, 0);
-        const mesh = new THREE.Mesh(geo, additiveMat({ color: info.accent, opacity: 0.9 }));
-        mesh.position.copy(origin2);
-        mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), aim);
-        scene.add(mesh);
-        abilities.push({ kind: 'beam', group: mesh, life: 0, maxLife: 0.32, element });
-        spawnFlash(origin2, info.color, 1.4);
+        /*
+         * A beam is three tubes, not one: a wide halo, an opaque core, and a
+         * white-hot heart. The old beam was a single 90%-opacity sliver —
+         * translucent enough that it read as a *hint* of a beam rather than a
+         * lance of light. The core is fully opaque now, the halo wraps it, and
+         * the heart sells the heat at the centre. The life is half a second
+         * instead of a third, and the origin flash lights the caster's face.
+         */
+        const group = new THREE.Group();
+        group.position.copy(origin2);
+        group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), aim);
+        const tube = (rTop, rBot, color, opacity) => {
+          const geo = new THREE.CylinderGeometry(rTop, rBot, length, 12, 1, true);
+          geo.translate(0, length / 2, 0);
+          const mesh = new THREE.Mesh(geo, additiveMat({ color, opacity }));
+          group.add(mesh);
+          return mesh;
+        };
+        const halo = tube(0.66, 0.38, info.accent, 0.55);
+        const core = tube(0.3, 0.16, info.accent, 1);
+        const heart = tube(0.12, 0.05, 0xffffff, 1);
+        scene.add(group);
+        abilities.push({
+          kind: 'beam', group, life: 0, maxLife: 0.5, element,
+          parts: [
+            { mesh: halo, base: 0.55 },
+            { mesh: core, base: 1 },
+            { mesh: heart, base: 1 },
+          ],
+        });
+        spawnFlash(origin2, info.color, 2.2);
+        impactLight.color.copy(new THREE.Color(info.accent));
+        impactLight.position.copy(origin2);
+        impactLight.intensity = 15;
+        lightColor.copy(new THREE.Color(info.accent));
+        lightT = 0.45;
 
         for (const target of targets) {
           const to = flatPoint(target).sub(origin2);
@@ -2905,10 +2953,10 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
         const reach = Math.max(radius > 0 ? radius : 0, 11);
         spawnRing(origin2.clone().setY(groundHeightAt(origin2.x, origin2.z) + 0.2), info.color, reach, 0.7, { flat: true, thickness: 0.14 });
         spawnRing(origin2, info.accent, reach * 0.8, 0.5);
-        spawnFlash(origin2, info.color, 2);
+        spawnFlash(origin2, info.color, 2.6);
         impactLight.color.copy(new THREE.Color(info.accent));
         impactLight.position.copy(origin2);
-        impactLight.intensity = 16;
+        impactLight.intensity = 22;
         lightColor.copy(new THREE.Color(info.accent));
         lightT = 0.4;
 
@@ -2952,6 +3000,8 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
         abilities.push({
           kind: 'zone', group: null, centre, reach, life: 0,
           maxLife: 3.2, element, info, tick: 0,
+          // A grand sky-form's damage area walks with the column it belongs to.
+          tracks: skyGrand,
           /*
            * The damage lived nowhere. The tick loop below reads `a.damage` to
            * work out each pulse, but the object was pushed with no `damage` at
@@ -3061,6 +3111,59 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
   }
 
   /** Step the shaped abilities, retiring each as its life runs out. */
+  /*
+   * How fast a grand sky-form walks. Slower than a sprint, faster than a walk:
+   * a moving enemy can outpace it, a standing one cannot ignore it.
+   */
+  const TRACK_SPEED = 1.7;
+
+  /**
+   * The nearest living enemy to a point — dummies in single player, mages in
+   * the arena, and never the caster's own body.
+   */
+  function nearestEnemyPosition(from) {
+    let best = null;
+    let bestD = Infinity;
+    const consider = (pos, alive, skip) => {
+      if (!pos || skip || alive === false) return;
+      const dx = pos.x - from.x;
+      const dz = pos.z - from.z;
+      const d = dx * dx + dz * dz;
+      if (d < bestD) {
+        bestD = d;
+        best = pos;
+      }
+    };
+    for (const tgt of getTargets ? getTargets() : []) {
+      consider(tgt.position, tgt.alive, false);
+    }
+    for (const pt of getPlayers ? getPlayers() : []) {
+      consider(pt.position, pt.alive, Boolean(pt.isMe));
+    }
+    return best;
+  }
+
+  /**
+   * Walk a tracked field toward the nearest enemy, damage centre and drawn
+   * column together — a gate that hurts where it *was* is a lie the eye can
+   * check. The ground height is re-read as it moves, so the column stays
+   * standing on the terrain instead of sinking into a hillside.
+   */
+  function trackNearest(a, dt) {
+    const from = a.centre;
+    const target = nearestEnemyPosition(from);
+    if (!target) return;
+    const dx = target.x - from.x;
+    const dz = target.z - from.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 0.35) return;
+    const step = Math.min(dist, TRACK_SPEED * dt);
+    from.x += (dx / dist) * step;
+    from.z += (dz / dist) * step;
+    from.y = groundHeightAt(from.x, from.z);
+    if (a.field && a.field.object) a.field.object.position.copy(from);
+  }
+
   function updateAbilities(dt) {
     for (let i = abilities.length - 1; i >= 0; i--) {
       const a = abilities[i];
@@ -3121,6 +3224,8 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
         }
         if (a.travelled > a.range || a.life > 0.85) dead = true;
       } else if (a.kind === 'zone') {
+        // A grand sky-form's area walks toward the nearest enemy as it burns.
+        if (a.tracks) trackNearest(a, dt);
         // A field ticks; each tick smites what is standing in it.
         a.tick += dt;
         if (a.tick >= 0.5) {
@@ -3175,7 +3280,19 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
           a.field.dispose();
           dead = true;
         }
-      } else if (a.kind === 'line' || a.kind === 'beam' || a.kind === 'fan') {
+      } else if (a.kind === 'beam') {
+        /*
+         * The beam holds at full brightness for the first third of its life,
+         * then fades — a lance that blinks out rather than one that dims from
+         * the first frame. Each layer keeps its own share of the fade.
+         */
+        const f = Math.max(0, 1 - a.life / a.maxLife);
+        const hold = Math.min(1, f * 1.7);
+        for (const part of a.parts) {
+          part.mesh.material.opacity = part.base * hold;
+        }
+        if (a.life > a.maxLife) dead = true;
+      } else if (a.kind === 'line' || a.kind === 'fan') {
         if (a.group && a.kind !== 'fan') {
           a.group.material.opacity = Math.max(0, 0.9 * (1 - a.life / a.maxLife));
         }
@@ -3184,7 +3301,17 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
       }
 
       if (dead) {
-        if (a.group) scene.remove(a.group);
+        if (a.group) {
+          scene.remove(a.group);
+          // The beam owns three tube geometries and materials of its own; a
+          // single `remove` would leak all of them per cast.
+          if (a.parts) {
+            for (const part of a.parts) {
+              part.mesh.geometry.dispose();
+              part.mesh.material.dispose();
+            }
+          }
+        }
         abilities.splice(i, 1);
       }
     }

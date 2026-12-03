@@ -1245,9 +1245,9 @@ export const RITUAL_BY_TIER = {
   intermediate: { tether: 0, echo: 1, ring: 0, columns: 0 },
   advanced: { tether: 0, echo: 2, ring: 0, columns: 0 },
   master: { tether: 4, echo: 3, ring: 1.9, columns: 2 },
-  ultimate: { tether: 6, echo: 5, ring: 2.5, columns: 3 },
-  transformation: { tether: 5, echo: 3, ring: 2.2, columns: 2 },
-  ancient: { tether: 6, echo: 6, ring: 2.8, columns: 4 },
+  ultimate: { tether: 6, echo: 5, ring: 3.8, columns: 3 },
+  transformation: { tether: 5, echo: 3, ring: 3.0, columns: 2 },
+  ancient: { tether: 6, echo: 6, ring: 4.4, columns: 4 },
 };
 
 /** The named chant tiers, resolved by rank the same way the cast ladder does. */
@@ -1512,9 +1512,19 @@ export function buildRitualTether(scene, {
 
   const count = spec.tether;
   const circles = [];
+  /*
+   * The circles themselves grow with the tier's ring.
+   *
+   * Widening `ring` alone would scatter the same small discs over a bigger
+   * circle and leave them looking sparse; scaling each disc with the band makes
+   * an ultimate read as one grand diagram rather than a wider version of the
+   * master's. Normalised against the old ultimate value (2.5) so master and
+   * below are untouched and above it the growth is proportional.
+   */
+  const discScale = 0.82 + spec.ring * 0.11;
   for (let i = 0; i < count; i++) {
     // Sizes differ so the ring does not read as a repeating pattern.
-    const r = reach * (0.52 + (i % 2) * 0.16);
+    const r = reach * (0.52 + (i % 2) * 0.16) * discScale;
     const c = flatCircle(r, i % 2 === 0 ? color : accent, {
       spin: (i % 2 === 0 ? 1 : -1) * (0.55 + i * 0.12),
     });
@@ -1555,8 +1565,8 @@ export function buildRitualTether(scene, {
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
     });
-    const h = 1.4 + i * 0.35;
-    const shaft = new THREE.Mesh(new THREE.PlaneGeometry(reach * 0.34, h), mat);
+    const h = (1.4 + i * 0.35) * (0.85 + spec.ring * 0.06);
+    const shaft = new THREE.Mesh(new THREE.PlaneGeometry(reach * 0.34 * discScale, h), mat);
     // Two crossed planes, so a shaft looks the same from any direction.
     const cross = new THREE.Mesh(new THREE.PlaneGeometry(reach * 0.34, h), mat);
     cross.rotation.y = Math.PI / 2;

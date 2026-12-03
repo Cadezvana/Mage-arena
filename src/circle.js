@@ -422,6 +422,17 @@ export function createMagicCircle(camera) {
   // How many of them are visible right now, and how strongly.
   let tierLevel = 0; // 0..1, eased toward `tierTarget`
   let tierTarget = 0;
+  /*
+   * The whole rig grows with the tier of the spell being readied.
+   *
+   * The satellite cloud multiplies *what is on screen*; the hero disc itself
+   * stayed the same size at every tier, so an ultimate looked like a fireball
+   * with more jewellery rather than a grander circle. From master up the entire
+   * rig scales — eased, so it swells as the chant resolves instead of popping —
+   * and from ultimate up it is unmistakably a bigger circle.
+   */
+  let tierScale = 1;
+  let tierScaleTarget = 1;
 
   /*
    * ======================= LAYERED SATELLITES =========================
@@ -611,6 +622,25 @@ export function createMagicCircle(camera) {
     if (CHANTRY[analysis.tier] !== undefined) {
       satelliteTarget = CHANTRY[analysis.tier] < 0.43 ? 0 : CHANTRY[analysis.tier];
     }
+    /*
+     * The size ladder. Tree tiers map straight onto the ladder; chant tiers
+     * ("Worldbreaker") borrow the satellite values as their stand-in rank —
+     * 0.86 is the top of that table, 0.57 the master rung — so a chanted
+     * ultimate draws a grown circle too, exactly like a bound one.
+     */
+    const chantVal = CHANTRY[analysis.tier];
+    const sizeRank =
+      rank >= 0
+        ? rank
+        : chantVal !== undefined
+          ? chantVal >= 0.8
+            ? 4
+            : chantVal >= 0.5
+              ? 3
+              : -1
+          : -1;
+    tierScaleTarget =
+      sizeRank >= 6 ? 1.42 : sizeRank === 5 ? 1.32 : sizeRank === 4 ? 1.24 : sizeRank === 3 ? 1.1 : 1;
     const el = analysis.element || 'arcane';
     const palette = CIRCLE_COLORS[el] || CIRCLE_COLORS.arcane;
     // Only the arcane resting state takes the cosmetic colour.
@@ -671,7 +701,8 @@ export function createMagicCircle(camera) {
      * whole rig subtends roughly what it used to while having far more going on
      * inside.
      */
-    const radius = 0.62 + charge * 0.42;
+    tierScale += (tierScaleTarget - tierScale) * Math.min(1, dt * 4);
+    const radius = (0.62 + charge * 0.42) * tierScale;
     group.scale.setScalar(radius);
 
     // Position: settle in front of the camera, drifting gently + recoil on cast.
