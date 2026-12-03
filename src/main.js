@@ -13,6 +13,7 @@
 import * as THREE from 'three';
 import './style.css';
 import { createWorld, groundHeight, ARENA_RADIUS } from './world.js';
+import { createPostFX } from './postfx.js';
 import { createCover } from './cover.js';
 import { createTraining } from './training.js';
 import { createMagicCircle } from './circle.js';
@@ -100,7 +101,10 @@ const renderer = new THREE.WebGLRenderer({
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFShadowMap;
+// Soft shadow filtering: the hard PCF edge on grass and tree dapples read as
+// jaggies at this light angle; the soft variant costs a few taps and removes
+// them. Presets still gate shadows entirely on the performance tier.
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -109,6 +113,11 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(74, window.innerWidth / window.innerHeight, 0.05, 500);
 camera.rotation.order = 'YXZ';
 scene.add(camera);
+
+// Bloom and the cast flare. Built before anything can ask for a quality
+// preset: `applyQuality()` runs at the end of this file's setup and pushes
+// the loaded preset straight into it.
+const postfx = createPostFX(renderer, scene, camera);
 
 const world = createWorld(scene);
 const hud = createHud();
@@ -889,6 +898,20 @@ chat = createChat({
 });
 
 const magicCircle = createMagicCircle(camera);
+/*
+ * Every burst makes the world flare with it.
+ *
+ * The circle's burst is the game's single "a spell was released" signal —
+ * cast, heal, volley, zone grant and the tree abilities all pass through it
+ * — so wrapping it here keeps the bloom flare and the glyph flare on exactly
+ * the same beat at every release point, without touching any of them. An
+ * ultimate pushes harder than a spark; the pulse decays on its own.
+ */
+const circleBurst = magicCircle.burst.bind(magicCircle);
+magicCircle.burst = (power = 1) => {
+  circleBurst(power);
+  postfx.pulse(power);
+};
 /*
  * The ritual layer: circles on the floor around the caster while a big spell
  * builds, and more of them opening out where it lands. Its own module because a
@@ -2895,6 +2918,7 @@ function applyQuality() {
   const preset = QUALITY_PRESETS[settings.get('quality')] || QUALITY_PRESETS.high;
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, preset.pixelRatio));
   renderer.shadowMap.enabled = preset.shadows;
+  postfx.setQuality(preset);
   // Toggling shadows needs every material to recompile.
   scene.traverse((obj) => {
     if (!obj.isMesh || !obj.material) return;
@@ -3755,6 +3779,7 @@ function onResize() {
   renderer.setSize(w, h);
   const preset = QUALITY_PRESETS[settings.get('quality')] || QUALITY_PRESETS.high;
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, preset.pixelRatio));
+  postfx.setSize(w, h);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
 }
@@ -4139,7 +4164,7 @@ function animate() {
     treeFreezeAt = 0;
   }
   if (!treeFreezeAt || performance.now() >= treeFreezeAt) {
-    renderer.render(scene, camera);
+    postfx.render();
   }
 
   // FPS
