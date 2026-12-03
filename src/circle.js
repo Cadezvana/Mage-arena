@@ -480,13 +480,46 @@ export function createMagicCircle(camera) {
       sprite.scale.setScalar(0.075 + charge * 0.03 + Math.sin(t * 4 + i * 2) * 0.008);
     });
 
+    /*
+     * The cast pose, applied last so it wins over the resting animation.
+     *
+     * A cast is the circle doing something a resting circle never does: closing
+     * in, accelerating its spin, and trembling at the end. Applying it after the
+     * breathing rather than instead of it keeps the circle alive underneath.
+     */
+    if (castPoseState) {
+      const p = castPoseState;
+      group.scale.setScalar(p.scale);
+      group.rotation.z += t * p.spin * 0.02;
+      if (p.shake > 0) {
+        // Deterministic jitter: the same cast looks the same on every machine,
+        // which matters more than true randomness for something this brief.
+        group.position.x = Math.sin(t * 71) * p.shake;
+        group.position.y = -0.08 + Math.cos(t * 83) * p.shake;
+      }
+    } else {
+      group.scale.setScalar(1);
+      group.position.x = 0;
+      group.position.y = -0.08;
+    }
+
     // Gentle light from the circle onto the world.
     return {
-      lightIntensity: appear * (1.2 + charge * 3.8),
+      lightIntensity: appear * (1.2 + charge * 3.8 + (castPoseState ? castPoseState.glow * 3.4 : 0)),
       color: circleColor,
       accent: circleAccent,
     };
   }
+
+  /*
+   * A cast in progress reshapes the circle.
+   *
+   * Held here rather than composed in the update loop because the circle already
+   * owns its own animation clock: a pose that came from outside would fight the
+   * breathing and the glyph orbits. `setCastPose(null)` hands it back to rest,
+   * which is what a completed or broken cast does.
+   */
+  let castPoseState = null;
 
   // Always billboarded: keep it in front of the camera.
   const api = {
@@ -494,6 +527,15 @@ export function createMagicCircle(camera) {
     update,
     setAnalysis,
     burst,
+
+    /**
+     * Shape the circle for a cast that is building.
+     *
+     * @param {{ scale: number, glow: number, spin: number, shake: number } | null} pose
+     */
+    setCastPose(pose) {
+      castPoseState = pose || null;
+    },
 
     /**
      * Set the colour the circle rests at when nothing is being chanted.

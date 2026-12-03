@@ -150,6 +150,59 @@ body.playing #hud {
   margin-top: 3px;
 }
 
+/*
+ * The cast bar.
+ *
+ * Sits under the reticle, because a cast is something you watch *through* the
+ * aim point: moving it to a corner would take the eyes off the target at exactly
+ * the moment the spell is committed. It is driven by a single custom property,
+ * `--k`, so the fill and the label cannot disagree.
+ */
+#cast-progress {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + 34px);
+  transform: translateX(-50%);
+  width: 168px;
+  display: grid;
+  gap: 6px;
+  justify-items: center;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+#cast-progress.is-on {
+  opacity: 1;
+}
+
+.cast-track {
+  display: block;
+  width: 100%;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(10, 8, 6, 0.66);
+  box-shadow: 0 0 0 1px rgba(214, 186, 128, 0.28);
+  overflow: hidden;
+}
+
+.cast-fill {
+  display: block;
+  height: 100%;
+  width: calc(var(--k, 0) * 100%);
+  border-radius: 2px;
+  background: linear-gradient(90deg, rgba(214, 186, 128, 0.7), #fff3c4);
+  /* No transition: the value is already per-frame. Easing it would make the bar
+     disagree with the cast it is reporting. */
+}
+
+.cast-label {
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(232, 222, 200, 0.72);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+}
+
 /* Crosshair */
 #crosshair {
   position: absolute;

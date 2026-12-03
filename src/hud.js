@@ -846,6 +846,38 @@ export function createHud() {
 
     setGuarding,
 
+    /**
+     * Show how far through a cast the mage is.
+     *
+     * A cast time is only fair if the player can see it: without a readout,
+     * "the spell did not fire" and "the spell is still building" look identical,
+     * and the second one is the game working correctly. `ratio` of null clears
+     * it — that is what a completed or broken cast does.
+     *
+     * @param {number | null} ratio 0..1
+     * @param {string} [stage] 'gathering' | 'shaping' | 'releasing'
+     * @param {string} [title] the spell being cast
+     */
+    setCastProgress(ratio, stage, title) {
+      const el = document.getElementById('cast-progress');
+      if (!el) return;
+      if (ratio == null) {
+        el.classList.remove('is-on');
+        el.style.setProperty('--k', '0');
+        return;
+      }
+      el.classList.add('is-on');
+      el.style.setProperty('--k', String(Math.max(0, Math.min(1, ratio))));
+      const label = el.querySelector('.cast-label');
+      if (label) {
+        label.textContent = stage === 'releasing'
+          ? `${title} · release`
+          : stage === 'shaping'
+            ? `${title} · shaping`
+            : `${title} · gathering`;
+      }
+    },
+
     /** Reflect the spell the mage is holding in the preview panel. */
     setHeldSpell(spellAnalysis) {
       heldSpell = spellAnalysis;

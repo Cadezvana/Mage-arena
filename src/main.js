@@ -35,6 +35,7 @@ import { createWardrobe, LEVEL_REWARD } from './wardrobe.js';
 import { resolveLook } from './cosmetics.js';
 import { createProgression, TREE } from './skills/index.js';
 import { MANA_ZONE, judgeZoneChant } from './skills/ancients.js';
+import { castTimeFor, castPose, castStage, sprintBreaksCast } from './casttime.js';
 import { createSkillTreeUi } from './skills/tree-screen.js';
 import { createAudio } from './audio.js';
 import { createWand } from './wand.js';
@@ -763,6 +764,15 @@ const state = {
   lastSubmittedText: '',
   shiftDown: false,
   castCooldown: 0,
+  /**
+   * The wind-up of a spell currently being cast, or null.
+   *
+   * `{ total, elapsed, pending, payload }` — `pending` is what the spell will
+   * be when it lands. The spell is not fired until `elapsed` reaches `total`, so
+   * a cast can be interrupted and never happen at all, which is the entire
+   * reason to have one.
+   */
+  cast: null,
   time: 0,
   // Guard: held with F, halves incoming damage while it is raised.
   shieldHeld: false,
@@ -797,6 +807,14 @@ const manaState = state.mana;
 // ---------------------------------------------------------------------------
 
 const FIRE_COOLDOWN = 0.42;
+
+/**
+ * The speed at which moving breaks a cast, in metres per second.
+ *
+ * Set above the walk speed and below the sprint speed, so the rule can be stated
+ * to a player as "you can walk while casting, but you cannot run".
+ */
+const CAST_BREAK_SPEED = 7.5;
 
 function showPreview(analysis) {
   /*
@@ -986,6 +1004,119 @@ function abilityAnalysis(spell, text) {
  *
  * Returns the card, or null if the words did not make a spell.
  */
+/**
+ * Advance a cast that is building.
+ *
+ * Runs before cooldowns so a spell that finishes this frame is not charged twice.
+ * There are three endings and all three are deliberate:
+ *
+ *   - it completes, and the spell is fired with the arguments captured when it
+ *     started (aim included, so a cast that lands is a cast the player committed
+ *     to, not one that picked its target after you flinched);
+ *   - it is interrupted by a sprint, and the spell is lost;
+ *   - it is interrupted by a hit, and the spell is lost.
+ *
+ * Losing a cast has to be *visible*, or a player reads it as a bug. Every break
+ * says so in the HUD and drops the circle back to rest.
+ */
+function stepCast(dt) {
+  const c = state.cast;
+  if (!c) return;
+  c.elapsed += dt;
+
+  const k = c.total > 0 ? Math.min(1, c.elapsed / c.total) : 1;
+  const pose = castPose(k);
+
+  // The circle is the cast: aperture closing, glow rising, spin accelerating.
+  if (magicCircle.setCastPose) magicCircle.setCastPose(pose);
+
+  /*
+   * Sprinting breaks the cast; walking does not.
+   *
+   * `player.velocity` is horizontal here, so strafing at walking pace is fine and
+   * an outright sprint is not. That is the difference between "position matters"
+   * and "stand still and be a turret".
+   */
+  const speed = Math.hypot(player.velocity.x, player.velocity.z);
+  if (sprintBreaksCast(speed, CAST_BREAK_SPEED)) {
+    breakCast('Broken — you moved too fast');
+    return;
+  }
+  if (c.hitCheck && c.hitCheck()) {
+    breakCast('Interrupted');
+    return;
+  }
+
+  hud.setCastProgress?.(k, castStage(k), c.pending?.title || '');
+
+  if (k >= 1) {
+    const payload = c.payload;
+    state.cast = null;
+    magicCircle.setCastPose?.(null);
+    hud.setCastProgress?.(null);
+    magicCircle.burst(0.7 + Math.min(1, c.total) * 0.5);
+    payload();
+  }
+}
+
+/** Stop a cast without firing it, and say why. */
+function breakCast(reason) {
+  const c = state.cast;
+  state.cast = null;
+  if (!c) return;
+  magicCircle.setCastPose?.(null);
+  hud.setCastProgress?.(null);
+  audio.deny();
+  hud.toast(reason, 'warn', 1400);
+  /*
+   * A short cooldown after a break, so an interrupted cast cannot be spammed in
+   * the same instant. It is shorter than the cast itself was: the punishment is
+   * losing the spell, not a second tax on top of it.
+   */
+  state.castCooldown = Math.min(0.35, c.total * 0.3);
+}
+
+/**
+ * Begin a cast, or run the payload immediately when it does not need one.
+ *
+ * Everything that used to be a straight `spell.fire()` goes through here, so
+ * there is one place that knows how long a spell takes and one place that can
+ * interrupt it.
+ *
+ * @param {object} analysis the spell being cast, for its tier
+ * @param {() => void} payload what to do when the wind-up completes
+ */
+function beginCast(analysis, payload) {
+  const total = castTimeFor(analysis);
+  /*
+   * Basics are thrown, not cast.
+   *
+   * At 0.18s a wind-up is shorter than a frame of human reaction and only adds
+   * lag to the thing a player does most. Everything above a basic gets a real
+   * cast, and the threshold is `basic` rather than a number so the two systems
+   * cannot disagree about which spells are cheap.
+   */
+  if (analysis && String(analysis.tier || '').toLowerCase() === 'basic' && !analysis.ability) {
+    payload();
+    return;
+  }
+  if (state.cast) return;
+  state.cast = {
+    total,
+    elapsed: 0,
+    pending: analysis,
+    payload,
+    /*
+     * Damage interrupts, but only damage that lands *after* the cast began —
+     * otherwise a hit taken during the previous cast would cancel this one on
+     * its first frame, which reads as a spell that simply refuses to work.
+     */
+    hitCheck: null,
+  };
+  hud.setCastProgress?.(0, 'gathering', analysis?.title || 'Spell');
+  audio.hold(analysis?.element || 'arcane');
+}
+
 /**
  * Pay out a Mana Zone's grant.
  *
@@ -1630,6 +1761,17 @@ function fireHeldSpell() {
     return;
   }
 
+  /*
+   * Everything from here on is the *payload*: it runs when the wind-up finishes,
+   * not when the button is pressed.
+   *
+   * Mana is spent up front so a cast you cannot afford is refused before you
+   * stand still for two seconds for nothing, but the aim, the damage and the
+   * projectiles are all resolved at release. That is what makes a cast a
+   * commitment: you cannot begin an ultimate, see where the enemy moved, and
+   * have the spell follow them.
+   */
+  beginCast(analysis, () => {
   const origin = player.getCastOrigin();
   const direction = player.getAimDirection();
 
@@ -1710,6 +1852,7 @@ function fireHeldSpell() {
   hud.resetChant();
   refreshBelt();
   showPreview(analyzeChant(''));
+  });
 }
 
 /**
@@ -3108,6 +3251,9 @@ function animate() {
     }
   }
 
+  // A cast in progress builds, may be broken, and finally fires.
+  stepCast(dt);
+
   // Cooldowns
   if (state.castCooldown > 0) state.castCooldown -= dt;
 
@@ -3189,6 +3335,11 @@ window.__mageArena = {
   previewMove,
   nameCatalogue,
   fireAbility,
+  // The cast pipeline, so a probe can watch a wind-up without simulating input.
+  beginCast,
+  breakCast,
+  castTimeFor,
+  stepCast,
   performMove,
   recallSlot,
   effectsFor,

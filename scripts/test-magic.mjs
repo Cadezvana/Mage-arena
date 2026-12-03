@@ -22,6 +22,7 @@ import {
   regenDone,
 } from '../src/basics.js';
 import { SHIELD_REDUCTION, damageMultiplier } from '../src/shield.js';
+import { CAST_TIME, castTimeFor, castPose, castStage, sprintBreaksCast } from '../src/casttime.js';
 import {
   COSMETICS,
   COSMETIC_GROUPS,
@@ -1896,6 +1897,91 @@ test('every substance a spell can resolve to has colours and a surface', () => {
     assert.ok(typeof sub.accent === 'number', `${sub.id} accent colour`);
     assert.ok(typeof sub.roughness === 'number', `${sub.id} roughness`);
   }
+});
+
+test('cast time rises with tier, and a basic spell is effectively instant', () => {
+  /*
+   * The complaint this answers: a Fireball and a Sunfall felt identical in the
+   * hand. A cast time is only worth having if it is *ordered* — a bigger spell
+   * has to cost more time, or the ladder is cosmetic.
+   */
+  const order = ['basic', 'intermediate', 'advanced', 'master', 'ultimate', 'ancient'];
+  const times = order.map((t) => castTimeFor({ tier: t }));
+  for (let i = 1; i < times.length; i++) {
+    assert.ok(times[i] > times[i - 1], `${order[i]} (${times[i]}s) must take longer than ${order[i - 1]} (${times[i - 1]}s)`);
+  }
+  // A basic has to be short enough not to be felt as lag on the common cast.
+  assert.ok(CAST_TIME.basic <= 0.25, `basic is ${CAST_TIME.basic}s — too slow for a throw`);
+  // An ultimate has to be long enough to be a decision.
+  assert.ok(CAST_TIME.ultimate >= 1.5, `ultimate is ${CAST_TIME.ultimate}s — not a commitment`);
+  // An Ancient is the longest thing in the game.
+  assert.ok(CAST_TIME.ancient > CAST_TIME.ultimate);
+});
+
+test('a chanted spell casts at the tier its own words earned', () => {
+  /*
+   * A chant produces tier *names* ("Cataclysm", "Worldbreaker"), not tree tiers.
+   * If those did not map onto the same ladder, a Fireball that reached Cataclysm
+   * would still leave the hand with a basic spell's timing.
+   */
+  assert.equal(castTimeFor({ tier: 'Cataclysm' }), CAST_TIME.master);
+  assert.equal(castTimeFor({ tier: 'Worldbreaker' }), CAST_TIME.ultimate);
+  assert.ok(castTimeFor({ tier: 'Grand Rite' }) >= CAST_TIME.intermediate);
+  // An unknown or missing tier must fall back rather than produce NaN.
+  for (const bad of [null, undefined, {}, { tier: '' }, { tier: 'nonsense' }]) {
+    const t = castTimeFor(bad);
+    assert.ok(Number.isFinite(t) && t > 0, `castTimeFor(${JSON.stringify(bad)}) gave ${t}`);
+  }
+});
+
+test('buffing yourself or placing a zone is quicker than nuking somebody', () => {
+  /*
+   * The commitment of a cast time is worth paying to throw something. It is not
+   * worth paying to buff yourself, or the defensive option becomes the slowest
+   * thing on the bar and nobody uses it.
+   */
+  const nuke = castTimeFor({ tier: 'ultimate', delivery: 'bolt' });
+  const self = castTimeFor({ tier: 'ultimate', delivery: 'self' });
+  const zone = castTimeFor({ tier: 'ultimate', delivery: 'zone' });
+  assert.ok(self < nuke, 'a self cast must be faster than a bolt');
+  assert.ok(zone < nuke, 'a zone must be faster than a bolt');
+  assert.ok(self > CAST_TIME.basic, 'but not instant — it is still a real spell');
+});
+
+test('the wind-up eases in, and only shakes at the end', () => {
+  const start = castPose(0);
+  const mid = castPose(0.5);
+  const end = castPose(1);
+  // Monotonic glow: a cast that dims halfway through reads as a failed cast.
+  assert.ok(start.glow < mid.glow && mid.glow < end.glow);
+  // The circle closes in as it builds.
+  assert.ok(start.scale > end.scale);
+  // No shake at the start; a visible one at the release.
+  assert.equal(start.shake, 0);
+  assert.ok(end.shake > 0.02);
+  // Out-of-range input is clamped rather than extrapolated.
+  assert.equal(castPose(-5).eased, 0);
+  assert.equal(castPose(9).eased, 1);
+  assert.equal(castPose(0.5).eased, castPose(0.5).eased);
+});
+
+test('the cast reports a stage, so a slow cast never looks like a broken one', () => {
+  assert.equal(castStage(0), 'gathering');
+  assert.equal(castStage(0.4), 'gathering');
+  assert.equal(castStage(0.7), 'shaping');
+  assert.equal(castStage(0.95), 'releasing');
+  // Every stage of a real cast must produce a word.
+  for (let k = 0; k <= 1; k += 0.05) {
+    assert.ok(typeof castStage(k) === 'string' && castStage(k).length);
+  }
+});
+
+test('sprinting breaks a cast but walking does not', () => {
+  // Above the walk speed, below the sprint speed.
+  assert.equal(sprintBreaksCast(4, 7.5), false, 'walking must not break a cast');
+  assert.equal(sprintBreaksCast(0, 7.5), false, 'standing still is the safest cast');
+  assert.equal(sprintBreaksCast(9, 7.5), true, 'sprinting must break a cast');
+  assert.equal(sprintBreaksCast(7.5, 7.5), false, 'the limit itself is allowed');
 });
 
 test('every substance has a burst palette, distinct from the element it lands in', () => {

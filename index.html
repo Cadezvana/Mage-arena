@@ -80,6 +80,16 @@
             <span class="ch-ring"></span>
           </div>
 
+          <!--
+            The cast bar. A spell above basic takes time to build, and this is
+            the only thing that says so while it happens: without it, "the spell
+            did not fire" and "the spell is still gathering" look identical.
+          -->
+          <div id="cast-progress" aria-live="polite">
+            <span class="cast-track"><span class="cast-fill"></span></span>
+            <span class="cast-label">Gathering…</span>
+          </div>
+
           <div id="top-left" class="panel-glass">
             <div class="brand">MAGE ARENA</div>
             <div class="sub">Chant · Circle · Cast</div>
