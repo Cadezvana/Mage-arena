@@ -6325,8 +6325,10 @@ body.typing .nt {
 }
 
 .ml-item i.secret {
-  border-radius: 1px;
-  transform: rotate(45deg);
+  /* A circle in the legend, matching the circle on the map. */
+  border-radius: 50%;
+  background: rgba(236, 212, 162, 0.55);
+  border-color: rgba(236, 212, 162, 0.8);
 }
 
 .map-actions {
@@ -6813,13 +6815,29 @@ body.typing .nt {
   border-style: dashed;
 }
 
+/*
+ * Secret nodes are true circles, like every other circle on the map.
+ *
+ * These were squares turned onto a corner — the only "circles" on the map
+ * that were not circles, and at small sizes the rotated square read as a
+ * diamond dropped among discs. The identity moved to the rim instead: a
+ * warmer, gilded edge and a dashed halo that is always lit, so a great work
+ * is still tellable at a glance without leaving the shape language.
+ */
 .mnode.secret {
-  border-radius: 2px;
-  transform: translate(-50%, -50%) rotate(45deg);
+  border-color: color-mix(in srgb, var(--el) 50%, rgba(236, 212, 162, 0.7));
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--el) 16%, transparent),
+    0 0 calc(var(--d) * 0.24) color-mix(in srgb, var(--el) 28%, transparent);
 }
 
-.mnode.secret .mn-glyph {
-  transform: rotate(-45deg);
+.mnode.secret .mn-halo {
+  border-color: rgba(236, 212, 162, 0.45);
+  border-style: dashed;
+}
+
+.mnode.secret.bound .mn-halo {
+  border-color: color-mix(in srgb, var(--el) 60%, rgba(236, 212, 162, 0.6));
 }
 
 .mnode.core {

@@ -1700,7 +1700,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
    *   knows which contact claims are *its* business. `null` in single player.
    * @returns {object} the projectile
    */
-  function cast({ element, elements, delivery, power, damage, origin, direction, speed, title, analysis, spellId, ownerId = null }) {
+  function cast({ element, elements, delivery, power, damage, origin, direction, speed, title, analysis, spellId, ownerId = null, homing = null }) {
     const info = ELEMENT_INFO[element] || ELEMENT_INFO.arcane;
     /*
      * A spell may override its element's visual when its name promises a shape
@@ -1761,6 +1761,18 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
        */
       prevPos: origin.clone(),
       ownerId: ownerId || null,
+      /*
+       * A little leash toward one target, when the caster put that target
+       * inside the small centre circle at release: `{ target, turn, ttl, t }`.
+       * The bolt bends toward the target's centre of mass at up to `turn`
+       * radians per second for `ttl` seconds, and no further — speed is never
+       * touched, so a leashed bolt still reads as a thrown thing, not a
+       * missile. The target is the one the aim assist picked; if it dies or
+       * the leash expires, the bolt flies straight and forgets.
+       */
+      homing: homing && homing.target
+        ? { target: homing.target, turn: homing.turn || 1.3, ttl: homing.ttl || 1.1, t: 0 }
+        : null,
       // A blade is wider than a bolt is round; the builder decides its own girth.
       radius: visual.hitRadius || radius,
       /*
@@ -3387,6 +3399,35 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
         p.velocity.multiplyScalar((34 + p.power * 2) / s);
       } else if (p.element === 'earth') {
         p.velocity.y -= 7.5 * dt; // heavy arc
+      }
+
+      // The leash: bend toward the centred target, capped per frame.
+      if (p.homing) {
+        const h = p.homing;
+        h.t += dt;
+        const tgt = h.target;
+        if (!tgt || !tgt.alive || h.t > h.ttl) {
+          p.homing = null;
+        } else {
+          tempVec.copy(tgt.position);
+          tempVec.y += 1.2; // the centre of mass every other hit test uses
+          tempVec.sub(p.mesh.position);
+          const toTarget = tempVec.length();
+          const spd = p.velocity.length();
+          if (toTarget > 0.001 && spd > 0.001) {
+            tempVec.divideScalar(toTarget); // desired direction, unit
+            tempVec2.copy(p.velocity).divideScalar(spd); // current, unit
+            const angle = tempVec2.angleTo(tempVec);
+            if (angle > 1e-5) {
+              // Clamp how far the direction may move this frame. The lerp is
+              // in direction space, so the bolt curves without ever speeding
+              // up or slowing down — the leash steers, it does not thrust.
+              const k = Math.min(1, (h.turn * dt) / angle);
+              tempVec2.lerp(tempVec, k).normalize();
+              p.velocity.copy(tempVec2).multiplyScalar(spd);
+            }
+          }
+        }
       }
 
       // Remember where the bolt was before this frame's step: the swept

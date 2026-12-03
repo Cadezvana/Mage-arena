@@ -1949,6 +1949,35 @@ function endArena() {
 }
 
 /**
+ * Back to the title menu from the pause screen.
+ *
+ * A session is torn down the same way every other exit tears one down — the
+ * arena is left through `endArena` (yard back, vitals back), the room through
+ * `net.disconnect`, which is deliberate and cancels the reconnect timer, so
+ * the player is not dragged back into a fight they walked out of. What is new
+ * is the *screen* half: the pause menu comes down, the start screen goes back
+ * up, and the body leaves `playing` mode so the HUD stops drawing over the
+ * title. Pointer lock is already gone — pausing took it — but exiting again
+ * is free and covers the path where the menu was reached without a lock.
+ */
+function returnToMenu() {
+  if (!state.started) return;
+  if (state.arenaActive) endArena();
+  net.disconnect();
+  arenaUi?.close();
+  if (hud.typing) endChant();
+  state.started = false;
+  state.paused = false;
+  state.arenaDead = false;
+  hud.showMenu(false);
+  hud.setLockHint(false);
+  hud.showStartScreen(true);
+  hud.setPlaying(false);
+  training.setActive(false);
+  document.exitPointerLock?.();
+}
+
+/**
  * Put the world into, or out of, multiplayer mode.
  *
  * The only thing this switches any more is the practice yard: the dummies eat
@@ -2186,7 +2215,7 @@ function fireHeldSpell() {
    * have the spell follow them.
    */
   beginCast(analysis, () => {
-  const origin = player.getCastOrigin();
+  const origin = castCircleOrigin();
   const direction = player.getAimDirection();
 
   // Slight aim assist toward what's near the crosshair.
@@ -2215,6 +2244,8 @@ function fireHeldSpell() {
     aimPoint.copy(bestTarget.position).setY(bestTarget.position.y + 1.35);
     direction.copy(aimPoint).sub(origin).normalize();
   }
+  // Centered on the reticle? Then the bolt gets a little leash toward them.
+  const homing = homingFor(bestTarget);
   ray.ray.direction.copy(direction);
 
   state.lastFiredAnalysis = analysis;
@@ -2224,6 +2255,7 @@ function fireHeldSpell() {
     damage,
     origin,
     direction,
+    homing,
     speed: element === 'earth' ? 27 : element === 'air' ? 40 : 33,
     title: analysis.title,
     analysis,
@@ -2329,6 +2361,58 @@ function aimTarget(direction, maxDist = 90) {
     }
   }
   return bestTarget;
+}
+
+/*
+ * Where a spell leaves from: the cast circle itself.
+ *
+ * The circle is pinned to the camera at (0, -0.1, -1.35) in camera space, so
+ * its world centre is that offset turned by the camera's own orientation.
+ * Spells used to originate 20 cm nearer the face and 2 cm lower — close
+ * enough to the glyph that the bolt *passed* near it, far enough that it
+ * never read as coming *from* it. Spawning on the circle's centre makes the
+ * glyph the muzzle: the flare, the burst and the bolt all leave the same
+ * point the eye is holding.
+ *
+ * The rest position is used rather than the group's live one because the
+ * group is swept forward for 0.45 s after every cast — a quick second cast
+ * would otherwise spawn its bolt three metres out, well past where the glyph
+ * visibly is. The idle bob is a centimetre and is ignored.
+ */
+const CAST_CIRCLE_OFFSET = new THREE.Vector3(0, -0.1, -1.35);
+function castCircleOrigin() {
+  return CAST_CIRCLE_OFFSET.clone().applyQuaternion(camera.quaternion).add(camera.position);
+}
+
+/*
+ * The small centre circle — and the bit of homing it earns.
+ *
+ * The reticle ring is 17 px in radius. When a target's centre of mass sits
+ * inside that ring at the moment of release, with slack so the promise does
+ * not depend on pixel-perfect aim, the bolt is given a gentle leash toward
+ * them: it may bend at a capped rate for a capped time. This is not a guided
+ * missile — the leash expires in about a second and the turn rate is slow
+ * enough that a target who changes mind mid-flight still outruns it. It only
+ * ever arms on a target the aim assist would already have chosen, so a wild
+ * shot stays wild.
+ */
+const HOMING_RING_PX = 17;
+const HOMING_SLACK = 1.35;
+const _homingProj = new THREE.Vector3();
+function inSmallCentreCircle(point) {
+  _homingProj.copy(point).project(camera);
+  if (!Number.isFinite(_homingProj.x) || !Number.isFinite(_homingProj.y)) return false;
+  // Behind the camera projects to nonsense; the assist loop already excludes
+  // it, but a spell should never be leashed toward something it cannot see.
+  if (_homingProj.z > 1 || _homingProj.z < -1) return false;
+  const radiusNdc = (HOMING_RING_PX * HOMING_SLACK) / (window.innerHeight / 2);
+  return Math.hypot(_homingProj.x * camera.aspect, _homingProj.y) < radiusNdc;
+}
+function homingFor(target) {
+  if (!target || !target.alive) return null;
+  const chest = target.position.clone().setY(target.position.y + 1.2);
+  if (!inSmallCentreCircle(chest)) return null;
+  return { target, turn: 1.3, ttl: 1.1 };
 }
 
 function fireAbility(analysis) {
@@ -2490,7 +2574,7 @@ function fireAbility(analysis) {
     magicCircle.burst(0.7);
     wand.kick(0.5);
   } else {
-    const origin = player.getCastOrigin();
+    const origin = castCircleOrigin();
     const direction = player.getAimDirection();
 
     // Gentle aim assist, same feel as every other cast.
@@ -2672,7 +2756,7 @@ function castBasic(spell, { quiet = false, strength = null, consecutive = false 
   }
 
   // ----------------------------------------------------------- projectile
-  const origin = player.getCastOrigin();
+  const origin = castCircleOrigin();
   const direction = player.getAimDirection();
 
   // The same gentle aim assist the chant path uses, so a bolt goes where the
@@ -2699,6 +2783,8 @@ function castBasic(spell, { quiet = false, strength = null, consecutive = false 
     const aimPoint = bestTarget.position.clone().setY(bestTarget.position.y + 1.35);
     direction.copy(aimPoint).sub(origin).normalize();
   }
+  // The same leash the chant path gives a centred target.
+  const homing = homingFor(bestTarget);
 
   state.lastFiredAnalysis = analysis;
   spells.cast({
@@ -2709,6 +2795,7 @@ function castBasic(spell, { quiet = false, strength = null, consecutive = false 
     damage: analysis.damage,
     origin,
     direction,
+    homing,
     speed: spell.speed,
     title: spell.name,
     spellId: spell.id,
@@ -3641,6 +3728,10 @@ document.getElementById('pause-tree-button').addEventListener('click', () => {
 document.getElementById('resume-button').addEventListener('click', () => {
   togglePause(false);
   requestLock();
+});
+document.getElementById('pause-quit-button').addEventListener('click', () => {
+  audio.ui();
+  returnToMenu();
 });
 
 // ---------------------------------------------------------------------------
