@@ -50,6 +50,7 @@ import { spellFromNode, namedSpellIn, boundSpells, recommendSpells, deliveryOf, 
 import { substanceOf, SUBSTANCES, IMPACT_PALETTES, impactPaletteFor } from '../src/substance.js';
 import { blockedAt, blockedAtHeight, segmentHit, COVER } from '../src/cover.js';
 import { TREE } from '../src/skills/index.js';
+import { createBuffs, channelBuffFor } from '../src/status.js';
 import { createProgression } from '../src/skills/engine.js';
 
 let passed = 0;
@@ -1897,6 +1898,121 @@ test('every substance a spell can resolve to has colours and a surface', () => {
     assert.ok(typeof sub.accent === 'number', `${sub.id} accent colour`);
     assert.ok(typeof sub.roughness === 'number', `${sub.id} roughness`);
   }
+});
+
+test('a typo in a short name still reaches the spell', () => {
+  /*
+   * The reported failure: "heavens gaet" matched nothing. "Gate" is four letters,
+   * and the fuzzy pass bailed out below six, so the commonest typing error in the
+   * language — a transposition — was never even measured. "gaet" is one swap of
+   * adjacent letters from "gate", which is one mistake by any human standard.
+   */
+  const spells = [
+    { id: 'gate', name: "Heaven's Gate", element: 'light', tier: 'ultimate' },
+    { id: 'judge', name: 'Judgement', element: 'light', tier: 'intermediate' },
+  ];
+  assert.equal(namedSpellIn("heaven's gate", spells).spell.id, 'gate');
+  assert.equal(namedSpellIn('heavens gaet', spells).spell.id, 'gate');
+  assert.equal(namedSpellIn('HEAVENS GAET', spells).spell.id, 'gate');
+  assert.equal(namedSpellIn('heavens gatee', spells).spell.id, 'gate');
+  // A transposition is forgiven; a genuinely different word is not.
+  assert.equal(namedSpellIn('heavens gaze', spells), null);
+});
+
+test('a fuzzy match never invents a word the player did not nearly say', () => {
+  /*
+   * The regression the transposition rule could have caused: "fire" and "mire"
+   * are one edit apart on four letters, and with the length floor lowered to four
+   * "dawn fire" was casting Mire. A slip almost never changes a word's opening
+   * letters, so the two spellings must start the same way.
+   */
+  const spells = [
+    { id: 'mire', name: 'Mire', element: 'water', tier: 'basic' },
+    { id: 'fire', name: 'Fireball', element: 'fire', tier: 'basic' },
+  ];
+  assert.equal(namedSpellIn('mire', spells).spell.id, 'mire');
+  assert.equal(namedSpellIn('fireball', spells).spell.id, 'fire');
+  // One edit apart, different opening: must not be forgiven.
+  assert.equal(namedSpellIn('tire', spells), null);
+  assert.equal(namedSpellIn('hire', spells), null);
+});
+
+test('a spell whose name contains `&` is reachable by its own title', () => {
+  /*
+   * "Judgement & Curse" cleaned down to two words while the chant said four,
+   * while its shorter sibling "Judgement" was an exact prefix — so chanting the
+   * full name resolved to the shorter spell. `&` is now read as "and" on both
+   * sides, and a name that explains the whole chant beats one that explains part.
+   */
+  const spells = [
+    { id: 'a', name: 'Judgement', element: 'light', tier: 'intermediate' },
+    { id: 'b', name: 'Judgement & Curse', element: 'light', tier: 'intermediate' },
+  ];
+  assert.equal(namedSpellIn('judgement and curse', spells).spell.id, 'b');
+  assert.equal(namedSpellIn('judgement', spells).spell.id, 'a');
+});
+
+test('a passive that is chanted channels its own numbers instead of doing nothing', () => {
+  /*
+   * "Dawnfire" is a passive — a real node with a real name — and chanting it used
+   * to produce a toast explaining that it was always on. True, and useless: the
+   * player named a spell and nothing happened. It now channels for eight seconds,
+   * applying half of its own margin above 1 on top of what it already gives.
+   */
+  const node = { id: 'fire-light-5', name: 'Dawnfire', element: 'fire', passive: { damage: 1.15, healPower: 1.2 } };
+  const buff = channelBuffFor(node);
+  assert.equal(buff.id, 'channel:fire-light-5');
+  assert.equal(buff.duration, 8);
+  assert.equal(buff.school, 'fire');
+  // Half the margin above 1: 1.15 -> 1.075, 1.2 -> 1.1.
+  assert.equal(buff.channel.damage, 1.075);
+  assert.equal(buff.channel.healPower, 1.1);
+
+  const buffs = createBuffs();
+  buffs.applyDynamic(buff);
+  assert.equal(buffs.powerScale().toFixed(3), '1.075');
+  assert.equal(buffs.list().length, 1);
+  assert.equal(buffs.list()[0].def.name, 'Dawnfire');
+  // It expires on its own like any other buff, and the tray empties.
+  buffs.tick(8.1);
+  assert.equal(buffs.powerScale(), 1);
+  assert.equal(buffs.list().length, 0);
+});
+
+test('every buff reader survives a dynamic buff it has never seen', () => {
+  /*
+   * The bug this exists to catch: `applyDynamic` registered a buff the static
+   * table did not contain, and three readers still looked the definition up in
+   * that table — so the game threw `Cannot read properties of undefined` on
+   * every frame the buff was live, from a reader that had nothing to do with
+   * channelling. A buff the table does not know about must be inert, not fatal.
+   */
+  const buffs = createBuffs();
+  buffs.applyDynamic({
+    id: 'channel:test',
+    name: 'Test',
+    duration: 8,
+    channel: { damage: 1.5, damageTaken: 0.8 },
+  });
+  assert.equal(buffs.powerScale().toFixed(2), '1.50');
+  assert.equal(buffs.damageTakenScale().toFixed(2), '0.80');
+  // Readers with nothing to say about a channel must return their neutral value
+  // rather than throwing on a definition that lacks the field entirely.
+  assert.equal(buffs.fallScale(), 1);
+  assert.equal(buffs.lift(), 0);
+  assert.equal(buffs.speedScale(), 1);
+  assert.equal(buffs.has('channel:test'), true);
+  assert.equal(buffs.defOf('channel:test').name, 'Test');
+  // And an id that was never registered at all is null, not a crash.
+  assert.equal(buffs.defOf('nope'), null);
+});
+
+test('a passive with no numbers has nothing to channel', () => {
+  // A node whose payload is not numeric cannot be made louder; say so rather
+  // than registering an empty buff the tray would then draw.
+  assert.equal(channelBuffFor({ id: 'x', name: 'X', passive: {} }), null);
+  assert.equal(channelBuffFor({ id: 'y', name: 'Y' }), null);
+  assert.equal(channelBuffFor(null), null);
 });
 
 test('cast time rises with tier, and a basic spell is effectively instant', () => {

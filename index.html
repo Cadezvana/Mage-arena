@@ -248,8 +248,24 @@
           </footer>
         </aside>
 
-        <!-- ============================ TOASTS ============================= -->
-        <div id="toasts"></div>
+        <!-- ======================= NOTIFICATIONS ===========================
+          One thin column, bottom-right, above the guard chip.
+
+          The old stack lived at top-centre and grew downward, which is the one
+          part of the screen a player is always looking through: every cooldown,
+          every mastery level, every "node bound" landed across the crosshair
+          and the thing it was describing. It also grew without limit — ten
+          spell casts in a row filled a third of the screen.
+
+          These are deliberately not toasts. A toast is a sentence; what the game
+          actually has to say is two or three short facts with a number in them
+          (what, and how long). So each line is a compact row: a glyph in the
+          spell's colour, a short title, at most one detail, and a hairline that
+          drains as its own duration runs out. Old lines expire quickly, repeats
+          of the same subject *replace* their predecessor instead of stacking,
+          and the whole column is capped at four.
+        -->
+        <div id="toasts" aria-live="polite"></div>
 
         <!--
           Public chat. Opens with "/" and sits bottom-left, where a chat log

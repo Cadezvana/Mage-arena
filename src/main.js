@@ -54,6 +54,7 @@ import {
   createBuffs,
   effectsFor,
   buffsFor,
+  channelBuffFor,
   EFFECTS,
   BUFFS,
 } from './status.js';
@@ -1224,6 +1225,31 @@ function submitChant(text) {
   if (!named && !ability) {
     const passive = passiveNamedIn(raw, progression);
     if (passive) {
+      /*
+       * A named passive is *cast*, not refused.
+       *
+       * These are real nodes in the tree with real names, and chanting one used
+       * to get a shrug and a sentence explaining that it was always on. That is
+       * technically correct and completely unsatisfying — the player named a
+       * spell and nothing happened. Now it channels: for eight seconds the
+       * passive's own multipliers apply harder, then it settles back to being
+       * permanently on. The node is not redefined; it is temporarily *louder*.
+       */
+      const buff = channelBuffFor(passive.node);
+      if (buff) {
+        playerBuffs.applyDynamic?.(buff);
+        hud.toast(`${buff.name} · channelled ×8s`, buff.school, 2400);
+        audio.cast(buff.school, 0.75);
+        hud.flashScreen(ELEMENT_INFO[buff.school]?.css || '#cfd8ff');
+        magicCircle.burst(0.65);
+        beginCast({ tier: 'advanced', title: buff.name, element: buff.school }, () => {
+          hud.toast(`${buff.name} · the passive is awake`, buff.school, 1200);
+        });
+        hud.setTyping(false);
+        document.exitPointerLock?.();
+        hud.resetChant();
+        return { passive: passive.node.id, title: passive.node.name, channelled: true };
+      }
       hud.toast(
         `${passive.node.name} is a passive — it is always on, not a spell you cast.`,
         'info',
@@ -1372,11 +1398,11 @@ function submitChant(text) {
         ? `${analysis.title} stored · ×${strength.multiplier.toFixed(2)}`
         : `${analysis.title} stored`,
     analysis.element,
-    1600,
+    1300,
   );
   hud.flashScreen(info.css);
   if (analysis.rhymePairs > 0) {
-    setTimeout(() => hud.toast(`Rhyme bonus ×${analysis.rhymePairs}`, 'info', 1400), 220);
+    setTimeout(() => hud.toast(`Rhyme ×${analysis.rhymePairs}`, 'good', 1200, 'rhyme'), 220);
   }
 
   hud.setTyping(false);
@@ -1755,7 +1781,7 @@ function fireHeldSpell() {
     Math.round((8 + power * 7) * bonuses.manaCost * (1 + playerStatus.manaTax())),
   );
   if (!hud.vitals.spendMana(manaCost)) {
-    hud.toast('Not enough mana — let it recover', 'warn', 1300);
+    hud.toast('Not enough mana', 'warn', 900, 'mana');
     audio.deny();
     state.castCooldown = 0.3;
     return;
@@ -1828,7 +1854,7 @@ function fireHeldSpell() {
     );
     audio.rhyme();
   } else if (beforeLevel === 0) {
-    hud.toast(`${ELEMENT_INFO[element].name} path opened — see the Skill Tree`, 'info', 2400);
+    hud.toast(`${ELEMENT_INFO[element].name} path opened · see the Skill Tree`, 'info', 2000, 'path');
   }
   syncSkillCounters();
 
@@ -1910,7 +1936,7 @@ function fireAbility(analysis) {
   const now = state.time;
   const readyAt = state.abilityCooldowns[spell.id] || 0;
   if (now < readyAt) {
-    hud.toast(`${spell.name} — ${(readyAt - now).toFixed(1)}s`, 'info', 800);
+    hud.toast(`${spell.name} — ${(readyAt - now).toFixed(1)}s`, 'cooldown', 700);
     audio.deny();
     state.castCooldown = 0.25;
     return false;
@@ -1947,7 +1973,7 @@ function fireAbility(analysis) {
     ? ult.cost
     : Math.max(1, Math.round(spell.mana * bonuses.manaCost * (1 + playerStatus.manaTax())));
   if (!hud.vitals.spendMana(manaCost)) {
-    hud.toast('Not enough mana — let it recover', 'warn', 1300);
+    hud.toast('Not enough mana', 'warn', 900, 'mana');
     audio.deny();
     state.castCooldown = 0.3;
     return false;
@@ -2124,10 +2150,10 @@ function fireAbility(analysis) {
   const beforeLevel = progression.masteryOf(spell.element);
   const gain = progression.recordCast(spell.element, analysis.power);
   if (gain.levels > 0) {
-    hud.toast(`${info.name} mastery ${gain.level} · +${gain.points} skill point${gain.points === 1 ? '' : 's'}`, spell.element, 2600);
+    hud.toast(`${info.name} mastery ${gain.level} · +${gain.points} skill point${gain.points === 1 ? '' : 's'}`, 'mastery', 2200, 'mastery');
     audio.rhyme();
   } else if (beforeLevel === 0) {
-    hud.toast(`${info.name} path opened — see the Skill Tree`, 'info', 2400);
+    hud.toast(`${info.name} path opened · see the Skill Tree`, 'info', 2000, 'path');
   }
   syncSkillCounters();
 
@@ -2164,7 +2190,7 @@ function castBasic(spell, { quiet = false, strength = null } = {}) {
   const readyAt = state.basicCooldowns[spell.id] || 0;
   if (now < readyAt) {
     // Silent for held-down keys; a click on a cooling spell explains itself.
-    if (!quiet) hud.toast(`${spell.name} — ${(readyAt - now).toFixed(1)}s`, 'info', 700);
+    if (!quiet) hud.toast(`${spell.name} — ${(readyAt - now).toFixed(1)}s`, 'cooldown', 650);
     return false;
   }
 
@@ -2182,7 +2208,7 @@ function castBasic(spell, { quiet = false, strength = null } = {}) {
   const manaCost = Math.max(1, Math.round(spell.mana * bonuses.manaCost));
 
   if (!hud.vitals.spendMana(manaCost)) {
-    hud.toast('Not enough mana — let it recover', 'warn', 1300);
+    hud.toast('Not enough mana', 'warn', 900, 'mana');
     audio.deny();
     return false;
   }
@@ -2277,13 +2303,14 @@ function castBasic(spell, { quiet = false, strength = null } = {}) {
   const gain = progression.recordCast(spell.element, spell.power);
   if (gain.levels > 0) {
     hud.toast(
-      `${info.name} mastery ${gain.level} · +${gain.points} skill point${gain.points === 1 ? '' : 's'}`,
-      spell.element,
-      2600,
+      `${info.name} Mastery ${gain.level} · +${gain.points} skill point${gain.points === 1 ? '' : 's'}`,
+      'mastery',
+      2200,
+      'mastery',
     );
     audio.rhyme();
   } else if (beforeLevel === 0) {
-    hud.toast(`${info.name} path opened — see the Skill Tree`, 'info', 2400);
+    hud.toast(`${info.name} path opened · see the Skill Tree`, 'info', 2000, 'path');
   }
   syncSkillCounters();
 
@@ -3326,6 +3353,8 @@ window.__mageArena = {
   chat,
   net,
   progression,
+  // Re-reads the bound spellbook after the tree changes underneath it.
+  refreshSpellbook,
   // Exposed so a probe (or the console) can drive a chant end to end without
   // synthesising a keyboard release event.
   submitChant,

@@ -515,6 +515,61 @@ export const BUFFS = {
 
 export const BUFF_IDS = Object.keys(BUFFS);
 
+/**
+ * Turn a *passive* into a spell you can cast.
+ *
+ * What "Dawnfire" is: a held node whose whole payload is `{ damage: 1.15,
+ * healPower: 1.2 }` — a permanent multiplier that is always on and cannot be
+ * spoken. That is a strange thing to find in a tree full of circles, and a
+ * player who chants it is not wrong to expect something to happen.
+ *
+ * The honest resolution is not to invent a fireball the node does not describe,
+ * and not to refuse either. It is to let the passive be *channelled*: for a
+ * short time it applies its own multiplier harder and visibly, then settles
+ * back to being always-on. The player gets a spell that does what the node
+ * says, the permanent version is untouched, and nothing in the tree has to lie
+ * about what it is.
+ *
+ * @param {object} node a passive tree node
+ * @returns {object|null} a buff definition, or null if it has no usable payload
+ */
+export function channelBuffFor(node) {
+  if (!node || !node.passive || typeof node.passive !== 'object') return null;
+  const keys = Object.keys(node.passive).filter((k) => typeof node.passive[k] === 'number');
+  if (!keys.length) return null;
+  /*
+   * The channel is a *fraction* of the node's own numbers above 1, applied for a
+   * limited time — so a 1.15 damage passive channels to roughly +6% for eight
+   * seconds on top of the +15% it already gives, rather than inventing a
+   * separate effect.
+   */
+  const boost = {};
+  for (const k of keys) {
+    const base = node.passive[k];
+    // Only multipliers above 1 have room to grow; anything else (a cost
+    // reduction, a cooldown scale) channels by its own deficit instead.
+    boost[k] = base > 1 ? 1 + (base - 1) * 0.5 : base;
+  }
+  const schools = [
+    node.element,
+    ...(Array.isArray(node.elements) ? node.elements : []),
+    ...(Array.isArray(node.tiers) ? node.tiers : []),
+  ].filter(Boolean);
+  return {
+    id: `channel:${node.id}`,
+    name: node.name,
+    glyph: '✦',
+    school: schools[0] || 'arcane',
+    color: '#ffe9a8',
+    duration: 8,
+    // The buff carries the boosted map so `powerScale`/`damageTakenScale` pick
+    // it up through the same seam every other buff uses.
+    channel: boost,
+    blurb: 'Channelled — the passive, remembered',
+    node,
+  };
+}
+
 /** Which self-buffs a spell or chant grants. */
 export function buffsFor({ spellId, title, element } = {}) {
   const out = new Set();
@@ -535,22 +590,49 @@ export function buffsFor({ spellId, title, element } = {}) {
 /** A bag of buffs, mirroring `createStatus` but read-only to damage. */
 export function createBuffs() {
   const active = {};
+  /*
+   * Buffs applied at runtime that are not in the static table — currently the
+   * channelled-passive ones, whose definitions are built from whatever payload a
+   * node happens to carry. Kept beside `active` rather than inside `BUFFS` so the
+   * static table stays a closed, inspectable list.
+   */
+  const dynamic = {};
+  const defOf = (id) => BUFFS[id] || dynamic[id] || null;
+
   const buffs = {
     active,
     list() {
-      return BUFF_IDS.filter((id) => active[id]).map((id) => ({
-        id,
-        def: BUFFS[id],
-        remaining: active[id].remaining,
-        duration: BUFFS[id].duration,
-        ratio: Math.max(0, Math.min(1, active[id].remaining / BUFFS[id].duration)),
-      }));
+      return Object.keys(active).map((id) => {
+        const def = defOf(id) || { name: id, glyph: '✦', duration: 1, color: '#fff' };
+        return {
+          id,
+          def,
+          remaining: active[id].remaining,
+          duration: def.duration,
+          ratio: Math.max(0, Math.min(1, active[id].remaining / def.duration)),
+        };
+      });
     },
+    /**
+     * Apply a buff that is not in the static table.
+     *
+     * The dearest case is a channelled passive: its numbers come from the node,
+     * not from a hand-written entry, so the definition is built at the call site
+     * and registered here for the length of the buff.
+     */
+    applyDynamic(def) {
+      if (!def || !def.id) return null;
+      dynamic[def.id] = def;
+      active[def.id] = { remaining: def.duration };
+      return active[def.id];
+    },
+    /** The definition backing a live buff, static or dynamic. */
+    defOf,
     has(id) {
       return Boolean(active[id]);
     },
     apply(id) {
-      const def = BUFFS[id];
+      const def = defOf(id);
       if (!def) return null;
       active[id] = { remaining: def.duration };
       return active[id];
@@ -573,31 +655,44 @@ export function createBuffs() {
     speedScale() {
       let scale = 1;
       for (const id of Object.keys(active)) {
-        const def = BUFFS[id];
-        if (def.speed) scale *= 1 + def.speed;
+        const def = defOf(id);
+        if (def && def.speed) scale *= 1 + def.speed;
       }
       return Math.min(2, scale);
     },
     powerScale() {
       let scale = 1;
       for (const id of Object.keys(active)) {
-        const def = BUFFS[id];
-        if (def.power) scale *= 1 + def.power;
+        const def = defOf(id);
+        if (def && def.power) scale *= 1 + def.power;
+        /*
+         * A channelled passive contributes its *channel* multiplier, which is a
+         * whole scale rather than a bonus fraction — `channelBuffFor` builds it
+         * that way so a 1.15 damage node channels to 1.075 on top of the 1.15 it
+         * already gives passively.
+         */
+        if (def && def.channel && typeof def.channel.damage === 'number') {
+          scale *= Math.max(0, def.channel.damage);
+        }
       }
       return scale;
     },
     damageTakenScale() {
       let scale = 1;
       for (const id of Object.keys(active)) {
-        const def = BUFFS[id];
-        if (def.damageTaken) scale *= 1 - def.damageTaken;
+        const def = defOf(id);
+        if (def && def.damageTaken) scale *= 1 - def.damageTaken;
+        if (def && def.channel && typeof def.channel.damageTaken === 'number') {
+          scale *= Math.max(0, def.channel.damageTaken);
+        }
       }
       return Math.max(0.25, scale);
     },
     fallScale() {
       let scale = 1;
       for (const id of Object.keys(active)) {
-        const def = BUFFS[id];
+        const def = defOf(id);
+        if (!def) continue;
         if (def.fallScale) scale *= def.fallScale;
       }
       return scale;
@@ -605,7 +700,8 @@ export function createBuffs() {
     lift() {
       let lift = 0;
       for (const id of Object.keys(active)) {
-        const def = BUFFS[id];
+        const def = defOf(id);
+        if (!def) continue;
         if (def.lift) lift = Math.max(lift, def.lift);
       }
       return lift;

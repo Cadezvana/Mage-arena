@@ -3814,86 +3814,242 @@ body.chanting-words .chant-breakdown {
   color: #9dffd8;
 }
 
-/* ============================ TOASTS ================================== */
-
+/* ======================== NOTIFICATIONS ==============================
+ *
+ * A narrow column in the bottom-right, sitting above the guard chip.
+ *
+ * The stack used to be top-centre at 140px and grew downward, straight through
+ * the crosshair and the middle of the frame — the area a player's eyes are
+ * pinned to while something is trying to kill them. It also had no ceiling: a
+ * burst of casts pushed the whole column down the screen.
+ *
+ * Three rules keep it out of the way:
+ *
+ *   1. It is in a corner, and it is narrow. Nothing wraps to a second line; a
+ *      line that would be too long is truncated with an ellipsis, because the
+ *      full sentence is in the log and the visible part is a reminder.
+ *   2. It grows *upward* from a fixed bottom edge, so adding a line never moves
+ *      the ones already on screen, and the column can never reach the middle.
+ *   3. Each line's duration is drawn as a hairline that drains, so a line that
+ *      says "8.2s" and a line that has 8.2s left agree with each other.
+ */
 #toasts {
   position: absolute;
-  /* Below the effect strip so a buff announcement never covers its own chip. */
-  top: 140px;
-  left: 50%;
-  transform: translateX(-50%);
+  right: 22px;
+  /*
+   * Above the wand, not over it.
+   *
+   * The hand and wand occupy the bottom-right 300px of the frame — the one
+   * corner guaranteed to be busy — so the column's floor is set high enough to
+   * clear the wand head, and it grows upward from there. Four lines at 30px
+   * plus gaps tops out around 130px, which leaves the whole middle of the frame
+   * untouched.
+   */
+  bottom: 210px;
   display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column-reverse;
+  align-items: flex-end;
+  gap: 3px;
+  width: min(232px, 27vw);
   pointer-events: none;
+  z-index: 3;
 }
 
-.toast {
-  padding: 9px 20px;
-  border-radius: 30px;
-  background: rgba(8, 18, 28, 0.82);
-  border: 1px solid rgba(180, 235, 255, 0.32);
-  font-size: 12px;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  font-weight: 700;
-  color: #e8fbff;
+/*
+ * The composer opens over most of the lower frame, but this column is *why* you
+ * need to see a message — "the name you typed is refused, here is why" — so it
+ * stays, shifted in and brightened so it reads against the chant overlay's
+ * darkening rather than being dimmed with the rest of the HUD.
+ */
+body.typing #toasts {
+  bottom: 208px;
+}
+
+body.typing .nt {
+  background: linear-gradient(90deg, rgba(7, 11, 17, 0.97), rgba(7, 11, 17, 0.9));
+}
+
+.nt {
+  --nt: #cfe6ff;
+  position: relative;
+  display: grid;
+  grid-template-columns: 13px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 6px;
+  width: 100%;
+  padding: 4px 8px 5px;
+  /* Square corners, like every other panel in the frame. */
+  border-radius: 1px;
+  border: 1px solid rgba(226, 214, 186, 0.12);
+  border-left: 2px solid var(--nt);
+  background: linear-gradient(90deg, rgba(7, 11, 17, 0.88), rgba(7, 11, 17, 0.66));
+  backdrop-filter: blur(6px);
+  color: #dceaf6;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.32;
+  letter-spacing: 0.03em;
   opacity: 0;
-  transform: translateY(-8px) scale(0.96);
-  transition: all 0.25s cubic-bezier(0.22, 1, 0.36, 1);
-  backdrop-filter: blur(10px);
-  white-space: nowrap;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  transform: translateX(10px);
+  transition: opacity 0.16s ease, transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+  overflow: hidden;
 }
 
-.toast.show {
+.nt.show {
   opacity: 1;
-  transform: translateY(0) scale(1);
+  transform: translateX(0);
 }
 
-.toast-fire {
-  border-color: rgba(255, 150, 80, 0.7);
-  box-shadow: 0 0 30px rgba(255, 120, 50, 0.5);
-  color: #ffe0c4;
+/* Leaving is faster than arriving: the eye does not need to watch a message go. */
+.nt.out {
+  opacity: 0;
+  transform: translateX(6px);
+  transition-duration: 0.12s;
 }
 
-.toast-water {
-  border-color: rgba(90, 210, 255, 0.7);
-  box-shadow: 0 0 30px rgba(60, 190, 255, 0.5);
-  color: #d2f5ff;
+.nt-glyph {
+  color: var(--nt);
+  font-size: 10px;
+  line-height: 1.35;
+  text-align: center;
+  opacity: 0.95;
 }
 
-.toast-air {
-  border-color: rgba(220, 250, 255, 0.75);
-  box-shadow: 0 0 30px rgba(200, 250, 255, 0.55);
-  color: #ffffff;
+.nt-body {
+  min-width: 0;
 }
 
-.toast-earth {
-  border-color: rgba(215, 168, 106, 0.75);
-  box-shadow: 0 0 30px rgba(190, 140, 80, 0.5);
-  color: #ffeccd;
+.nt-title {
+  display: block;
+  font-weight: 500;
+  color: #e7f0f9;
+  /*
+   * Two lines at most, then an ellipsis.
+   *
+   * One line truncated a refusal into nonsense — "Heaven's Gate needs 2 lines
+   * o…" — in exactly the place the full sentence is the whole point. Two lines
+   * is the most a short message ever needs, and the clamp keeps a long chat
+   * line from turning the column into a wall.
+   *
+   * `display: -webkit-box` has to come after the `block` above or it loses the
+   * cascade, and the standard properties are declared alongside the prefixed
+   * ones so this does not depend on a vendor prefix forever.
+   */
+  display: -webkit-box;
+  display: block;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  max-height: 2.7em;
+  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 
-.toast-light {
-  border-color: rgba(255, 233, 168, 0.8);
-  box-shadow: 0 0 30px rgba(255, 226, 150, 0.5);
-  color: #fffaea;
+.nt-detail {
+  display: block;
+  margin-top: 0;
+  font-size: 8.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: rgba(200, 220, 236, 0.62);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.toast-dark {
-  border-color: rgba(180, 140, 255, 0.75);
-  box-shadow: 0 0 30px rgba(150, 110, 240, 0.55);
-  color: #ead9ff;
+/* The detail must never be what pushes a card past two lines of title. */
+.nt-title + .nt-detail {
+  margin-top: 0;
 }
 
-.toast-warn {
-  border-color: rgba(255, 160, 90, 0.8);
-  color: #ffd8b0;
+/* A `<b>` inside a detail is the number that matters — the cooldown, the level. */
+.nt-detail b {
+  font-weight: 700;
+  color: rgba(226, 240, 252, 0.9);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The drain. Absolute rather than a grid row so it spans the full width of the
+   card, and scaled rather than animated in width so it never reflows text.
+ *
+ * A CSS animation rather than a transition driven from JS: the transition needed
+ * a second animation frame to establish its starting value, and on a machine
+ * rendering WebGL at a few frames a second those frames are hundreds of
+ * milliseconds apart — the hairline would sit full for a second and then jump.
+ * An animation starts with the style, and `animation-duration` is set inline to
+ * whatever the notice's own lifetime is, so the two cannot disagree. */
+@keyframes nt-drain {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+
+.nt-drain {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: var(--nt);
+  opacity: 0.55;
+  transform-origin: left center;
+  transform: scaleX(1);
+  animation-name: nt-drain;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+
+/* Kinds. Only the accent changes; the layout is identical, so a stack of mixed
+   messages still reads as one column rather than a pile of different things. */
+.nt-good {
+  --nt: #9ff0c8;
+}
+
+.nt-warn {
+  --nt: #ffb066;
+}
+
+.nt-bad {
+  --nt: #ff7f8c;
+}
+
+.nt-mastery {
+  --nt: #c9a6ff;
+}
+
+.nt-spell {
+  --nt: #8fd2ff;
+}
+
+.nt-cooldown {
+  --nt: #7f93a8;
+}
+
+.nt-fire {
+  --nt: #ff9a5c;
+}
+
+.nt-water {
+  --nt: #5ecbff;
+}
+
+.nt-air {
+  --nt: #d8f4ff;
+}
+
+.nt-earth {
+  --nt: #d8a870;
+}
+
+.nt-light {
+  --nt: #ffe6a0;
+}
+
+.nt-dark {
+  --nt: #b48cff;
 }
 
 /* ======================== DAMAGE NUMBERS ============================== */
+
 
 #damage-layer {
   position: absolute;

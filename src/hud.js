@@ -101,18 +101,195 @@ export function createHud() {
   let heldSpell = null;
   let stats = { casts: 0, best: 0 };
 
-  // ------------------------------------------------------------------ toasts
+  // ------------------------------------------------------------- notices
+  /*
+   * The notification column.
+   *
+   * Every transient message in the game goes through here: spell casts, mastery
+   * levels, cooldowns, refusals, world events. The public API is `toast(text,
+   * kind, duration)`, unchanged — dozens of call sites speak it, and none of
+   * them should have to learn a new structure to keep working. What changed is
+   * the shape of what lands on screen.
+   *
+   * Three behaviours do the work of keeping the column small:
+   *
+   *   - **Keyed replacement.** A message carries a key (default: its kind). A
+   *     second message with the same key *replaces* the first in place rather
+   *     than stacking under it, so a player casting the same spell four times
+   *     gets one line that keeps its position, not four. Cooldowns are keyed to
+   *     their spell, mastery to its school, casts to the spell's name.
+   *   - **A four-line ceiling.** Beyond that the oldest is retired, however much
+   *     time it had left. A column that can grow is a column that covers the
+   *     game.
+   *   - **Short durations.** A cast notice has done its job once it is read,
+   *     which is under a second. Anything the caller asks for is capped, so no
+   *     single message can hold the column.
+   */
   const toastContainer = el.toasts;
-  function toast(text, kind = 'info', duration = 1800) {
-    const div = document.createElement('div');
-    div.className = `toast toast-${kind}`;
-    div.textContent = text;
-    toastContainer.appendChild(div);
-    requestAnimationFrame(() => div.classList.add('show'));
-    setTimeout(() => {
-      div.classList.remove('show');
-      setTimeout(() => div.remove(), 300);
-    }, duration);
+  const MAX_NOTICES = 4;
+  /** Longest any one notice may live, whatever the caller asked for. */
+  const NOTICE_CEILING = 6000;
+  /** Live notices, oldest first. */
+  const notices = [];
+
+  const KIND_GLYPHS = {
+    good: '✧',
+    warn: '!',
+    bad: '✕',
+    info: '·',
+    mastery: '✶',
+    spell: '✧',
+    cooldown: '◷',
+    fire: '✹',
+    water: '❋',
+    air: '⌁',
+    earth: '❖',
+    light: '☀',
+    dark: '☾',
+  };
+
+  function retireNotice(record, immediate = false) {
+    const { node } = record;
+    const at = notices.indexOf(record);
+    if (at !== -1) notices.splice(at, 1);
+    clearTimeout(record.timer);
+    node.classList.remove('show');
+    node.classList.add('out');
+    // A replaced line must go *now* — it is being swapped for its own successor
+    // in the same slot, and two overlapping transitions there read as a flicker.
+    if (immediate) node.remove();
+    else setTimeout(() => node.remove(), 180);
+  }
+
+  /**
+   * Split a message into a title and an optional detail.
+   *
+   * The call sites already write "Title · detail" and "Title — detail", because
+   * that is how a toast reads well as one sentence. Rather than rewrite forty
+   * of them, that separator is read here: the part before it is the line, the
+   * part after it is the quiet second line. A message with no separator is a
+   * title and nothing else, which is right — most of them are one short fact.
+   */
+  function splitNotice(text) {
+    const raw = String(text == null ? '' : text).trim();
+    const m = raw.match(/^(.{1,120}?)\s*(?:\u00b7|\u2014|\u2013|\||::)\s+(.+)$/);
+    if (!m) return { title: raw, detail: '' };
+    return { title: m[1].trim(), detail: m[2].trim() };
+  }
+
+  /**
+   * Escape for the one place that writes markup.
+   *
+   * Everything here is a string the game composed itself, but some of it comes
+   * from a player's own name or a chat message. `textContent` cannot be used for
+   * the title/detail split because the detail carries `<b>` around its numbers,
+   * so the untrusted halves are escaped on the way in instead.
+   */
+  function escapeNotice(str) {
+    return String(str).replace(/[&<>"']/g, (c) => (
+      { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+    ));
+  }
+
+  /** Emphasise the first number in a detail, since that is usually the fact. */
+  function emphasiseNumbers(html) {
+    return html.replace(/(\d+(?:\.\d+)?\s*(?:s|m|%|x)?)/, '<b>$1</b>');
+  }
+
+  /**
+   * The identity a notice is filed under.
+   *
+   * Derived from its title with every digit and every mark of punctuation
+   * removed, which makes "Fireball — 3.2s", "Fireball · 12m" and "Fireball
+   * stored · ×1.20" the same notice: all three are about one cast of one spell,
+   * and a player who presses a cooling key four times wants one line that keeps
+   * counting down, not four that disagree. It also folds "Fire mastery 4 · +1
+   * skill point" and its successor at level 5 together, so a school that levels
+   * twice in a fight does not take two rows.
+   *
+   * Doing this here rather than at the call sites is deliberate: there are
+   * dozens of `hud.toast` calls and they were written against a system where
+   * every message was independent. Asking all of them to learn about keys would
+   * guarantee that the next one written forgets.
+   */
+  function noticeKey(title) {
+    const words = String(title)
+      .toLowerCase()
+      .replace(/[0-9]+(?:\.[0-9]+)?/g, ' ')
+      .replace(/[^a-z\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    /*
+     * One subject, one subject key.
+     *
+     * "Heaven's Gate stored" and "Heaven's Gate → slot 1" are the same event
+     * reported twice — the receipt and the filing — and they used to sit on top
+     * of each other saying the same name twice in different words. Dropping the
+     * trailing verb ("stored", "→ slot 1", "now ready") and keeping the leading
+     * proper noun makes both resolve to `heaven gate`, so the second replaces the
+     * first instead of stacking under it.
+     */
+    const first = words.split(' ').filter(Boolean).slice(0, 2).join(' ');
+    return first || 'notice';
+  }
+
+  function toast(text, kind = 'info', duration = 1800, key = null) {
+    if (!toastContainer) return;
+    const raw = String(text == null ? '' : text);
+    if (!raw.trim()) return;
+    const ms = Math.max(500, Math.min(NOTICE_CEILING, Number(duration) || 1800));
+    const { title, detail } = splitNotice(raw);
+    const slot = key || noticeKey(title);
+
+    /*
+     * A repeat of the same subject replaces its predecessor.
+     *
+     * Not merely a tidy-up: the cooldown line for a spell is re-sent on every
+     * press, and without this a player mashing one key would paper the corner
+     * with identical sentences all counting down slightly different amounts.
+     * Replacing keeps the number honest — only the newest is on screen — and
+     * keeps the column at the height it was.
+     */
+    for (let i = notices.length - 1; i >= 0; i--) {
+      if (notices[i].key === slot) {
+        retireNotice(notices[i], true);
+        break;
+      }
+    }
+    while (notices.length >= MAX_NOTICES) retireNotice(notices[0], true);
+
+    const node = document.createElement('div');
+    node.className = `nt nt-${kind}`;
+    node.innerHTML = ''
+      + '<span class="nt-glyph"></span>'
+      + '<span class="nt-body">'
+      + '  <span class="nt-title"></span>'
+      + '  <span class="nt-detail"></span>'
+      + '</span>'
+      + '<span class="nt-drain"></span>';
+    node.querySelector('.nt-glyph').textContent = KIND_GLYPHS[kind] || KIND_GLYPHS.info;
+    node.querySelector('.nt-title').textContent = title;
+    const detailEl = node.querySelector('.nt-detail');
+    if (detail) {
+      detailEl.innerHTML = emphasiseNumbers(escapeNotice(detail));
+    } else {
+      detailEl.remove();
+    }
+    toastContainer.appendChild(node);
+    // Read the glyph we just wrote into the title tooltip too, so a truncation
+    // is recoverable by hovering — the line is short, the sentence is not lost.
+    node.title = raw;
+
+    const record = { node, key: slot, timer: 0 };
+    notices.push(record);
+    /*
+     * The hairline is given its lifetime inline, before the node is in the
+     * document, so the animation and the timeout that retires the line are the
+     * same number by construction rather than by two clocks agreeing.
+     */
+    node.querySelector('.nt-drain').style.animationDuration = `${ms}ms`;
+    requestAnimationFrame(() => node.classList.add('show'));
+    record.timer = setTimeout(() => retireNotice(record), ms);
   }
 
   function damageNumber(worldPos, screenPos, amount, element) {

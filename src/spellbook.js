@@ -419,6 +419,16 @@ function squash(text) {
 function wordList(text) {
   return String(text || '')
     .toLowerCase()
+    /*
+     * `&` is the word "and".
+     *
+     * It was being deleted along with every other symbol, so the literal spell
+     * name "Judgement & Curse" cleaned down to "judgement  curse" — two words
+     * that were then compared against the chant's four and lost on coverage to
+     * the shorter "Judgement". Expanding it here rather than at the call site
+     * means every comparison sees the same words a person would say.
+     */
+    .replace(/\s*&\s*/g, ' and ')
     .replace(/[^a-z\s]/g, ' ')
     .split(/\s+/)
     .filter(Boolean);
@@ -431,21 +441,96 @@ function wordList(text) {
  * exactly as generously as a typo in a chant keyword, rather than the spellbook
  * inventing a second, quieter standard.
  */
-const FUZZY_MIN_LENGTH = 6;
+/*
+ * The shortest name word that may be matched fuzzily.
+ *
+ * This was six, and six was too strict in the one place it mattered most. "Gate"
+ * is four letters, so "gaet" could never be compared to it at all — the fuzzy
+ * pass bailed out before measuring the distance — and "heavens gaet" matched
+ * nothing even though it is two transposed letters from a spell that exists.
+ *
+ * Four is the floor because of how much a short word can *lose*. At four
+ * letters a single edit is a quarter of the word, which is a real ambiguity
+ * ("fire"/"fore", "gate"/"gaze"), so a four-letter match is worth less than a
+ * long one and never wins a tie. At three and below the ambiguity is worse than
+ * the help: "air" and "our" are one edit apart and mean nothing to each other.
+ */
+const FUZZY_MIN_LENGTH = 4;
+
+/**
+ * A word that is genuinely ambiguous at short length, and must match exactly.
+ *
+ * These are pairs that differ by one edit and are both ordinary English, so
+ * forgiving a typo between them would hand the player a spell they did not name.
+ * The list is deliberately tiny — it is the guard rail, not the rule.
+ */
+const SHORT_EXACT = new Set([
+  'air', 'our', 'fire', 'fore', 'gate', 'gaze', 'gale', 'pale',
+  'sea', 'see', 'sun', 'sin', 'run', 'ruin', 'ice', 'ire',
+]);
 
 /**
  * One typed word against one name word.
  *
- * Short words must match exactly: "fire" and "fore" are two real words and
- * one edit apart, and guessing there would hijack spells whose names share a
- * prefix. From six letters up a single typo is forgiven, because "sancturay"
- * and "sanctuary" cannot plausibly mean different spells.
+ * Short words are compared generously but scored cheaply: the caller weights an
+ * exact match above a forgiven one, so a typo can *reach* a spell without being
+ * able to beat a spell the player spelled correctly.
  */
 function wordMatches(typed, want) {
-  if (typed === want) return true;
-  if (typed.length < FUZZY_MIN_LENGTH || want.length < FUZZY_MIN_LENGTH) return false;
+  if (typed === want) return { ok: true, exact: true };
+  /*
+   * A transposition is one mistake, not two.
+   *
+   * "gaet" for "gate" is a single slip of the fingers, but Levenshtein counts it
+   * as two edits (substitute and substitute) and so it blew through a
+   * one-edit budget. Damerau's transposition — a swap of two adjacent letters —
+   * is what actually models typing, so it is counted as one.
+   */
+  const swapped = isTransposition(typed, want);
+  if (swapped) return { ok: true, exact: false };
+
+  if (typed.length < FUZZY_MIN_LENGTH || want.length < FUZZY_MIN_LENGTH) {
+    return { ok: false, exact: false };
+  }
+  if (SHORT_EXACT.has(want) || SHORT_EXACT.has(typed)) {
+    // Ambiguous short words still get one edit forgiven, but only when the two
+    // spellings are not themselves both real words on the guard list.
+    if (SHORT_EXACT.has(want) && SHORT_EXACT.has(typed)) return { ok: false, exact: false };
+  }
   const budget = Math.min(typoBudget(want), 1);
-  return editDistance(typed, want, budget) <= budget;
+  if (editDistance(typed, want, budget) > budget) return { ok: false, exact: false };
+
+  /*
+   * The two spellings have to *start* the same way.
+   *
+   * Lowering the length floor to four made a one-substitution match possible on
+   * four-letter words, and that is too much rope: "fire" and "mire" are one edit
+   * apart and share three of their letters, but they are different words and
+   * "dawn fire" was casting Mire. A typo is a slip *inside* a word the player
+   * was already spelling — it almost never changes the first letter. Requiring a
+   * shared opening letter (or two, on longer words) rules out the class of
+   * accidental matches while leaving every real slip — "gaet", "sancturay",
+   * "heavns" — still reachable.
+   */
+  const shared = Math.min(2, Math.floor(want.length / 3));
+  if (want.slice(0, shared) !== typed.slice(0, shared)) return { ok: false, exact: false };
+
+  return { ok: true, exact: false };
+}
+
+/**
+ * Are these two words one swap of adjacent letters apart?
+ *
+ * The commonest typing error there is, and the one Levenshtein charges double
+ * for. Only applied at the same length, and only to a single pair, so it cannot
+ * paper over a genuinely different word.
+ */
+function isTransposition(a, b) {
+  if (a.length !== b.length || a.length < 3) return false;
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  if (i >= a.length - 1) return false;
+  return a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2);
 }
 
 /**
@@ -465,10 +550,21 @@ function wordMatches(typed, want) {
  *   3. **Fuzzily**, one typo per word, on the squashed form.
  */
 function termScore(flat, squashed, term) {
+  const typedWords = wordList(flat);
+  /*
+   * How much of what the player said this name accounts for.
+   *
+   * Used by every path below. A chant of "judgement and curse" contains the
+   * name "judgement" exactly, but that name explains two of the four words; the
+   * name "judgement and curse" explains all four. Without this, the *prefix*
+   * always won, because an exact match scored the same either way.
+   */
+  const coverage = term.words.length / Math.max(term.words.length, typedWords.length);
+
   if (term.re.test(flat)) {
-    // Exact phrase. Length in characters is the tie-breaker, so the longest
-    // name a chant contains wins over a shorter one inside it.
-    return 1000 + term.term.length * 10;
+    // Exact phrase. Length in characters breaks ties between two names the chant
+    // contains, and coverage decides when one name is a prefix of another.
+    return 1000 + term.term.length * 10 + Math.round(coverage * 60);
   }
 
   const termSquashed = squash(term.term);
@@ -483,7 +579,17 @@ function termScore(flat, squashed, term) {
    * above a fuzzy one because every letter is right.
    */
   if (termSquashed.length >= 5 && squashed.includes(termSquashed)) {
-    return 700 + termSquashed.length * 8;
+    /*
+     * A joined match on a *shorter* squashed chant is the weaker reading.
+     *
+     * "dawn fire" squashes to "dawnfire", which contains "mire" — so Mire's
+     * joined match fired and, because Dawnfire had no exact phrase of its own,
+     * the shorter joined match won. Scaling by how much of the chant the term
+     * covers fixes that generally: a term that explains four characters of an
+     * eight-character chant is not the spell being named.
+     */
+    const joinedCoverage = termSquashed.length / Math.max(termSquashed.length, squashed.length);
+    return 700 + termSquashed.length * 8 + Math.round(joinedCoverage * 220);
   }
 
   /*
@@ -491,23 +597,61 @@ function termScore(flat, squashed, term) {
    * in order, against the chant's own words — a name is only recognised when
    * the player has typed something for each of its words.
    */
-  const typed = wordList(flat);
+  const typed = typedWords;
   if (!typed.length) return 0;
   const want = term.words;
   let score = 0;
+  let forgiven = 0;
   let cursor = 0;
   for (const need of want) {
     let found = -1;
+    let exact = false;
     for (let i = cursor; i < typed.length; i++) {
-      if (wordMatches(typed[i], need)) { found = i; break; }
+      const m = wordMatches(typed[i], need);
+      if (m.ok) { found = i; exact = m.exact; break; }
     }
     if (found < 0) return 0;
-    // A forgiving match is worth less than a clean one, so "sanctuary" beats
-    // "sancturay" when both could reach the same spell.
-    score += typed[found] === need ? 4 : 2;
+    /*
+     * A forgiving match is worth less than a clean one, so "sanctuary" beats
+     * "sancturay" when both could reach the same spell — and the *number* of
+     * forgiven words is tracked, because a name reached entirely by typo should
+     * not outrank a different name spelled correctly.
+     */
+    score += exact ? 4 : 2;
+    if (!exact) forgiven += 1;
     cursor = found + 1;
   }
-  return 300 + score * 10 + termSquashed.length * 2;
+
+  /*
+   * A one-word name cannot claim a chant of several words on fuzzy credit alone.
+   *
+   * "dawn fire" is two words and "Mire" is one, and Mire was reaching it through
+   * the forgiving path — a single short word against four characters, winning
+   * because every longer candidate had already failed. A name has to explain a
+   * majority of what was said before a typo can carry it.
+   */
+  if (want.length === 1 && typed.length > 2) return 0;
+  /*
+   * A whole name guessed from typos is discounted hard.
+   *
+   * This is what keeps "heavens gaet" working without "heavens gate" being
+   * overtaken by it: the typo reaches the spell, the correct spelling still
+   * wins, and a *different* spell spelled correctly beats either.
+   */
+  const guessPenalty = forgiven === want.length ? 6 : forgiven > 0 ? 2 : 0;
+
+  /*
+   * A name that explains the whole chant beats one that only explains part of
+   * it.
+   *
+   * "Judgement" is a real spell and a prefix of "Judgement & Curse". Chanting the
+   * full name of the second used to resolve to the first, because both matched
+   * their own words cleanly and the shorter term won the length tie-break in the
+   * exact path. Every word the chant used that the name did *not* account for is
+   * evidence the player meant something else, so coverage is worth more than
+   * length.
+   */
+  return 300 + score * 10 + termSquashed.length * 2 - guessPenalty + Math.round(coverage * 40);
 }
 
 /**
@@ -519,7 +663,16 @@ function termScore(flat, squashed, term) {
  */
 export function namedSpellIn(text, spells) {
   const raw = String(text || '');
-  const flat = ` ${raw.toLowerCase().replace(/[^a-z\s]/g, ' ').replace(/\s+/g, ' ').trim()} `;
+  /*
+   * Normalise once, in the same way `wordList` does.
+   *
+   * The two used to disagree: `wordList` expanded `&` to "and" and this line
+   * deleted it, so a chant of "judgement & curse" was compared against the name
+   * "judgement and curse" with the conjunction missing and could never match it
+   * exactly. One normalisation, applied to both sides, is the only way the two
+   * comparisons can agree about what the player said.
+   */
+  const flat = ` ${raw.toLowerCase().replace(/\s*&\s*/g, ' and ').replace(/[^a-z\s]/g, ' ').replace(/\s+/g, ' ').trim()} `;
   if (!flat.trim() || !Array.isArray(spells)) return null;
   const squashed = squash(raw);
 
