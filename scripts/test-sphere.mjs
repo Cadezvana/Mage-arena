@@ -6,12 +6,12 @@
  *     riding the surface, surface motes and a centre beam. The render's sphere
  *     lift must equal the rules' (`ZONE_SPHERE_LIFT`), or what the eye sees and
  *     what the damage applies stop being the same object.
- *  2. The consecutive volley's circles open beside the caster *with the word*,
- *     track him through the wind-up aimed at the centre dot, and anchor to the
- *     world when the spell fires.
+ *  2. The consecutive volley's *contract*: golden sigils, half-power echoes,
+ *     and a stream that fires one bolt after another across the window — the
+ *     arithmetic the on-screen sigils and the shot timers both read.
  *
  * Both are exercised headless: three.js geometry and math run fine without a
- * GL context, and `groundHeight` is pure terrain math.
+ * GL context.
  *
  * Run with: npm run test:sphere
  */
@@ -20,7 +20,13 @@ import * as THREE from 'three';
 
 import { buildManaZone, MANA_ZONE_SPHERE_LIFT } from '../src/fieldfx.js';
 import { ZONE_SPHERE_LIFT, zoneShape } from '../src/skills/ancients.js';
-import { createVolleyFx, VOLLEY_OFFSET } from '../src/volleyfx.js';
+import {
+  consecutiveVolley,
+  CONSECUTIVE_POWER,
+  CONSECUTIVE_WINDOW,
+  CONSECUTIVE_CADENCE,
+  CONSECUTIVE_GLOW,
+} from '../src/consecutive.js';
 
 const results = [];
 let failed = 0;
@@ -129,76 +135,44 @@ test('the scan band sweeps within the shell and tracks its cross-section', () =>
   zone.dispose();
 });
 
-/* ------------------------------------------------------- the volley's circles */
+/* ------------------------------------------------- the consecutive contract */
 
-function fakeVolleyWorld() {
-  const scene = new THREE.Scene();
-  const fx = createVolleyFx(scene);
-  return { scene, fx };
-}
-
-test('the circles open beside the caster, flanking him perpendicular to his aim', () => {
-  const { scene, fx } = fakeVolleyWorld();
-  fx.open({ position: { x: 0, y: 0, z: 0 }, yaw: 0 });
-  // Right-hand vector at yaw 0 is +x: one circle at +OFFSET, one at -OFFSET.
-  const xs = scene.children.map((c) => c.position.x).filter((x) => Math.abs(Math.abs(x) - VOLLEY_OFFSET) < 1e-6);
-  assert.equal(xs.length, 2, 'two circles stand VOLLEY_OFFSET from the centre dot');
-  assert.ok(xs.includes(VOLLEY_OFFSET) && xs.includes(-VOLLEY_OFFSET), 'one left, one right');
-  fx.disposeAll();
+test('the echoes carry half power', () => {
+  assert.equal(CONSECUTIVE_POWER, 0.5);
 });
 
-test('the beams aim at the centre dot and fold away when the spell fires', () => {
-  const { scene, fx } = fakeVolleyWorld();
-  fx.open({ position: { x: 2, y: 0, z: -3 }, yaw: 0.7 });
-  const withBeams = scene.children.length;
-  assert.equal(withBeams, 6, 'two circles, two beams, two tips');
-  fx.stepTracking(1 / 60, { x: 2, y: 0, z: -3 }, 0.7);
-  // Every beam points from its circle at the dot: its midpoint sits between them.
-  for (const child of scene.children) {
-    if (child.geometry?.type === 'CylinderGeometry') {
-      assert.ok(Number.isFinite(child.position.x) && Number.isFinite(child.scale.y), 'beam is placed and stretched');
-      assert.ok(child.scale.y > 0.1, 'beam has length');
+test('the sigils burn gold, whatever the chant named', () => {
+  // The light school's own palette: the word's identity is the same from
+  // across the arena for every element it carries.
+  assert.equal(CONSECUTIVE_GLOW.color, 0xffd166);
+  assert.equal(CONSECUTIVE_GLOW.accent, 0xfffbe8);
+});
+
+test('the stream fires one bolt after another, alternating sigils', () => {
+  const shots = consecutiveVolley({ random: () => 0 });
+  assert.ok(shots.length >= 8, `a window should be a stream, got ${shots.length}`);
+  // Sorted by delay, alternating sides, starting on the left.
+  for (let i = 1; i < shots.length; i++) {
+    assert.ok(shots[i].delay > shots[i - 1].delay, 'delays increase');
+    assert.notEqual(shots[i].side, shots[i - 1].side, 'sides alternate');
+  }
+  assert.equal(shots[0].side, -1);
+  assert.equal(shots[0].delay, 0.45, 'the first bolt leaves with a clean start');
+});
+
+test('the stream keeps its cadence and lands inside the window, jitter or no jitter', () => {
+  for (const roll of [() => 0, () => 0.5, () => 1]) {
+    const shots = consecutiveVolley({ random: roll });
+    const last = shots[shots.length - 1];
+    assert.ok(last.delay <= CONSECUTIVE_WINDOW + 1e-9, 'the last bolt lands inside the window');
+    for (let i = 1; i < shots.length; i++) {
+      const gap = shots[i].delay - shots[i - 1].delay;
+      assert.ok(
+        Math.abs(gap - CONSECUTIVE_CADENCE) < 1e-6,
+        `the stream keeps its cadence (gap ${gap})`,
+      );
     }
   }
-  const anchors = fx.lock({ position: { x: 2, y: 0, z: -3 }, yaw: 0.7, life: 1 });
-  assert.equal(scene.children.length, 2, 'the beams folded at release; the circles stand');
-  assert.equal(anchors.length, 2);
-  for (const a of anchors) {
-    assert.ok(Number.isFinite(a.x) && Number.isFinite(a.y) && Number.isFinite(a.z), 'anchor is a real place');
-    assert.ok(a.side === 1 || a.side === -1);
-  }
-  // The anchors stayed where the circles stood — beside the caster, not at him.
-  const dist = Math.hypot(anchors[0].x - 2, anchors[0].z + 3);
-  assert.ok(Math.abs(dist - VOLLEY_OFFSET) < 0.5, `anchor ~VOLLEY_OFFSET from the dot (got ${dist})`);
-  fx.update(1.2);
-  assert.equal(scene.children.length, 0, 'the volley lived out its life and folded away');
-});
-
-test('a broken cast withdraws the circles; a basic volley opens and anchors at once', () => {
-  const { scene, fx } = fakeVolleyWorld();
-  fx.open({ position: { x: 0, y: 0, z: 0 }, yaw: 0 });
-  fx.abortTracking();
-  assert.equal(scene.children.length, 0, 'a broken cast leaves nothing standing');
-
-  // No wind-up (a basic spell): lock() with no tracking volley opens + anchors.
-  const anchors = fx.lock({ position: { x: 5, y: 0, z: 5 }, yaw: 0, life: 0.5 });
-  assert.equal(anchors.length, 2);
-  assert.equal(scene.children.length, 2);
-  fx.update(1);
-  assert.equal(scene.children.length, 0);
-});
-
-test('two volleys can stand at once and each shot keeps its own circles', () => {
-  const { scene, fx } = fakeVolleyWorld();
-  fx.open({ position: { x: 0, y: 0, z: 0 }, yaw: 0 });
-  const first = fx.lock({ position: { x: 0, y: 0, z: 0 }, yaw: 0, life: 5 });
-  fx.open({ position: { x: 20, y: 0, z: 0 }, yaw: 0 });
-  const second = fx.lock({ position: { x: 20, y: 0, z: 0 }, yaw: 0, life: 5 });
-  assert.equal(scene.children.length, 4, 'both volleys stand');
-  assert.ok(Math.abs(Math.hypot(second[0].x - 20, second[0].z) - VOLLEY_OFFSET) < 0.5);
-  assert.ok(Math.abs(Math.hypot(first[0].x, first[0].z) - VOLLEY_OFFSET) < 0.5);
-  fx.update(6);
-  assert.equal(scene.children.length, 0, 'and both fold away');
 });
 
 for (const r of results) {

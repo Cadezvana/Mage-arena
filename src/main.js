@@ -61,12 +61,9 @@ import {
   wantsConsecutive,
   consecutivePlan,
   consecutiveVolley,
-  echoDirection,
   CONSECUTIVE_POWER,
-  CONSECUTIVE_SHOTS,
   CONSECUTIVE_WINDOW,
 } from './consecutive.js';
-import { createVolleyFx } from './volleyfx.js';
 import { moveKind, performMove, buildRift, previewMove } from './movement.js';
 import { substanceOf } from './substance.js';
 import { createShield, damageMultiplier } from './shield.js';
@@ -910,13 +907,6 @@ magicCircle.burst = (power = 1) => {
  * circles away.
  */
 const rituals = createRituals(scene);
-/*
- * The consecutive volley's circles. They snap open beside the caster's ritual
- * anchor the moment the word "consecutive" is spoken, track him through the
- * wind-up with their beams aimed at the centre dot, and anchor to the world
- * when the spell fires — `volleyfx.js` owns all three beats.
- */
-const volleyFx = createVolleyFx(scene);
 const shield = createShield(camera);
 const wand = createWand(camera);
 
@@ -1213,17 +1203,15 @@ function abilityAnalysis(spell, text) {
 /*
  * The consecutive volley.
  *
- * The word "consecutive" in a chant opens two more magic circles — but not
- * here. They snapped open beside the caster's ritual anchor the moment the word
- * was spoken (see `volleyFx.open` in `beginCast`), stood at his side through
- * the whole wind-up aimed at the centre dot, and are anchored to the world by
- * this call when the spell fires. Each circle then throws three times over the
- * next five seconds at irregular intervals; the main cast has already gone by
- * the time this runs, and what it leaves behind is the storm.
- *
- * Shots fire *from the circle's position* — the world anchors `lock()` hands
- * back — fanned around the aim as it stands at fire time, at the same per-shot
- * discount the echoes have always carried.
+ * The word "consecutive" opens two golden sigils on screen — but not here:
+ * they snapped in beside the hero circle the moment the word was spoken (see
+ * `magicCircle.openVolley` in `beginCast`) and stood at the caster's sides
+ * through the whole wind-up. This call starts the stream: the sigils live for
+ * the window, and every shot leaves *through* one of them — origin at the
+ * sigil, direction at the far point of the aim ray — so the bolts converge on
+ * the middle of the screen from both sides at half power, one after another
+ * for the whole five seconds. The main cast has already gone by the time this
+ * runs; what it leaves behind is the storm.
  *
  * @param {object} opts everything a shot needs, resolved at cast time
  */
@@ -1237,52 +1225,41 @@ function launchConsecutiveVolley({
   spellId = null,
   analysis = null,
   speed,
-  color = 0xd8c8ff,
-  accent = 0xffffff,
 }) {
   /*
-   * Anchor the circles that have been standing beside the caster and take back
-   * where they stand. With no wind-up to track through — a basic spell fires
-   * with no cast at all — `lock` opens them and anchors them in the same frame.
+   * The stream starts: the sigils that have been standing at the caster's
+   * sides since the word was spoken now live for the window and fold away on
+   * their own when it is up.
    */
-  const anchors = volleyFx.lock({
-    color,
-    accent,
-    position: player.position,
-    yaw: player.yaw,
-    life: CONSECUTIVE_WINDOW + 1.4,
-  });
+  magicCircle.volleyWindow(CONSECUTIVE_WINDOW + 1.1);
   const shots = consecutiveVolley();
 
   for (const shot of shots) {
-    /*
-     * Each shot remembers *its own* volley's circle, captured at lock time: a
-     * second consecutive cast during the first volley's window must not pull
-     * its shots onto the older rings, and the bolts leave where the circle
-     * actually stood, not wherever a registry happens to find one.
-     */
-    const circle = anchors.find((c) => c.side === shot.side);
-    if (!circle) continue;
     setTimeout(() => {
       // A mage who died, paused or left in the meantime does not keep firing.
       if (!state.started || state.paused) return;
       /*
-       * Fan out *around* the aim rather than replacing it, and keep the main
-       * shot's vertical plane: a flat horizontal direction would ignore where
-       * the mage is pointing, so a shot at a target on a slope would sail
-       * level off the circle.
+       * Out of the sigil, at the middle of the screen.
+       *
+       * The bolt's origin is the sigil's own place in front of the camera, and
+       * its direction is the far point of the aim ray — the middle of the
+       * screen, pitch included — so the stream converges on the crosshair from
+       * both sides instead of fanning out at an angle. Where the mage is
+       * looking at fire time is where the storm lands.
        */
-      const d = echoDirection(player.yaw, shot.side, 14);
-      const dir = new THREE.Vector3(d.x, 0, d.z);
-      dir.y = dir.length() * Math.tan(player.pitch || 0);
+      const origin = magicCircle.volleyMuzzle(shot.side);
+      const forward = camera.getWorldDirection(new THREE.Vector3());
+      const target = camera.position.clone().addScaledVector(forward, 60);
+      const dir = target.sub(origin).normalize();
+      magicCircle.volleyKick(shot.side);
       spells.cast({
         element,
         elements,
         delivery,
         power: power * CONSECUTIVE_POWER,
         damage: Math.round(damage * CONSECUTIVE_POWER),
-        origin: new THREE.Vector3(circle.x, circle.y + 0.9, circle.z),
-        direction: dir.normalize(),
+        origin,
+        direction: dir,
         speed,
         title: `${title} · echo`,
         spellId,
@@ -1295,15 +1272,15 @@ function launchConsecutiveVolley({
          */
         ownerId: net.getState().you || null,
       });
-      magicCircle.burst(0.4);
+      magicCircle.burst(0.3);
       audio.cast(element, 0.55);
       wand.kick(0.3);
-      player.shakeCamera(0.07);
+      player.shakeCamera(0.05);
     }, shot.delay * 1000);
   }
 
   hud.toast(
-    `Consecutive · 2 circles × ${CONSECUTIVE_SHOTS} shots at ${Math.round(CONSECUTIVE_POWER * 100)}%`,
+    `Consecutive · golden sigils · ${shots.length} bolts at ${Math.round(CONSECUTIVE_POWER * 100)}%`,
     element,
     2200,
   );
@@ -1329,10 +1306,6 @@ function stepCast(dt) {
    */
   const feet = player.position || player.getPosition?.();
   if (feet) rituals.step(dt, k, feet);
-  // The consecutive circles opened when the word was spoken: they keep pace
-  // beside the caster, beams resting on the centre dot, until the payload
-  // anchors them to the world.
-  if (feet) volleyFx.stepTracking(dt, feet, player.yaw);
 
   /*
    * Sprinting breaks the cast; walking does not.
@@ -1385,8 +1358,8 @@ function breakCast(reason) {
   magicCircle.setCastPose?.(null);
   // A broken ritual is dropped, not flared: a break must not look like a win.
   rituals.abort();
-  // The consecutive circles were a promise; a broken cast withdraws it.
-  volleyFx.abortTracking();
+  // The consecutive sigils were a promise; a broken cast withdraws them.
+  magicCircle.closeVolley();
   hud.setCastProgress?.(null);
   audio.deny();
   hud.toast(reason, 'warn', 1400);
@@ -1505,19 +1478,13 @@ function beginCast(analysis, payload, { consecutive = false } = {}) {
   });
 
   /*
-   * The word "consecutive" was part of this chant: the two volley circles snap
-   * open *now*, right beside this anchor — the first circle at the caster's
-   * feet — each aimed at the centre dot by its beam of aim. They stay there
-   * through the whole wind-up; the payload anchors them when the spell fires,
-   * and a broken cast withdraws them.
+   * The word "consecutive" was part of this chant: two golden sigils snap open
+   * on screen *now*, right beside the hero circle, and stay there through the
+   * whole wind-up. The payload starts their stream when the spell fires; a
+   * broken cast, a death or a menu withdraws them.
    */
   if (consecutive) {
-    volleyFx.open({
-      color: state.cast.rituals.color,
-      accent: state.cast.rituals.accent,
-      position: feet,
-      yaw: player.yaw,
-    });
+    magicCircle.openVolley();
   }
 
   hud.setCastProgress?.(0, 'gathering', analysis?.title || 'Spell');
@@ -2004,8 +1971,8 @@ function returnToMenu() {
   net.disconnect();
   arenaUi?.close();
   if (hud.typing) endChant();
-  // No volley circles left standing over the menu — tracking or locked.
-  volleyFx.disposeAll();
+  // No volley sigils left burning over the menu.
+  magicCircle.closeVolley();
   state.started = false;
   state.paused = false;
   state.arenaDead = false;
@@ -2044,8 +2011,8 @@ function markArenaDeath() {
   if (state.arenaDead) return;
   state.arenaDead = true;
   state.paused = true;
-  // A felled mage does not keep the volley's circles standing at his feet.
-  volleyFx.abortTracking();
+  // A felled mage does not keep the volley's sigils burning at his side.
+  magicCircle.closeVolley();
   hud.showMenu(false);
   hud.toast('You are down. Respawn is on its way\u2026', 'warn', 2600);
   setTimeout(reviveSelf, 3200);
@@ -2341,8 +2308,6 @@ function fireHeldSpell() {
       title: analysis.title,
       analysis,
       speed: element === 'earth' ? 27 : element === 'air' ? 40 : 33,
-      color: info.color,
-      accent: info.accent,
     });
   }
 
@@ -2853,7 +2818,7 @@ function castBasic(spell, { quiet = false, strength = null, consecutive = false 
    */
   /*
    * Consecutive from the basic path: the same volley the chant path opens,
-   * sharing `consecutiveVolley` and `echoDirection` so a cheap spell and an
+   * sharing `consecutiveVolley` so a cheap spell and an
    * expensive one storm identically apart from their power.
    */
   if (plan) {
@@ -2867,8 +2832,6 @@ function castBasic(spell, { quiet = false, strength = null, consecutive = false 
       spellId: spell.id,
       analysis,
       speed: spell.speed,
-      color: info.color,
-      accent: info.accent,
     });
   }
 
@@ -4131,8 +4094,6 @@ function animate() {
   // A cast in progress builds, may be broken, and finally fires.
   stepCast(dt);
   rituals.update(dt);
-  // Locked volley circles live out their life; expired ones fold away.
-  volleyFx.update(dt);
 
   // Cooldowns
   if (state.castCooldown > 0) state.castCooldown -= dt;

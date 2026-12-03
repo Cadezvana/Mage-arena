@@ -8,6 +8,7 @@
  */
 import * as THREE from 'three';
 import { ELEMENT_INFO } from './magic.js';
+import { CONSECUTIVE_GLOW } from './consecutive.js';
 
 const RUNES = 'ᚠᚢᚦᚨᚱᚲᚷᚹᚺᚾᛁᛃᛈᛉᛊᛏᛒᛖᛗᛚᛜᛞᛟ';
 
@@ -568,6 +569,74 @@ export function createMagicCircle(camera) {
     glyphs.push(sprite);
   }
 
+  /*
+   * ======================= CONSECUTIVE SIDE SIGILS =========================
+   *
+   * When the chant says "consecutive", two smaller versions of this circle snap
+   * open on screen — one to each side of the hero circle — and stay there for
+   * the length of the volley, streaming half-power bolts at the middle of the
+   * screen. They are built once, at rest and invisible, because the rune discs
+   * bake canvas textures and that is not something to do mid-fight.
+   *
+   * They are gold whatever the chant named: `CONSECUTIVE_GLOW` is the word's
+   * own identity, and their materials are separate from the hero's so
+   * `setAnalysis` recolouring the main circle never touches them.
+   */
+  function makeSideCircle(side) {
+    const g = new THREE.Group();
+    g.position.set(side * 0.95, 0, 0.012);
+    g.visible = false;
+
+    // The small hero: a dense rune disc, turning.
+    const outerMat = glyphMat({
+      map: runeDiscTexture('#ffffff', { runeCount: 18 }),
+      color: new THREE.Color(CONSECUTIVE_GLOW.color),
+      opacity: 0,
+    });
+    const outer = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5), outerMat);
+    g.add(outer);
+
+    // An inner sigil, counter-turning, in the warm white.
+    const innerMat = glyphMat({
+      map: runeDiscTexture('#ffffff', { runeCount: 10, inner: true }),
+      color: new THREE.Color(CONSECUTIVE_GLOW.accent),
+      opacity: 0,
+    });
+    const inner = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.3), innerMat);
+    inner.position.z = 0.004;
+    inner.rotation.z = Math.PI;
+    g.add(inner);
+
+    // A crisp rim of light around the ink.
+    const rimMat = addMat({ color: new THREE.Color(CONSECUTIVE_GLOW.color), opacity: 0 });
+    const rim = new THREE.Mesh(new THREE.RingGeometry(0.243, 0.257, 48), rimMat);
+    rim.position.z = 0.006;
+    g.add(rim);
+
+    // The core bloom — what a shot leaves through.
+    const coreMat = addMat({
+      map: glowTex,
+      color: new THREE.Color(CONSECUTIVE_GLOW.accent),
+      opacity: 0,
+    });
+    const core = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.42), coreMat);
+    core.position.z = 0.008;
+    g.add(core);
+
+    group.add(g);
+    return { side, g, outer, inner, outerMat, innerMat, rimMat, coreMat, kick: 0 };
+  }
+
+  const sideCircles = [makeSideCircle(-1), makeSideCircle(1)];
+  /** Are the sigils open (fading in / streaming)? */
+  let volleyOpen = false;
+  /** Eased 0..1 presence, so they snap in and fold away smoothly. */
+  let volleyFade = 0;
+  /** Seconds of volley left once the stream starts; -1 = open, stay. */
+  let volleyWindowLeft = -1;
+  /** The sigils' own clock, so their breath never syncs with the hero's. */
+  let volleyTime = 0;
+
   // ------------------------------------------------------------------ state
   let t = 0;
   let visibleAmount = 0; // 0..1 fade in/out
@@ -839,6 +908,45 @@ export function createMagicCircle(camera) {
     });
 
     /*
+     * The consecutive sigils: their own clock, their own fade, their own
+     * breath. They live and die independently of the hero circle — the hero
+     * flares and fades on every release, while the sigils stand at their sides
+     * for the whole volley, and each shot leaves through a kick of gold.
+     */
+    if (volleyOpen || volleyFade > 0.001) {
+      volleyTime += dt;
+      if (volleyOpen && volleyWindowLeft > 0) {
+        volleyWindowLeft -= dt;
+        if (volleyWindowLeft <= 0) volleyOpen = false;
+      }
+      volleyFade = approach(volleyFade, volleyOpen ? 1 : 0, 11);
+      if (!volleyOpen && volleyFade < 0.004) {
+        volleyFade = 0;
+        for (const sc of sideCircles) {
+          sc.g.visible = false;
+          sc.outerMat.opacity = 0;
+          sc.innerMat.opacity = 0;
+          sc.rimMat.opacity = 0;
+          sc.coreMat.opacity = 0;
+        }
+      } else {
+        for (const sc of sideCircles) {
+          sc.g.visible = true;
+          sc.kick = Math.max(0, sc.kick - dt * 3.4);
+          const dirn = sc.side < 0 ? 1 : -1;
+          const pulse = 0.72 + 0.28 * Math.sin(volleyTime * 3.2 + (sc.side < 0 ? 0 : Math.PI));
+          sc.g.scale.setScalar(1 + Math.sin(volleyTime * 2.1 + sc.side) * 0.04 + sc.kick * 0.17);
+          sc.outer.rotation.z += dt * 0.9 * dirn;
+          sc.inner.rotation.z -= dt * 1.5 * dirn;
+          sc.outerMat.opacity = (0.8 * pulse + sc.kick * 0.2) * volleyFade;
+          sc.innerMat.opacity = (0.65 * pulse + sc.kick * 0.35) * volleyFade;
+          sc.rimMat.opacity = (0.45 + 0.3 * pulse + sc.kick * 0.5) * volleyFade;
+          sc.coreMat.opacity = (0.28 + 0.22 * pulse + sc.kick * 0.7) * volleyFade;
+        }
+      }
+    }
+
+    /*
      * The cast pose, applied last so it wins over the resting animation.
      *
      * A cast is the circle doing something a resting circle never does: closing
@@ -879,12 +987,58 @@ export function createMagicCircle(camera) {
    */
   let castPoseState = null;
 
+  /*
+   * The consecutive sigils' public face.
+   *
+   * `openVolley` snaps them in beside the hero circle the moment the word is
+   * spoken; `volleyWindow(seconds)` is called when the spell fires, so they
+   * stream for the length of the volley and fold away on their own;
+   * `closeVolley` withdraws them at once (a broken cast, a death, a menu).
+   * `volleyMuzzle(side)` is where a bolt leaves from — the sigil's own place
+   * in the world, which is why the shots fly *out of the picture* rather than
+   * out of the mage's hand.
+   */
+  function openVolley() {
+    volleyOpen = true;
+    volleyWindowLeft = -1;
+    for (const sc of sideCircles) sc.kick = 0;
+  }
+
+  function closeVolley() {
+    volleyOpen = false;
+    volleyWindowLeft = -1;
+  }
+
+  function volleyWindow(seconds) {
+    volleyOpen = true;
+    volleyWindowLeft = Math.max(0.2, Number(seconds) || 0);
+  }
+
+  function volleyKick(side) {
+    const sc = sideCircles.find((c) => c.side === side) || sideCircles[0];
+    sc.kick = 1;
+  }
+
+  const _muzzle = new THREE.Vector3();
+  function volleyMuzzle(side) {
+    const sc = sideCircles.find((c) => c.side === side) || sideCircles[0];
+    sc.g.updateWorldMatrix(true, false);
+    _muzzle.set(0, 0, 0.06);
+    sc.g.localToWorld(_muzzle);
+    return _muzzle.clone();
+  }
+
   // Always billboarded: keep it in front of the camera.
   const api = {
     group,
     update,
     setAnalysis,
     burst,
+    openVolley,
+    closeVolley,
+    volleyWindow,
+    volleyKick,
+    volleyMuzzle,
 
     /**
      * Shape the circle for a cast that is building.
