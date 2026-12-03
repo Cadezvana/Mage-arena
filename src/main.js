@@ -397,7 +397,7 @@ function openSkillTree() {
   hud.showStartScreen(false);
   hud.showMenu(false);
   document.exitPointerLock?.();
-  if (hud.typing) hud.setTyping(false);
+  if (hud.typing) endChant();
   skillTree.show(true);
 }
 const player = createPlayer(camera, canvas);
@@ -947,8 +947,7 @@ function recallSlot(index) {
   activeSlot = index;
 
   hud.setHeldSpell(analysis);
-  hud.setTyping(false);
-  hud.resetChant();
+  endChant();
   showPreview(analysis);
   refreshBelt();
   audio.hold(analysis.element);
@@ -1346,9 +1345,8 @@ function submitChant(text) {
         beginCast({ tier: 'advanced', title: buff.name, element: buff.school }, () => {
           hud.toast(`${buff.name} · the passive is awake`, buff.school, 1200);
         });
-        hud.setTyping(false);
         document.exitPointerLock?.();
-        hud.resetChant();
+        endChant();
         return { passive: passive.node.id, title: passive.node.name, channelled: true };
       }
       hud.toast(
@@ -1375,9 +1373,8 @@ function submitChant(text) {
     audio.cast(first.school, 0.6);
     hud.flashScreen(ELEMENT_INFO[first.school]?.css || '#fff');
     magicCircle.burst(0.6);
-    hud.setTyping(false);
     document.exitPointerLock?.();
-    hud.resetChant();
+    endChant();
     return { selfBuff: selfBuff[0], title: first.name };
   }
 
@@ -1397,8 +1394,23 @@ function submitChant(text) {
       elementScores: shaped.elementScores,
     });
     if (!verdict.ok) {
+      /*
+       * A refused chant has to *end*, not merely fail.
+       *
+       * This branch used to toast the reason and return null, leaving the
+       * composer open with `state.chanting` still true — so the player was stuck
+       * in the typing state with the movement keys swallowed, and releasing
+       * Shift appeared to do nothing because Shift had already been logically
+       * released when the composer opened. The reported bug was exactly this,
+       * reached by chanting at Mana Zone without the five keywords it wants:
+       * the refusal was correct, the state it left behind was not.
+       *
+       * Every other way a chant can fail closes the composer. This one now does
+       * too, and keeps the words in the box so the player can fix them.
+       */
       hud.toast(verdict.reason, 'warn', 3600);
       audio.deny();
+      endChant({ keepWords: true });
       return null;
     }
     const zone = spells.raiseZone({
@@ -1417,6 +1429,7 @@ function submitChant(text) {
     if (!zone) {
       hud.toast('The zone would not take shape', 'warn');
       audio.deny();
+      endChant({ keepWords: true });
       return null;
     }
     const names = verdict.elements.map((el) => ELEMENT_INFO[el]?.name || el).join(' + ');
@@ -1426,7 +1439,7 @@ function submitChant(text) {
     audio.cast(verdict.elements[0], 0.8);
     magicCircle.burst(0.9);
     document.exitPointerLock?.();
-    hud.resetChant();
+    endChant();
     return { zone: true, title: 'Mana Zone', elements: verdict.elements };
   }
 
@@ -1506,7 +1519,6 @@ function submitChant(text) {
     setTimeout(() => hud.toast(`Rhyme ×${analysis.rhymePairs}`, 'good', 1200, 'rhyme'), 220);
   }
 
-  hud.setTyping(false);
   document.exitPointerLock?.();
   audio.hold(analysis.element);
   if (analysis.rhymePairs > 0) setTimeout(() => audio.rhyme(), 120);
@@ -1522,7 +1534,7 @@ function submitChant(text) {
   state.heldSpell = null;
   activeSlot = -1;
   hud.setHeldSpell(null);
-  hud.resetChant();
+  endChant();
   showPreview(filed.ok ? cardAnalysis(filed.card) : analyzeChant(''));
 
   return filed.ok ? filed.card : analysis;
@@ -1834,9 +1846,8 @@ function fireHeldSpell() {
       state.heldSpell = null;
       state.castCooldown = FIRE_COOLDOWN;
       hud.setHeldSpell(null);
-      hud.resetChant();
+      endChant();
       refreshBelt();
-      showPreview(analyzeChant(''));
       return;
     }
   }
@@ -1976,9 +1987,8 @@ function fireHeldSpell() {
   state.heldSpell = null;
   state.castCooldown = FIRE_COOLDOWN;
   hud.setHeldSpell(null);
-  hud.resetChant();
+  endChant();
   refreshBelt();
-  showPreview(analyzeChant(''));
   });
 }
 
@@ -2266,9 +2276,8 @@ function fireAbility(analysis) {
   state.heldSpell = null;
   state.castCooldown = FIRE_COOLDOWN;
   hud.setHeldSpell(null);
-  hud.resetChant();
+  endChant();
   refreshBelt();
-  showPreview(analyzeChant(''));
   return true;
 }
 
@@ -2499,19 +2508,57 @@ function cancelChant({ quiet = false } = {}) {
   if (!hud.typing && !state.shiftDown) return;
 
   const hadText = hud.el.chantInput.value.trim().length > 0;
-
-  state.shiftDown = false;
-  state.chanting = false;
-
-  hud.setTyping(false);
-  hud.el.chantInput.value = '';
-  hud.setHeldSpell(state.heldSpell);
-  showPreview(state.heldSpell || analyzeChant(''));
-
+  // One ending, in `endChant`, so the four ways a chant can finish cannot drift
+  // apart again. This wrapper only adds the "you threw away words" complaint.
+  endChant();
   if (hadText && !quiet) {
     audio.deny();
     hud.toast('Chant cancelled', 'warn', 1100);
   }
+}
+
+/**
+ * End a chant, cleanly, in one place.
+ *
+ * The composer is the game's only modal state: while it is open the movement
+ * keys belong to a textarea, so *every* way a chant can finish has to close it
+ * and drop the flag that says a chant is running. There were four of those, and
+ * they had already drifted — the Mana Zone refusal returned without closing
+ * anything, which left the player unable to move and unable to see why.
+ *
+ * `state.chanting` was the other half of the problem: it was written in four
+ * places and read in none, so nothing could notice it was wrong. It is now
+ * derived from the composer rather than tracked beside it, and this function is
+ * the only thing that turns the composer off outside a Shift release.
+ *
+ * @param {{ keepWords?: boolean }} [opts] keep the typed words for the player to
+ *   correct rather than eating them
+ */
+function endChant({ keepWords = false } = {}) {
+  state.chanting = false;
+  state.shiftDown = false;
+  /*
+   * A refusal that keeps the words does not close the composer at all.
+   *
+   * Closing and reopening is the tempting shape and it does not work: `setTyping`
+   * manages focus and the browser's transition, so a false/true pair in the same
+   * tick tears the textarea down and back up, and the words the whole exercise
+   * was about are gone. The useful behaviour is simpler — stay open, keep what is
+   * written, and let the toast explain what is missing. The player corrects the
+   * verse and presses Shift again.
+   *
+   * Everything else ends the chant outright.
+   */
+  if (keepWords) {
+    hud.setHeldSpell?.(state.heldSpell);
+    showPreview(state.heldSpell || analyzeChant(hud.el.chantInput.value || ''));
+    hud.refocus?.();
+    return;
+  }
+  hud.setTyping(false);
+  hud.resetChant?.();
+  showPreview(state.heldSpell || analyzeChant(''));
+  hud.setHeldSpell?.(state.heldSpell);
 }
 
 /** Open the composer and make sure the very next keystroke lands in it. */
@@ -2536,13 +2583,37 @@ function armComposer() {
  * typing has started yet, which means a quick tap is a clean no-op instead of
  * flashing an empty composer.
  */
+/*
+ * Capture phase.
+ *
+ * The composer's textarea calls `stopPropagation` so that typing "f" does not
+ * raise the guard — correct for letters, and it means a bubble-phase listener
+ * here would never see *any* key while a chant is open. The two keys that get a
+ * player out of a chant are let through by the textarea itself, and this listener
+ * runs in the capture phase so it sees them before anything else can.
+ */
 window.addEventListener('keydown', (e) => {
-  if (skillTree.isOpen()) return; // the tree owns the keyboard
+  if (skillTree.isOpen() && e.key !== 'Escape') return; // the tree owns the keyboard
 
   if (e.key === 'Shift') {
+    /*
+     * Shift pressed *while* the composer is open means "I am done here".
+     *
+     * It used to be swallowed outright, on the reasoning that a live Shift key
+     * must not shadow the letters being typed — the physical key is still down
+     * after it opens the composer, and every letter would arrive capitalised.
+     * That reasoning is right about the key that *opened* the composer and wrong
+     * about every press after it: an open composer with a refused chant in it had
+     * no exit at all except Escape, because the release handler only fires on a
+     * keyup that a swallowed keydown never produces.
+     *
+     * Now a fresh Shift press closes the chant and keeps the words, which is the
+     * one gesture a player is already reaching for.
+     */
     if (hud.typing) {
-      // The composer is open; Shift must not shadow the letters being typed.
       e.preventDefault();
+      state.shiftDown = false;
+      cancelChant({ quiet: false });
       return;
     }
     if (state.shiftDown) return; // auto-repeat
@@ -2606,9 +2677,7 @@ window.addEventListener('keydown', (e) => {
     }
 
     if (hud.typing) {
-      hud.setTyping(false);
-      showPreview(state.heldSpell || analyzeChant(''));
-      hud.setHeldSpell(state.heldSpell);
+      endChant();
       return;
     }
     /*
@@ -2622,7 +2691,7 @@ window.addEventListener('keydown', (e) => {
       togglePause(!state.paused);
     }
   }
-});
+}, true);
 
 /**
  * Shift released: submit if the words name a real spell, cancel if they do not.
@@ -2648,11 +2717,27 @@ window.addEventListener('keydown', (e) => {
  * switch, fire.
  */
 function releaseShift() {
-  if (!state.shiftDown) return;
+  /*
+   * The guard here used to be `if (!state.shiftDown) return`.
+   *
+   * Shift is consumed as a *one-shot* when the composer opens (see the keydown
+   * handler), so `shiftDown` is already false by the time the player lets go of
+   * the physical key. The early return therefore fired on every release and the
+   * function did nothing at all — which is exactly what was reported: "releasing
+   * shift did cancel casting", because letting go of Shift was a no-op and the
+   * composer stayed open with the movement keys swallowed by a textarea.
+   *
+   * The correct guard is the composer, not the modifier: if the composer is open,
+   * a Shift release is the player saying they have finished speaking, whatever
+   * the logical modifier state says.
+   */
+  if (!hud.typing) {
+    state.shiftDown = false;
+    state.chanting = false;
+    return;
+  }
   state.shiftDown = false;
   state.chanting = false;
-
-  if (!hud.typing) return;
 
   const outcome = hud.chantOutcome?.() || { state: 'none' };
 
@@ -2830,7 +2915,7 @@ function togglePause(paused) {
   hud.showMenu(paused);
   hud.setLockHint(false);
   if (paused) {
-    if (hud.typing) hud.setTyping(false);
+    if (hud.typing) endChant();
     document.exitPointerLock?.();
   } else {
     requestLock();

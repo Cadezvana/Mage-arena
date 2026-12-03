@@ -1920,6 +1920,61 @@ test('a typo in a short name still reaches the spell', () => {
   assert.equal(namedSpellIn('heavens gaze', spells), null);
 });
 
+test('an apostrophe in a spell name is elided, not a word of its own', () => {
+  /*
+   * The reported failure: typing "HEAVANS GATE" produced a *different spell*.
+   *
+   * The cause was the apostrophe. "Heaven's Gate" kept its literal `'` through
+   * normalisation, so its word list was ["heaven's", "gate"] — one word that
+   * nobody types. Every plausible spelling was then two edits away from it
+   * ("heavens" is a deletion, "heavans" is a deletion *and* a substitution), the
+   * name scored zero, and the chant fell through to whatever else matched.
+   *
+   * Eliding the apostrophe gives ["heavens", "gate"], which is the name as it is
+   * spoken and the name as it is typed.
+   */
+  const spells = [
+    { id: 'gate', name: "Heaven's Gate", element: 'light', tier: 'ultimate' },
+    { id: 'host', name: 'Heavenly Host', element: 'light', tier: 'advanced' },
+    { id: 'obl', name: 'Oblivion', element: 'dark', tier: 'ultimate' },
+  ];
+  const want = (text, id) => {
+    const found = namedSpellIn(text, spells);
+    assert.equal(found && found.spell.id, id, `"${text}" should reach ${id}, got ${found && found.spell.id}`);
+  };
+  want("heaven's gate", 'gate');
+  want('heavens gate', 'gate');
+  want('heavans gate', 'gate');
+  want('HEAVANS GATE', 'gate');
+  want('heavens gaet', 'gate');
+  // And the near neighbour is not stolen: its own name still wins.
+  want('heavenly host', 'host');
+  want('oblivion', 'obl');
+});
+
+test('a vowel slip is forgiven even when it changes the word’s length', () => {
+  /*
+   * "heavans" for "heavens" is one vowel put in place of another *and* an extra
+   * letter, because the two spellings disagree about whether the second syllable
+   * has one vowel or two. By edit distance that is two mistakes and no rule here
+   * forgave it; by ear it is one word spelled the way it sounded.
+   *
+   * The rule stays bounded — a single slip, between vowels that are adjacent in
+   * the alphabet, or one vowel too many. A changed consonant is never a slip.
+   */
+  const spells = [
+    { id: 'gate', name: "Heaven's Gate", element: 'light', tier: 'ultimate' },
+    { id: 'sanct', name: 'Sanctuary', element: 'light', tier: 'advanced' },
+    { id: 'mire', name: 'Mire', element: 'water', tier: 'basic' },
+    { id: 'fire', name: 'Fireball', element: 'fire', tier: 'basic' },
+  ];
+  assert.equal(namedSpellIn('heavans gate', spells).spell.id, 'gate');
+  assert.equal(namedSpellIn('sancturay', spells).spell.id, 'sanct');
+  // Consonants still decide which word it is.
+  assert.equal(namedSpellIn('mire', spells).spell.id, 'mire');
+  assert.equal(namedSpellIn('gaze', spells), null);
+});
+
 test('a fuzzy match never invents a word the player did not nearly say', () => {
   /*
    * The regression the transposition rule could have caused: "fire" and "mire"

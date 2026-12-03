@@ -1117,10 +1117,31 @@ export function createHud() {
         refresh();
       }, 0);
     }
+    /*
+     * Modifier keys are *not* swallowed.
+     *
+     * The composer stops propagation so that typing "f" opens no guard and "1"
+     * recalls no slot — right for letters, and wrong for exactly the keys a
+     * player reaches for when they want out. Swallowing Shift here meant a refused
+     * chant had no exit that a player would ever find: pressing Shift again did
+     * nothing, and letting go of it did nothing either, because the release only
+     * fires for a keydown that was not swallowed. The game was left in a modal
+     * typing state with no way back except Escape — which is what "it kept me in
+     * the chanting phase" was.
+     *
+     * Shift and Escape are let through in the capture phase below, so the main
+     * handler sees them whether focus is in the textarea or not.
+     */
+    if (e.key === 'Shift' || e.key === 'Escape' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+      return;
+    }
     e.stopPropagation();
   });
 
   el.chantInput.addEventListener('keyup', (e) => {
+    // Same exception as keydown: a Shift release has to reach the game, because
+    // that release is what ends a chant.
+    if (e.key === 'Shift' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') return;
     e.stopPropagation();
   });
 

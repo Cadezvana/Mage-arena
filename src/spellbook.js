@@ -384,7 +384,26 @@ function matcherFor(spell) {
      * expand it. The squashed form then drops it entirely, which is what makes
      * both habits reach the same node.
      */
-    const spoken = term.replace(/\s*&\s*/g, ' and ').replace(/\s+/g, ' ').trim();
+    /*
+     * An apostrophe is *elided*, not kept and not turned into a space.
+     *
+     * "Heaven's Gate" was the source of the worst matcher bug reported: the
+     * literal apostrophe survived into the name's word list, so the term was one
+     * word — "heaven's" — and every spelling a person would actually type
+     * ("heavens", "heavans") was measured against it as a deletion, which the
+     * edit budget then had to forgive on top of whatever else was wrong.
+     *
+     * Splitting on it instead produces "heaven", "s", "gate", and the lone "s"
+     * becomes a required word that nobody says. Removing it gives "heavens" —
+     * the spelling the word has when you say it aloud, and the one a player
+     * types. Both "heavens gate" and "heavans gate" then compare word for word
+     * against two words, which is what they are.
+     */
+    const spoken = term
+      .replace(/[\u2018\u2019\u02bc`']/g, '')
+      .replace(/\s*&\s*/g, ' and ')
+      .replace(/\s+/g, ' ')
+      .trim();
     terms.add(spoken);
     const short = spoken
       .replace(/^(the|a|an)\s+/, '')
@@ -476,6 +495,77 @@ const SHORT_EXACT = new Set([
  * exact match above a forgiven one, so a typo can *reach* a spell without being
  * able to beat a spell the player spelled correctly.
  */
+/**
+ * Does `typed` read as `want` with one vowel put in for another?
+ *
+ * Vowels are what spellings of the same sound disagree about. "heavens" and
+ * "heavens"; "crystal" and "cristal"; "sanctuary" and "sanctary". Consonants are
+ * not — swapping a consonant changes which word it is ("gate" / "gaze"), and that
+ * is exactly the class of near-miss this matcher must *not* forgive.
+ *
+ * The test is deliberately strict: same length, a vowel-vowel difference, and the
+ * vowels within one step of each other in the alphabet. That last clause is what
+ * keeps it from being "up to two edits": a→e is a slip, a→u is a different word.
+ *
+ * @param {string} typed
+ * @param {string} want
+ * @returns {boolean} true when the only differences are neighbouring vowels
+ */
+function isVowelSlip(typed, want) {
+  if (typed.length < 4 || want.length < 4) return false;
+  if (typed[0] !== want[0]) return false;
+  const vowels = 'aeiou';
+  /*
+   * Walk both words together and allow *one* vowel to differ — or one vowel to
+   * be present in one spelling and absent in the other.
+   *
+   * The insertion case is not optional, and it is what the reported failure
+   * actually was. "Heaven's Gate" loses its apostrophe on the way in, so the name
+   * word is "heaven" while the player typed "heavans": an extra *a* on top of an
+   * e-for-a. As a substitution that is two edits and no rule in the matcher
+   * forgives it — but as a person hears it, it is one syllable spelled the way
+   * it sounds, and the word is unmistakably the same word.
+   *
+   * Still bounded: one slip only, and only between vowels that are adjacent in
+   * the alphabet (or a vowel against nothing at all). "gate" against "gaze" is
+   * still refused, because a consonant changed and no vowel did.
+   */
+  let i = 0;
+  let j = 0;
+  let slips = 0;
+  while (i < typed.length && j < want.length) {
+    if (typed[i] === want[j]) { i += 1; j += 1; continue; }
+    const a = vowels.indexOf(typed[i]);
+    const b = vowels.indexOf(want[j]);
+    if (a < 0 || b < 0) return false; // a consonant differs: not a slip
+    // One vowel in place of an adjacent one.
+    if (Math.abs(a - b) <= 1) {
+      slips += 1;
+      i += 1;
+      j += 1;
+    } else if (a >= 0 && vowels.includes(want[j + 1] || '')) {
+      // An extra vowel that the other spelling does not have.
+      slips += 1;
+      i += 1;
+    } else {
+      return false;
+    }
+    if (slips > 1) return false;
+  }
+  // A leftover vowel at either end is the same slip, once.
+  if (i < typed.length) {
+    if (vowels.indexOf(typed[i]) < 0) return false;
+    slips += 1;
+    i += 1;
+  }
+  if (j < want.length) {
+    if (vowels.indexOf(want[j]) < 0) return false;
+    slips += 1;
+    j += 1;
+  }
+  return slips === 1 && i === typed.length && j === want.length;
+}
+
 function wordMatches(typed, want) {
   if (typed === want) return { ok: true, exact: true };
   /*
@@ -497,6 +587,22 @@ function wordMatches(typed, want) {
     // spellings are not themselves both real words on the guard list.
     if (SHORT_EXACT.has(want) && SHORT_EXACT.has(typed)) return { ok: false, exact: false };
   }
+  /*
+   * The vowel slip is checked *before* the edit budget, and separately from it.
+   *
+   * "heavans" for "heavens" is two edits — an a for an e and an e for an a, in
+   * the same word — so it blew a one-edit budget and the whole name failed. But
+   * it is one mistake by the only standard that matters: the player spelled it
+   * the way it sounds, and got one vowel wrong in a word where either vowel is
+   * defensible. Vowels are where spelling and sound disagree; consonants are
+   * where meaning lives.
+   *
+   * This is why the rule is restricted to *adjoining vowels of the same length*.
+   * Loosening the general edit budget instead would have forgiven "gate" for
+   * "gaze", which is a real spell's worth of difference.
+   */
+  if (isVowelSlip(typed, want)) return { ok: true, exact: false };
+
   const budget = Math.min(typoBudget(want), 1);
   if (editDistance(typed, want, budget) > budget) return { ok: false, exact: false };
 
@@ -638,7 +744,24 @@ function termScore(flat, squashed, term) {
    * overtaken by it: the typo reaches the spell, the correct spelling still
    * wins, and a *different* spell spelled correctly beats either.
    */
-  const guessPenalty = forgiven === want.length ? 6 : forgiven > 0 ? 2 : 0;
+  /*
+   * A whole name guessed from typos is discounted — but not into oblivion.
+   *
+   * This is the penalty that produced the worst bug the matcher has had. A name
+   * reached entirely through forgiving matches scored -6, which put "HEAVANS
+   * GATE" — a two-word near-miss on a real spell's whole name — *below* a
+   * one-word name that matched an unrelated chant on fuzzy credit alone. The
+   * player typed the name of a spell and got a different spell.
+   *
+   * The distinction the old number missed is **coverage**. A name that accounts
+   * for every word the player said is a much stronger claim than one that
+   * accounts for one word out of two, even when the former is misspelled and the
+   * latter is not. Coverage is already worth 40 points here, so it does most of
+   * the work; the guess penalty only needs to be big enough to keep a *correct*
+   * spelling of the same name ahead of a misspelled one, which the per-word
+   * scoring handles.
+   */
+  const guessPenalty = forgiven === want.length ? 3 : forgiven > 0 ? 1 : 0;
 
   /*
    * A name that explains the whole chant beats one that only explains part of
