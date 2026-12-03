@@ -24,6 +24,17 @@ function noise2(x, y) {
 }
 
 export const ARENA_RADIUS = 30;
+
+/**
+ * The world's fog, as named constants.
+ *
+ * The shell scales these by the player's vision status every frame — Mana
+ * Overuse closes the fog in at half range — so the resting values live here
+ * once, next to the arena they describe, instead of as anonymous numbers
+ * buried in `createWorld`.
+ */
+export const FOG_NEAR = 130;
+export const FOG_FAR = 330;
 const WORLD_SIZE = 420;
 const WORLD_SEGMENTS = 200;
 
@@ -67,7 +78,7 @@ export function createWorld(scene) {
 
   // ------------------------------------------------------------------ sky
   scene.background = new THREE.Color(0x4fb8ff);
-  scene.fog = new THREE.Fog(0x9fd9ff, 130, 330);
+  scene.fog = new THREE.Fog(0x9fd9ff, FOG_NEAR, FOG_FAR);
 
   const skyGeo = new THREE.SphereGeometry(400, 32, 20);
   const skyMat = new THREE.ShaderMaterial({

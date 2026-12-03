@@ -504,6 +504,9 @@ export function createMultiplayer({
             yaw: +pose.yaw.toFixed(3),
             anim: pose.anim || 'idle',
             hp: Math.round(pose.hp ?? STARTING_HP),
+            // The Mana Overuse strain, declared while it runs: the server
+            // takes 20% more damage off us for as long as this is true.
+            overuse: pose.overuse === true,
           });
         }
       }

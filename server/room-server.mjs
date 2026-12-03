@@ -41,6 +41,7 @@ import {
   hitAllowed,
   sanitizeName,
   sanitizeState,
+  OVERUSE_DAMAGE_TAKEN,
 } from '../src/net/protocol.js';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
@@ -194,6 +195,10 @@ function makePlayer(ws, name) {
     x: 0, y: 0, z: 0,
     yaw: 0,
     anim: 'idle',
+    // The Mana Overuse strain, mirrored from the client's own pose stream.
+    // False until the client says otherwise; the client is the only thing
+    // that knows when its ten seconds are up.
+    overuse: false,
     hp: STARTING_HP,
     alive: true,
     lastHitAt: -Infinity,
@@ -426,6 +431,9 @@ wss.on('connection', (ws) => {
       player.z = state.z;
       player.yaw = state.yaw;
       player.anim = state.anim;
+      // The strain flag rides along with the pose: the client declares it,
+      // the server mirrors it, and the HIT handler pays for it.
+      player.overuse = state.overuse;
       player.lastStateAt = t;
       return;
     }
@@ -445,7 +453,18 @@ wss.on('connection', (ws) => {
       if (!player.alive) return;
       if (!hitAllowed(player.lastHitAt, t)) return;
 
-      const amount = Math.max(1, Math.min(400, Math.round(Number(msg.amount) || 18)));
+      const claimed = Math.max(1, Math.min(400, Math.round(Number(msg.amount) || 18)));
+      /*
+       * Mana Overuse: a mage who has cast past the safe line takes 20% more
+       * from everything for the ten seconds the strain lasts. The multiplier
+       * is applied *here* — health lives only on this server — so the
+       * victim's health and the DAMAGE message it receives always agree.
+       * The flag is the victim's own declaration in its pose stream, and
+       * trusting it is safe because it is strictly a cost to the sender.
+       */
+      const amount = target.overuse
+        ? Math.min(400, Math.round(claimed * OVERUSE_DAMAGE_TAKEN))
+        : claimed;
       player.lastHitAt = t;
       target.hp = Math.max(0, target.hp - amount);
 

@@ -58,6 +58,47 @@ export const ULTIMATE_COST = 99;
 export const CAST_SILENCE = 2;
 
 /**
+ * The hard requirement: a spell that costs more than this does not work at
+ * all. It is not a payment problem — the pool could be full and the spell
+ * still refuses — it is the rule itself: nothing in the kit may reach past
+ * 130 mana, and the caster is told exactly that.
+ */
+export const MANA_REQUIREMENT = 130;
+
+/**
+ * The floor of the overuse band. A spell costing between this and
+ * `MANA_REQUIREMENT` (both ends included) can be cast — at a price: the
+ * caster lands *Mana Overuse* for ten seconds. See `OVERUSE_DURATION`.
+ */
+export const MANA_OVERUSE_FLOOR = 100;
+
+/** How long the strain of one overuse cast lasts, in seconds. */
+export const OVERUSE_DURATION = 10;
+
+/**
+ * The mana gate, as one pure function.
+ *
+ *   cost > 130            → 'blocked'  — refused, "Mana requirement not met"
+ *   100 ≤ cost ≤ 130      → 'overuse'  — castable, lands the ten-second strain
+ *   anything else         → 'ok'
+ *
+ * The cost handed in is the *charged* figure — after passives, the Shock tax
+ * and the consecutive surcharge — because that is what the spell actually
+ * takes from the bar. A non-finite cost is not a spell anybody can cast, and
+ * it is treated as ordinary rather than refused here: the payment check
+ * downstream already turns it into a refusal.
+ *
+ * @param {number} cost
+ * @returns {'ok' | 'overuse' | 'blocked'}
+ */
+export function manaGateFor(cost) {
+  const c = Number(cost);
+  if (!Number.isFinite(c) || c < MANA_OVERUSE_FLOOR) return 'ok';
+  if (c > MANA_REQUIREMENT) return 'blocked';
+  return 'overuse';
+}
+
+/**
  * Seconds of *no* regeneration after an ultimate is cast, by how many schools
  * went into it.
  *

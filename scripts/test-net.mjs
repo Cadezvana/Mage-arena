@@ -94,6 +94,15 @@ test('an unknown animation is replaced, never passed to the renderer', () => {
   assert.equal(s.anim, 'idle');
 });
 
+test('the overuse flag survives sanitising, and only as a strict true', () => {
+  assert.equal(sanitizeState({ x: 0, z: 0, overuse: true }).overuse, true);
+  // The server trusts this flag as a *nerf* — anything ambiguous is false,
+  // so a buggy or lying client cannot buy itself an advantage or a free pass.
+  assert.equal(sanitizeState({ x: 0, z: 0, overuse: 'yes' }).overuse, false);
+  assert.equal(sanitizeState({ x: 0, z: 0, overuse: 1 }).overuse, false);
+  assert.equal(sanitizeState({ x: 0, z: 0 }).overuse, false);
+});
+
 test('a hit may only be claimed once per cooldown', () => {
   // The first hit from a player who has never hit anything is always allowed.
   assert.equal(hitAllowed(-Infinity, 100), true);

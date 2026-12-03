@@ -525,7 +525,15 @@ export function createHud() {
 
   // ------------------------------------------------------------------ vitals
     // 200 health, so a fight is a resource to manage rather than two hits.
-  let vitals = { health: MAX_HEALTH, maxHealth: MAX_HEALTH, mana: 100, maxMana: 100 };
+  /*
+   * The pool reaches 130, not 100, because the mana rule is a band, not a
+   * wall: anything over 130 is refused outright ("Mana requirement not
+   * met"), and anything between 100 and 130 is castable but lands the
+   * ten-second Mana Overuse strain. A band whose top cannot be paid for is
+   * not a band — the pool has to reach the top of it for the rule to mean
+   * anything.
+   */
+  let vitals = { health: MAX_HEALTH, maxHealth: MAX_HEALTH, mana: 130, maxMana: 130 };
   // Seconds since the last damage taken. Drives the out-of-combat regeneration,
   // which only starts after a quiet spell.
   let sinceHurt = Infinity;

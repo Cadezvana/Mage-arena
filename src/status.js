@@ -135,6 +135,30 @@ export const EFFECTS = {
     healingCut: 0.5,
     blurb: 'Wounds that will not close',
   },
+  /*
+   * Mana Overuse — not something a spell does to you, but something *you* do
+   * to yourself by casting past the safe line: a spell that costs between 100
+   * and 130 mana lands here for ten seconds. The strain is fourfold — the
+   * body slows (0.7× speed), the eyes dim (0.5× vision), the guard is spent
+   * (+20% damage taken, applied by the server, which owns health), and the
+   * well runs dry (0.5× mana regen). One stack, always: casting over the line
+   * twice in ten seconds is the same mistake, not a double one.
+   */
+  overuse: {
+    id: 'overuse',
+    name: 'Mana Overuse',
+    glyph: '💫',
+    school: 'arcane',
+    color: '#b98cff',
+    duration: 10,
+    tick: 0,
+    maxStacks: 1,
+    slow: 0.3,
+    vulnerability: 0.2,
+    regenCut: 0.5,
+    visionCut: 0.5,
+    blurb: 'Spent past the safe line',
+  },
 };
 
 export const EFFECT_IDS = Object.keys(EFFECTS);
@@ -427,6 +451,38 @@ export function createStatus(host = {}) {
       for (const id of Object.keys(active)) {
         const def = EFFECTS[id];
         if (def.healingCut) scale *= 1 - def.healingCut * active[id].stacks;
+      }
+      return Math.max(0.1, scale);
+    },
+
+    /**
+     * Multiplier on mana regeneration, 1 is full.
+     *
+     * The strain of an overuse cast: the well is open and running dry for
+     * the ten seconds the effect lives. Stacks would multiply down, to the
+     * same floor every other scale here keeps.
+     */
+    regenScale() {
+      let scale = 1;
+      for (const id of Object.keys(active)) {
+        const def = EFFECTS[id];
+        if (def.regenCut) scale *= 1 - def.regenCut * active[id].stacks;
+      }
+      return Math.max(0.1, scale);
+    },
+
+    /**
+     * Multiplier on vision range, 1 is full.
+     *
+     * Half-blind under overuse: the shell scales the world's fog by this, so
+     * the far ground and the far mages fade a half again sooner. Same floor,
+     * same stack rule as every other scale.
+     */
+    visionScale() {
+      let scale = 1;
+      for (const id of Object.keys(active)) {
+        const def = EFFECTS[id];
+        if (def.visionCut) scale *= 1 - def.visionCut * active[id].stacks;
       }
       return Math.max(0.1, scale);
     },

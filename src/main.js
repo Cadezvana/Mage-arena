@@ -12,7 +12,7 @@
  */
 import * as THREE from 'three';
 import './style.css';
-import { createWorld, groundHeight, ARENA_RADIUS } from './world.js';
+import { createWorld, groundHeight, ARENA_RADIUS, FOG_NEAR, FOG_FAR } from './world.js';
 import { createPostFX } from './postfx.js';
 import { createCover } from './cover.js';
 import { createTraining } from './training.js';
@@ -55,6 +55,8 @@ import {
   ultimateCosts,
   BASE_REGEN,
   CAST_SILENCE,
+  manaGateFor,
+  MANA_REQUIREMENT,
 } from './mana.js';
 import { checkChant, schoolsRequired, linesRequired } from './chant-rules.js';
 import {
@@ -641,6 +643,9 @@ const net = createMultiplayer({
       yaw: player.yaw,
       anim: state.arenaDead ? 'dead' : anim,
       hp: Math.round(hud.vitals.health),
+      // Declared while the strain runs: the server takes 20% more damage off
+      // this mage for as long as the flag is true. Strictly a cost to us.
+      overuse: playerStatus.has('overuse'),
     };
   },
   onCast: (msg) => {
@@ -694,6 +699,20 @@ const net = createMultiplayer({
     // Authoritative: the server says a spell reached us.
     if (!msg || !msg.amount) return;
     hud.vitals.damage(msg.amount);
+    /*
+     * The number you took, near the middle of your own sight — the server's
+     * authoritative figure, the overuse multiplier already in it. The world
+     * position is unused by the painter; the number is screen-pinned here.
+     */
+    hud.damageNumber(
+      null,
+      {
+        x: window.innerWidth / 2 + (Math.random() - 0.5) * 140,
+        y: window.innerHeight * 0.42 + (Math.random() - 0.5) * 70,
+      },
+      msg.amount,
+      msg.element,
+    );
     player.shakeCamera(0.3);
     hud.flashScreen('rgba(255,90,60,0.5)');
     audio.impact('heavy', 1, 0);
@@ -990,6 +1009,18 @@ const manaState = state.mana;
 // ---------------------------------------------------------------------------
 
 const FIRE_COOLDOWN = 0.42;
+
+/**
+ * The strain lands: a spell in the 100–130 mana band has been cast, and the
+ * caster is overused for ten seconds — 0.7× speed, 0.5× vision, 1.2× damage
+ * taken (the server applies that one), 0.5× mana regen. The effect carries
+ * the numbers; this is just the hand-off into the status bag, which is what
+ * makes the HUD chip, the fog and the regen rate all follow one another.
+ */
+function applyManaOveruse() {
+  playerStatus.apply('overuse', { source: 'mana' });
+  hud.toast('Mana Overuse — spent past the safe line for 10 seconds', 'warn', 2200, 'mana-overuse');
+}
 
 /**
  * The speed at which moving breaks a cast, in metres per second.
@@ -2203,6 +2234,25 @@ function fireHeldSpell() {
   const consecutive = wantsConsecutive(analysis.words?.join(' ') || '');
   const plan = consecutive ? consecutivePlan({ power, manaCost }) : null;
   const charge = plan ? plan.totalCost : manaCost;
+  /*
+   * The mana gate runs before a single point is spent, because the rule is
+   * about the *spell*, not the wallet: a chant that asks for more than the
+   * requirement is refused by law, with the number that refused it. Between
+   * the floor and the requirement the spell is castable — at a price: the
+   * ten-second strain below.
+   */
+  const gate = manaGateFor(charge);
+  if (gate === 'blocked') {
+    hud.toast(
+      `Mana requirement not met — ${charge} is over the ${MANA_REQUIREMENT} limit`,
+      'warn',
+      1600,
+      'mana-blocked',
+    );
+    audio.deny();
+    state.castCooldown = 0.3;
+    return;
+  }
   if (!hud.vitals.spendMana(charge)) {
     hud.toast(
       consecutive ? `Not enough mana — ${plan.totalCost} for a consecutive cast` : 'Not enough mana',
@@ -2214,6 +2264,7 @@ function fireHeldSpell() {
     state.castCooldown = 0.3;
     return;
   }
+  if (gate === 'overuse') applyManaOveruse();
   /*
    * Casting stops regeneration for two seconds.
    *
@@ -2482,12 +2533,27 @@ function fireAbility(analysis) {
   const manaCost = isUltimate
     ? ult.cost
     : Math.max(1, Math.round(spell.mana * bonuses.manaCost * (1 + playerStatus.manaTax())));
+  // The same gate as every other cast: over the requirement is refused by
+  // rule, and the 100–130 band is castable at the price of the strain.
+  const gate = manaGateFor(manaCost);
+  if (gate === 'blocked') {
+    hud.toast(
+      `Mana requirement not met — ${manaCost} is over the ${MANA_REQUIREMENT} limit`,
+      'warn',
+      1600,
+      'mana-blocked',
+    );
+    audio.deny();
+    state.castCooldown = 0.3;
+    return false;
+  }
   if (!hud.vitals.spendMana(manaCost)) {
     hud.toast('Not enough mana', 'warn', 900, 'mana');
     audio.deny();
     state.castCooldown = 0.3;
     return false;
   }
+  if (gate === 'overuse') applyManaOveruse();
   /*
    * Every cast silences regeneration for two seconds; an ultimate silences it for
    * longer. `beginLockout` keeps the *larger* of the two, so an ultimate's four
@@ -2742,6 +2808,19 @@ function castBasic(spell, { quiet = false, strength = null, consecutive = false 
   const plan = consecutive ? consecutivePlan({ power: analysis.power, manaCost }) : null;
   const charge = plan ? plan.totalCost : manaCost;
 
+  // The gate, as on every other path: refused over the requirement, strained
+  // inside the band.
+  const gate = manaGateFor(charge);
+  if (gate === 'blocked') {
+    hud.toast(
+      `Mana requirement not met — ${charge} is over the ${MANA_REQUIREMENT} limit`,
+      'warn',
+      1600,
+      'mana-blocked',
+    );
+    audio.deny();
+    return false;
+  }
   if (!hud.vitals.spendMana(charge)) {
     hud.toast(
       consecutive ? `Not enough mana — ${plan.totalCost} for a consecutive cast` : 'Not enough mana',
@@ -2752,6 +2831,7 @@ function castBasic(spell, { quiet = false, strength = null, consecutive = false 
     audio.deny();
     return false;
   }
+  if (gate === 'overuse') applyManaOveruse();
   // A basic spell is cheap, not free: it silences regeneration like any other.
   beginLockout(manaState, CAST_SILENCE);
 
@@ -4101,6 +4181,36 @@ function animate() {
         targets: event.hits.length,
       });
     }
+
+    /*
+     * Damage numbers on *mages*, too — the other half of the promise that
+     * hitting another player shows its number. This sits *outside* the
+     * dummy-hits block on purpose: a bolt that met a body files a
+     * `playerHit`, and the `hits` list is empty for it. The bolt carries the
+     * body's position from the instant of contact, and the number is pinned
+     * above the head where the shot connected. Hits on your *own* body are
+     * skipped here: your side of that blow is the server's DAMAGE message,
+     * which carries the authoritative amount — overuse multiplier and all.
+     */
+    if (
+      event.playerHit
+      && event.playerHit.id !== net.getState().you
+      && event.playerHit.position
+    ) {
+      const world = event.playerHit.position.clone();
+      world.y += 2.15;
+      projected.copy(world).project(camera);
+      if (projected.z < 1) {
+        const sx = (projected.x * 0.5 + 0.5) * window.innerWidth;
+        const sy = (-projected.y * 0.5 + 0.5) * window.innerHeight;
+        hud.damageNumber(
+          world,
+          { x: sx, y: sy },
+          event.playerHit.damage,
+          event.playerHit.element,
+        );
+      }
+    }
   }
 
   // A cast in progress builds, may be broken, and finally fires.
@@ -4119,12 +4229,25 @@ function animate() {
    * The regeneration from the Heal spell is separate and much faster.
    */
   /*
-   * Mana comes back at `BASE_REGEN` per second, and not at all while an
-   * ultimate has the mage locked out. The rule itself lives in `mana.js` so it
-   * can be stepped directly by a test; this loop only feeds it the clock.
+   * Vision is a status too. Mana Overuse closes the fog in at half range —
+   * the far ground and the far mages fade a half again sooner — and the same
+   * scale runs every frame, so lifting the effect lifts the fog with it. At
+   * 1× the values are exactly the world's resting constants.
+   */
+  const visionScale = playerStatus.visionScale();
+  if (scene.fog) {
+    scene.fog.near = FOG_NEAR * visionScale;
+    scene.fog.far = FOG_FAR * visionScale;
+  }
+
+  /*
+   * Mana comes back at `BASE_REGEN` per second — halved while Mana Overuse
+   * runs, and not at all while an ultimate has the mage locked out. The rule
+   * itself lives in `mana.js` so it can be stepped directly by a test; this
+   * loop only feeds it the clock.
    */
   const restored = manaRegenStep(manaState, dt, {
-    rate: BASE_REGEN,
+    rate: BASE_REGEN * playerStatus.regenScale(),
     max: hud.vitals.maxMana,
     current: hud.vitals.mana,
   });

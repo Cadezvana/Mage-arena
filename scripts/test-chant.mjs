@@ -30,6 +30,9 @@ import {
   manaCostFor,
   ULTIMATE_COST_BY_SCHOOLS,
   LOCKOUT_BY_SCHOOLS,
+  manaGateFor,
+  MANA_REQUIREMENT,
+  MANA_OVERUSE_FLOOR,
 } from '../src/mana.js';
 
 // ---------------------------------------------------------------------------
@@ -187,6 +190,35 @@ test('out-of-range school counts clamp instead of costing nothing', () => {
   assert.deepEqual(ultimateCosts(0), ultimateCosts(1));
   assert.deepEqual(ultimateCosts(undefined), ultimateCosts(1));
   assert.deepEqual(ultimateCosts(9), ultimateCosts(3));
+});
+
+// ---------------------------------------------------------------------------
+// The mana gate — over the requirement is refused, inside the band is strain
+// ---------------------------------------------------------------------------
+
+test('the requirement is 130 and the overuse floor is 100', () => {
+  assert.equal(MANA_REQUIREMENT, 130);
+  assert.equal(MANA_OVERUSE_FLOOR, 100);
+});
+
+test('the mana gate refuses past the requirement and strains inside the band', () => {
+  assert.equal(manaGateFor(1), 'ok');
+  assert.equal(manaGateFor(99), 'ok', 'just under the floor is ordinary');
+  assert.equal(manaGateFor(99.9), 'ok');
+  assert.equal(manaGateFor(100), 'overuse', 'the floor itself is inside the band');
+  assert.equal(manaGateFor(114), 'overuse', 'a seven-power consecutive cast strains');
+  assert.equal(manaGateFor(130), 'overuse', 'the requirement itself is still castable');
+  assert.equal(manaGateFor(130.5), 'blocked', 'a hair over the line is refused');
+  assert.equal(manaGateFor(135), 'blocked', 'a max-power consecutive cast never works');
+  assert.equal(manaGateFor(999), 'blocked');
+});
+
+test('the mana gate treats nonsense as ordinary, not as a refusal', () => {
+  // The payment check downstream turns a broken figure into its own refusal;
+  // the gate's job is the band, and it does not second-guess the arithmetic.
+  assert.equal(manaGateFor(NaN), 'ok');
+  assert.equal(manaGateFor(undefined), 'ok');
+  assert.equal(manaGateFor('not a number'), 'ok');
 });
 
 test('a non-ultimate is still priced from its own mana, not the table', () => {
