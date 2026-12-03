@@ -17,28 +17,26 @@ services:
     runtime: node
     plan: free
     region: ohio
-    # NOT `main`.
+    # `main` — the full game, merged from the development branches.
     #
-    # `main` in this repository holds a single README.md and nothing else — no
-    # package.json, no source. A blueprint deploy against it checks out an empty
-    # tree, and the build fails looking for a `package.json` that was never
-    # there. All of the game lives on the development branch below.
+    # This used to point at a development branch, and the reason written here
+    # once was: "`main` holds a single README.md and nothing else." That stopped
+    # being true when the development branches were merged into `main` (PRs #2
+    # and #3). `main` now carries the whole game — source, `package.json`, the
+    # lockfile and this file — so it is both deployable and the right default.
     #
-    # Change this to `main` only after that branch has actually been merged into
-    # it. Until then a deploy from `main` cannot succeed no matter how right the
-    # build command is.
-    branch: arena/db48b8dc-mage-arena
+    # Deploying any of the old `arena/*` branches instead ships a stale game:
+    # they predate the spell-visual pass, caster immunity, the menu/aim pass and
+    # the in-game Menu button.
+    branch: main
     # `npm install`, not `npm ci`.
     #
-    # `npm ci` refuses to run without a package-lock.json in the repository, and
-    # the first deploy failed with exactly that (`EUSAGE`). The lockfile is
-    # tracked on the development branches but was never on `main`, so any deploy
-    # built from `main` — which is Render's default — had nothing to install
-    # reproducibly from.
-    #
-    # `npm install` generates the resolution when no lockfile is present and
-    # honours it when one is, so this command works on every branch instead of
-    # only the ones that happen to carry the file.
+    # `npm ci` once refused to run because the lockfile was missing — the first
+    # deploy failed with exactly that (`EUSAGE`). The lockfile is tracked on
+    # `main` now, so `npm ci` would work again, but `npm install` is kept on
+    # purpose: it generates the resolution when no lockfile is present and
+    # honours it when one is, so the command cannot fail for that reason on any
+    # branch this file is ever read from.
     #
     # `--include=dev` is load-bearing and is the second thing that broke. Vite is
     # a **devDependency**, and `NODE_ENV=production` makes npm skip
@@ -73,7 +71,7 @@ services:
 # ---------------------------------------------------------------------------
 #
 #   Repository        Cadezvana/Mage-arena
-#   Branch            arena/db48b8dc-mage-arena   (NOT main — main is README-only)
+#   Branch            main                        (the full game; the old arena/* branches are stale)
 #   Runtime           Node
 #   Build Command     npm install --no-audit --no-fund --include=dev && npm run build
 #   Start Command     npm run server
