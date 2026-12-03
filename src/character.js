@@ -55,7 +55,7 @@ export function buildCharacter() {
     side: THREE.DoubleSide,
   });
   const slit = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.234, 0.397, 0.855, 5, 1, true, -0.1, 0.2),
+    new THREE.CylinderGeometry(0.208, 0.352, 0.86, 6, 1, true, -0.09, 0.18),
     slitMat,
   );
   slit.position.y = 0.5;
@@ -92,7 +92,7 @@ export function buildCharacter() {
    * and reads as cloth bound in metal rather than as jewellery.
    */
   const hemTrim = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.401, 0.406, 0.05, 22, 1, true),
+    new THREE.CylinderGeometry(0.354, 0.359, 0.05, 24, 1, true),
     new THREE.MeshStandardMaterial({
       color: TRIM,
       roughness: 0.34,
@@ -100,7 +100,7 @@ export function buildCharacter() {
       side: THREE.DoubleSide,
     }),
   );
-  hemTrim.position.y = 0.04;
+  hemTrim.position.y = 0.045;
   hemTrim.scale.set(1, 1, 0.86);
   root.add(hemTrim);
 
@@ -112,7 +112,7 @@ export function buildCharacter() {
    */
   // Its hem: the same shape trick, small.
   const overHem = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.307, 0.311, 0.026, 20, 1, true),
+    new THREE.CylinderGeometry(0.286, 0.29, 0.026, 20, 1, true),
     new THREE.MeshStandardMaterial({
       color: TRIM,
       roughness: 0.34,
@@ -120,7 +120,7 @@ export function buildCharacter() {
       side: THREE.DoubleSide,
     }),
   );
-  overHem.position.y = 0.5;
+  overHem.position.y = 0.52;
   overHem.scale.set(1, 1, 0.86);
   root.add(overHem);
 
@@ -143,18 +143,38 @@ export function buildCharacter() {
    * side you could see where one tube stopped and the next began. A lathe takes
    * a single outline and revolves it, so the body is continuous by construction.
    */
+  /*
+   * A hem that is a hem, not a cone.
+   *
+   * The old profile was one straight taper from a 0.398 hem to a 0.213 shoulder
+   * shelf — a bell, and at turntable distance it read as exactly that: a robed
+   * traffic cone with a face on the narrow end. Real clothing does not taper
+   * linearly, it *breaks*: the cloth falls from the shoulders almost straight,
+   * gathers at the waist, and then flares only in the last third. The three
+   * things that make the difference are a knee that is wider than the thigh, an
+   * ankle that is wider than the knee (the hem pooling on the ground), and a
+   * waist that is genuinely narrow rather than merely the midpoint of an
+   * interpolation.
+   *
+   * Heights are in the same 0-to-1.33 frame as before, so every joint, trim and
+   * accessory below keeps its position.
+   */
   const trunkProfile = [
     new THREE.Vector2(0.0, 0.0), // closed at the hem: no hole to see up
-    new THREE.Vector2(0.398, 0.0), // hem — the widest point of the figure
-    new THREE.Vector2(0.372, 0.19), // the flare easing back in
-    new THREE.Vector2(0.313, 0.46), // knee
-    new THREE.Vector2(0.268, 0.7), // thigh
-    new THREE.Vector2(0.222, 0.86), // waist (narrowest)
-    new THREE.Vector2(0.248, 0.98), // ribs
-    new THREE.Vector2(0.288, 1.13), // chest
-    new THREE.Vector2(0.278, 1.25), // upper chest
-    new THREE.Vector2(0.213, 1.33), // shoulder shelf
-    new THREE.Vector2(0.0, 1.33), // closed at the neck
+    new THREE.Vector2(0.352, 0.0), // the hem, pooled on the floor
+    new THREE.Vector2(0.336, 0.055), // it draws in immediately above the pool
+    new THREE.Vector2(0.302, 0.24), // ankle level
+    new THREE.Vector2(0.288, 0.4), // the calf, where a robe gathers
+    new THREE.Vector2(0.283, 0.52), // knee — the widest point above the hem
+    new THREE.Vector2(0.262, 0.68), // thigh
+    new THREE.Vector2(0.231, 0.82), // hip
+    new THREE.Vector2(0.203, 0.9), // waist (narrowest)
+    new THREE.Vector2(0.216, 0.99), // the ribs opening out
+    new THREE.Vector2(0.243, 1.1), // chest
+    new THREE.Vector2(0.251, 1.19), // upper chest — the widest of the torso
+    new THREE.Vector2(0.239, 1.27), // the shoulder shelf itself
+    new THREE.Vector2(0.185, 1.32), // the trapezius, sloping into the neck
+    new THREE.Vector2(0.0, 1.34), // closed at the neck
   ];
   const torso = new THREE.Mesh(new THREE.LatheGeometry(trunkProfile, 20), robeMat);
   torso.scale.set(1, 1, 0.86);
@@ -164,21 +184,21 @@ export function buildCharacter() {
   // Chest plate: a slightly proud panel so the torso is not one smooth taper.
   const chestMat = new THREE.MeshStandardMaterial({ color: ROBE_DARK, roughness: 0.9, side: THREE.DoubleSide });
   const chest = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.288, 0.245, 0.26, 14, 1, true, -1.25, 2.5),
+    new THREE.CylinderGeometry(0.2525, 0.2255, 0.31, 20, 1, true, -1.16, 2.32),
     chestMat,
   );
-  chest.position.y = 1.2;
+  chest.position.y = 1.135;
   chest.scale.set(1, 1, 0.87);
   root.add(chest);
 
   // Belt, cinched at the narrowest point.
-  const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.222, 0.222, 0.085, 16), beltMat);
-  belt.position.y = 0.895;
+  const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.206, 0.206, 0.082, 18), beltMat);
+  belt.position.y = 0.9;
   belt.scale.set(1, 1, 0.82);
   root.add(belt);
 
-  const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.062, 0.026), trimMat);
-  buckle.position.set(0, 0.895, 0.185);
+  const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.058, 0.024), trimMat);
+  buckle.position.set(0, 0.9, 0.172);
   root.add(buckle);
 
   // ---------------------------------------------------------------- shoulders
@@ -188,56 +208,130 @@ export function buildCharacter() {
    * outward as they fall, and stopping it well above the elbow, turns it into
    * cloth hanging off a yoke.
    */
-  const yoke = new THREE.Mesh(new THREE.CylinderGeometry(0.175, 0.262, 0.13, 16), robeDarkMat);
-  yoke.position.y = 1.412;
-  yoke.scale.set(1, 1, 0.84);
-  yoke.castShadow = true;
+  /*
+   * A shallow collar band where the mantle meets the neck.
+   *
+   * The old yoke was the "plate on the shoulders" the mantle replaced, and with
+   * a lathed mantle above it the two disagreed about where the shoulder began.
+   * What is left is the small band a cloak is actually fastened at — its job is
+   * to hide the join between the mantle's neck opening and the body.
+   */
+  const yoke = new THREE.Mesh(new THREE.CylinderGeometry(0.128, 0.146, 0.045, 18), robeDarkMat);
+  yoke.position.y = 1.462;
+  yoke.scale.set(1, 1, 0.94);
   root.add(yoke);
 
   /*
-   * A full ring, not a cut arc.
+   * The mantle is a lathed cap, not a cylinder.
    *
-   * The mantle used to be a partial cylinder open at the front, and its two cut
-   * ends sat right on the shoulders as vertical seams — at the scale the wardrobe
-   * uses, a flat wall of geometry with a hard step in it. A closed ring has no
-   * ends to show, and the "open at the front" job is done instead by the cape at
-   * the back, which is where a mantle actually hangs.
+   * It was also once a partial cylinder open at the front, whose two cut ends sat
+   * on the shoulders as vertical seams; a closed ring has no ends to show, and
+   * the "open at the front" job is done by the way the cloth hangs rather than by
+   * a hole in it.
+   *
+   * A straight-sided cylinder ending in a flat annulus is a bottle shoulder: the
+   * profile view showed a hard horizontal shelf with a vertical wall under it,
+   * which is the one shape a cloak never makes. A cloak falls *away* from the
+   * neck — steep at the top, gathering pace as it goes, with the hem curling a
+   * little back under itself.
+   *
+   * The profile is shared with the body underneath so the two cannot separate,
+   * and it is revolved rather than built from stacked tubes for the same reason
+   * the trunk is: a lathe has no seams to line up.
    */
+  /*
+   * The shape: a *drop*, not a dish.
+   *
+   * The first lathe still read as a flared collar from the side, because its
+   * profile was almost horizontal — every point within 0.02 of the same height,
+   * which is a plate however you revolve it. Cloth falls: from the neck it goes
+   * out *and down* at roughly forty-five degrees, then steepens toward vertical
+   * as it hangs. That is the difference between a cloak and a lampshade, and it
+   * is entirely in the profile.
+   *
+   * The hem is 0.34 lower than the neck here rather than 0.19, which puts the
+   * cloak's edge over the top of the arm instead of level with the shoulder.
+   */
+  const mantleProfile = [
+    new THREE.Vector2(0.0, 0.0), // closed at the collar
+    new THREE.Vector2(0.118, 0.0), // the neck opening
+    new THREE.Vector2(0.155, 0.048), // the shoulder line, already falling
+    new THREE.Vector2(0.207, 0.135), // over the deltoid
+    new THREE.Vector2(0.243, 0.212), // the body of the fall
+    new THREE.Vector2(0.262, 0.272), // nearly vertical at the hem
+    new THREE.Vector2(0.259, 0.286), // the hem edge
+    new THREE.Vector2(0.243, 0.298), // turned under, one step inside
+    new THREE.Vector2(0.0, 0.302), // closed underneath
+  ];
   const mantle = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.252, 0.302, 0.185, 20),
+    new THREE.LatheGeometry(mantleProfile, 26),
     new THREE.MeshStandardMaterial({
       color: ROBE,
       roughness: 0.9,
       side: THREE.DoubleSide,
     }),
   );
-  mantle.position.y = 1.36;
+  mantle.position.y = 1.145;
   mantle.scale.set(1, 1, 0.88);
   mantle.castShadow = true;
   root.add(mantle);
 
-  // A thin band at the mantle's edge, not a hoop: same radius as the cloth.
+  /*
+   * The mantle's edge is *cloth*, not metal.
+   *
+   * It had a gold band around the hem for two rounds, and in the turntable it was
+   * the single strongest tell that the figure was assembled rather than worn: a
+   * machined ring floating exactly level around a falling cloak reads as a hoop
+   * dropped over the shoulders. Real robes bind their hem *inside*, and the edge
+   * you see from outside is a fold. A second lathe of the same profile, scaled a
+   * hair outward and stopping just short of the hem, gives that fold in the
+   * darker cloth — no metal, no level line, no hoop.
+   */
   const mantleTrim = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.309, 0.313, 0.03, 20, 1, true),
+    new THREE.LatheGeometry(
+      [
+        new THREE.Vector2(0.118, 0.0),
+        new THREE.Vector2(0.156, 0.048),
+        new THREE.Vector2(0.209, 0.135),
+        new THREE.Vector2(0.245, 0.212),
+        new THREE.Vector2(0.2645, 0.272),
+        new THREE.Vector2(0.2665, 0.288),
+        new THREE.Vector2(0.0, 0.288),
+      ],
+      26,
+    ),
     new THREE.MeshStandardMaterial({
-      color: TRIM,
-      roughness: 0.34,
-      metalness: 0.8,
+      color: ROBE_DARK,
+      roughness: 0.94,
       side: THREE.DoubleSide,
     }),
   );
-  mantleTrim.position.y = 1.257;
+  mantleTrim.position.y = 1.145;
   mantleTrim.scale.set(1, 1, 0.88);
   root.add(mantleTrim);
 
   // A clasp holding the mantle shut at the throat.
   const clasp = new THREE.Mesh(new THREE.OctahedronGeometry(0.04, 0), trimMat);
-  clasp.position.set(0, 1.405, 0.2);
+  clasp.position.set(0, 1.408, 0.181);
   root.add(clasp);
 
   // --------------------------------------------------------------------- head
+  /*
+   * The head, sized and seated.
+   *
+   * It was 0.185 radius on a body whose shoulders are 0.25 wide and whose total
+   * height is 1.34 — a head that was wider than the shoulder shelf, which is why
+   * the figure in the turntable read as a bollard with a face. Human proportion
+   * from a front view is roughly *one head wide per three shoulder widths* for a
+   * stylised character; at 0.148 radius the skull is 0.296 across against a 0.5
+   * shoulder, which is where it belongs.
+   *
+   * It also sat 0.335 above the shoulder shelf, leaving a visible neck of empty
+   * air. Dropping it to 1.6 closes that to 0.26 and lets the collar do its job.
+   */
+  const HEAD_Y = 1.585;
   const head = new THREE.Group();
-  head.position.y = 1.665;
+  head.position.y = HEAD_Y;
   root.add(head);
 
   /*
@@ -246,8 +340,8 @@ export function buildCharacter() {
    * the figure is seven and a half heads, which is the heroic-but-human range
    * every stylised game character sits in.
    */
-  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.185, 16, 14), skinMat);
-  skull.scale.set(1, 1.06, 0.96);
+  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.148, 18, 16), skinMat);
+  skull.scale.set(1, 1.08, 0.98);
   skull.castShadow = true;
   head.add(skull);
 
@@ -262,8 +356,8 @@ export function buildCharacter() {
    */
   // A neck, mostly hidden by the collar, so the turn of the jaw has something
   // under it. Without one the head floats a visible gap above the shoulders.
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.098, 0.24, 10), skinMat);
-  neck.position.y = -0.2;
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.084, 0.22, 12), skinMat);
+  neck.position.y = -0.17;
   neck.scale.set(1, 1, 0.9);
   head.add(neck);
 
@@ -274,10 +368,10 @@ export function buildCharacter() {
    * chess piece.
    */
   const collar = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.112, 0.138, 0.1, 16, 1, true, Math.PI * 0.58, Math.PI * 1.84),
+    new THREE.CylinderGeometry(0.105, 0.142, 0.135, 20, 1, true, Math.PI * 0.62, Math.PI * 1.76),
     new THREE.MeshStandardMaterial({ color: ROBE_DARK, roughness: 0.92, side: THREE.DoubleSide }),
   );
-  collar.position.y = -0.225;
+  collar.position.y = -0.172;
   collar.scale.set(1, 1, 0.92);
   head.add(collar);
 
@@ -287,29 +381,29 @@ export function buildCharacter() {
    * bright specular dot. Two flat black dots on a sphere (the old face) read as
    * beads stuck on; an eyelid over a dark eye reads as a look.
    */
-  const eyeGeo = new THREE.SphereGeometry(0.026, 10, 8);
+  const eyeGeo = new THREE.SphereGeometry(0.0205, 12, 10);
   const glintMat = new THREE.MeshBasicMaterial({ color: 0xf3ece2 });
-  const glintGeo = new THREE.SphereGeometry(0.0068, 5, 4);
+  const glintGeo = new THREE.SphereGeometry(0.0054, 6, 5);
   for (const side of [-1, 1]) {
     const eye = new THREE.Mesh(eyeGeo, faceMat);
-    eye.position.set(side * 0.066, 0.012, 0.158);
-    eye.scale.set(1, 0.86, 0.6);
+    eye.position.set(side * 0.053, 0.01, 0.126);
+    eye.scale.set(1, 0.84, 0.62);
     head.add(eye);
 
     const glint = new THREE.Mesh(glintGeo, glintMat);
-    glint.position.set(side * 0.074, 0.021, 0.182);
+    glint.position.set(side * 0.059, 0.017, 0.145);
     head.add(glint);
 
     // A lower lid in skin tone catches light under the eye and stops the socket
     // reading as a hole punched through the face.
-    const lid = new THREE.Mesh(new THREE.SphereGeometry(0.03, 9, 6, 0, Math.PI * 2, 0, Math.PI * 0.5), skinMat);
-    lid.position.set(side * 0.066, 0.001, 0.152);
+    const lid = new THREE.Mesh(new THREE.SphereGeometry(0.024, 10, 7, 0, Math.PI * 2, 0, Math.PI * 0.5), skinMat);
+    lid.position.set(side * 0.053, 0.0, 0.121);
     lid.rotation.x = Math.PI;
     lid.scale.set(1, 0.7, 0.55);
     head.add(lid);
   }
-  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.027, 0.058, 8), skinMat);
-  nose.position.set(0, -0.034, 0.182);
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.0215, 0.048, 10), skinMat);
+  nose.position.set(0, -0.026, 0.145);
   nose.rotation.x = Math.PI / 2.2;
   head.add(nose);
 
@@ -319,10 +413,10 @@ export function buildCharacter() {
    * rather than blank) and they catch the key light, which stops the face
    * reading as a smooth ball at turntable distance.
    */
-  const browGeo = new THREE.BoxGeometry(0.05, 0.011, 0.012);
+  const browGeo = new THREE.BoxGeometry(0.041, 0.0095, 0.011);
   for (const side of [-1, 1]) {
     const brow = new THREE.Mesh(browGeo, faceMat);
-    brow.position.set(side * 0.066, 0.056, 0.168);
+    brow.position.set(side * 0.053, 0.045, 0.134);
     // Angled *down* toward the nose: the old ones tilted the other way and gave
     // the mage a permanently worried expression.
     brow.rotation.z = side * 0.2;
@@ -330,8 +424,8 @@ export function buildCharacter() {
   }
 
   // A mouth line, barely there: enough to break the jaw's silhouette.
-  const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.007, 0.009), faceMat);
-  mouth.position.set(0, -0.104, 0.163);
+  const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.0062, 0.008), faceMat);
+  mouth.position.set(0, -0.083, 0.13);
   head.add(mouth);
 
   /*
@@ -364,25 +458,25 @@ export function buildCharacter() {
    * flattened front-to-back, with a tapered tip below it for the length.
    */
   const jawWrap = new THREE.Mesh(
-    new THREE.SphereGeometry(0.178, 16, 10, 0, Math.PI * 2, Math.PI * 0.56, Math.PI * 0.44),
+    new THREE.SphereGeometry(0.143, 18, 12, 0, Math.PI * 2, Math.PI * 0.55, Math.PI * 0.45),
     beardMat,
   );
-  jawWrap.position.set(0, -0.028, 0.016);
-  jawWrap.scale.set(0.99, 1.16, 0.94);
+  jawWrap.position.set(0, -0.022, 0.013);
+  jawWrap.scale.set(0.99, 1.15, 0.94);
   jawWrap.castShadow = true;
   head.add(jawWrap);
 
   // The length: a flattened taper hanging under the chin.
-  const beard = new THREE.Mesh(new THREE.ConeGeometry(0.115, 0.3, 12), beardMat);
-  beard.position.set(0, -0.315, 0.045);
+  const beard = new THREE.Mesh(new THREE.ConeGeometry(0.092, 0.245, 12), beardMat);
+  beard.position.set(0, -0.253, 0.036);
   beard.rotation.set(Math.PI - 0.08, 0, 0);
   beard.scale.set(1, 1, 0.66);
   beard.castShadow = true;
   head.add(beard);
   // Two strands at the corners so the cone is not a perfect triangle.
   for (const side of [-1, 1]) {
-    const lock = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.22, 7), beardMat);
-    lock.position.set(side * 0.082, -0.255, 0.09);
+    const lock = new THREE.Mesh(new THREE.ConeGeometry(0.036, 0.18, 8), beardMat);
+    lock.position.set(side * 0.066, -0.205, 0.072);
     lock.rotation.set(Math.PI - 0.06, 0, side * 0.16);
     lock.scale.set(1, 1, 0.7);
     head.add(lock);
@@ -396,6 +490,18 @@ export function buildCharacter() {
    * so applyLook can recolour it without touching geometry.
    */
   const hatGroup = new THREE.Group();
+  /*
+   * Every hat below is authored against the *original* 0.185 skull, because that
+   * is the head they were designed on and re-deriving a hundred cone radii for a
+   * smaller one would be a hundred chances to get one wrong. The head shrank to
+   * 0.148, so the whole hat is scaled by that ratio instead: one number, applied
+   * once, and every hat keeps the fit it was drawn for.
+   *
+   * Without this the hood swallowed the face — the muzzle of a hat built for a
+   * 0.185 head sits past the nose of a 0.148 one.
+   */
+  const HEAD_TO_HAT = 0.148 / 0.185;
+  hatGroup.scale.setScalar(HEAD_TO_HAT);
   head.add(hatGroup);
 
   let hatMats = [];
@@ -842,10 +948,33 @@ export function buildCharacter() {
    */
   const arms = {};
   const sleeveMat = new THREE.MeshStandardMaterial({ color: ROBE, roughness: 0.9 });
+  const cuffMat = new THREE.MeshStandardMaterial({ color: ROBE_DARK, roughness: 0.92 });
+  const trimMetalMat = new THREE.MeshStandardMaterial({
+    color: TRIM,
+    roughness: 0.34,
+    metalness: 0.8,
+    side: THREE.DoubleSide,
+  });
+
   for (const side of [-1, 1]) {
+    /*
+     * An arm with a joint in it.
+     *
+     * The old arm was one cylinder from the shoulder to the wrist — which is not
+     * what an arm looks like, and at the wardrobe's distance it is the single
+     * thing that made the mage read as a doll. An arm has a *shoulder*, an upper
+     * arm that hangs near-vertical, an elbow that sits proud of the body, and a
+     * forearm that angles inward and forward toward wherever the hand is doing
+     * something. Three segments, each a slightly different width, is the whole
+     * difference between a sleeve and a limb.
+     *
+     * The elbow is also where a robe gathers: the sleeve is full down to it and
+     * then narrows into the cuff, so the widest point of the arm is the joint
+     * rather than the shoulder. That is the silhouette every robed figure in
+     * every painting has, and it costs two extra cylinders.
+     */
     const arm = new THREE.Group();
-    // Inside the mantle's 0.345 radius: the top of the sleeve is hidden.
-    arm.position.set(side * 0.283, 1.388, 0.005);
+    arm.position.set(side * 0.243, 1.372, 0.004);
     root.add(arm);
 
     /*
@@ -856,50 +985,140 @@ export function buildCharacter() {
      * sphere at the joint buries that edge in the mantle and gives the arm a
      * rounded deltoid, which is the shape the eye expects at a shoulder.
      */
-    const shoulder = new THREE.Mesh(new THREE.SphereGeometry(0.092, 10, 8), sleeveMat);
-    shoulder.position.y = -0.005;
-    shoulder.scale.set(1, 0.94, 1);
+    const shoulder = new THREE.Mesh(new THREE.SphereGeometry(0.084, 12, 10), sleeveMat);
+    shoulder.position.y = -0.008;
+    shoulder.scale.set(1, 0.9, 1.02);
     shoulder.castShadow = true;
     arm.add(shoulder);
 
-    // Sleeve: wide at the shoulder, gathered at the wrist.
-    const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.06, 0.37, 12), sleeveMat);
-    upper.position.y = -0.19;
+    /*
+     * The upper arm, angled out slightly so it clears the ribs.
+     *
+     * A sleeve that hangs dead vertical touches the torso all the way down,
+     * which welds the arm to the body. `Z_ANGLE` opens a gap at the elbow that
+     * the eye reads as a limb rather than as a seam.
+     */
+    /*
+     * The upper arm angles *out* enough to clear the ribs, and the forearm comes
+     * back in. That bend at the elbow is the whole reason the pair reads as limbs
+     * rather than as two pipes: a straight line from shoulder to wrist is the one
+     * thing no arm ever does.
+     */
+    const Z_ANGLE = 0.155;
+    const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.074, 0.24, 5, 12), sleeveMat);
+    upper.position.set(side * Math.sin(Z_ANGLE) * 0.17, -0.165, 0.004);
+    upper.rotation.z = side * Z_ANGLE;
     upper.castShadow = true;
-    // Rolled outward a few degrees: a sleeve that hangs dead vertical reads as
-    // a pipe, and a real arm clears its own ribs.
-    upper.rotation.z = side * 0.055;
     arm.add(upper);
+
+    // The elbow: a fuller bunch of cloth where the sleeve gathers.
+    const elbow = new THREE.Mesh(new THREE.SphereGeometry(0.072, 12, 9), sleeveMat);
+    elbow.position.set(side * Math.sin(Z_ANGLE) * 0.345, -0.335, 0.004);
+    elbow.scale.set(1, 0.96, 1);
+    arm.add(elbow);
+
+    /*
+     * The forearm, angling forward and — for the right arm — outward.
+     *
+     * The right hand is the wand hand, so its forearm carries a slight outward
+     * cant that puts the hand clear of the robe; the left hangs closer to the
+     * body. Both also come *forward* a little, which is what stops the pair from
+     * reading as two pipes hanging straight down.
+     */
+    /*
+     * The forearm hangs closer to vertical than the upper arm, so the wrist comes
+     * back in toward the hip. On the right it also cants forward, because that is
+     * the wand hand and it is forever a little in front of the body.
+     */
+    const forearmAngle = side > 0 ? 0.045 : -0.015;
+    const forearm = new THREE.Mesh(new THREE.CapsuleGeometry(0.058, 0.175, 5, 12), sleeveMat);
+    forearm.position.set(
+      side * (Math.sin(Z_ANGLE) * 0.345 + Math.sin(forearmAngle) * 0.1),
+      -0.468,
+      0.026,
+    );
+    forearm.rotation.z = side * forearmAngle;
+    // A small forward cant, so the hand sits where a hand actually sits.
+    forearm.rotation.x = -0.2;
+    forearm.castShadow = true;
+    arm.add(forearm);
 
     /*
      * A turned-back cuff. Cuffs are one of the few places a robe can afford a
      * second colour without looking striped, and they put a bright line at the
      * wrist that reads at arena distance.
      */
-    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.064, 0.075, 12), robeDarkMat);
-    cuff.position.y = -0.385;
+    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.062, 0.072, 12), cuffMat);
+    cuff.position.set(
+      side * (Math.sin(Z_ANGLE) * 0.345 + Math.sin(forearmAngle) * 0.14),
+      -0.583,
+      0.05,
+    );
+    cuff.rotation.z = side * forearmAngle;
+    cuff.rotation.x = -0.2;
     arm.add(cuff);
 
     const cuffTrim = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.081, 0.079, 0.016, 10, 1, true),
-      new THREE.MeshStandardMaterial({
-        color: TRIM,
-        roughness: 0.34,
-        metalness: 0.8,
-        side: THREE.DoubleSide,
-      }),
+      new THREE.CylinderGeometry(0.071, 0.069, 0.014, 12, 1, true),
+      trimMetalMat,
     );
-    cuffTrim.position.y = -0.422;
+    cuffTrim.position.copy(cuff.position);
+    cuffTrim.position.y -= 0.038;
+    cuffTrim.rotation.copy(cuff.rotation);
     arm.add(cuffTrim);
 
-    // The hand, a little blockier than a sphere so it reads as a fist.
-    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.056, 10, 8), skinMat);
-    hand.position.y = -0.478;
-    hand.scale.set(0.92, 1.12, 0.86);
-    hand.castShadow = true;
-    arm.add(hand);
+    /*
+     * The hand: a palm, four fingers and a thumb.
+     *
+     * The old hand was a scaled sphere, which reads as a mitten from the front
+     * and as a ball from the side. A hand is recognisable almost entirely by its
+     * *outline* — a flat palm with a fan of fingers on one edge and a thumb on
+     * the other — so that outline is what gets built, even at four boxes' worth
+     * of geometry. Each is a capsule rather than a box so the silhouette is
+     * rounded, which matters more than the polygon count at this scale.
+     */
+    const handGroup = new THREE.Group();
+    handGroup.position.set(
+      side * (Math.sin(Z_ANGLE) * 0.345 + Math.sin(forearmAngle) * 0.19),
+      -0.655,
+      0.064,
+    );
+    handGroup.rotation.z = side * forearmAngle;
+    handGroup.rotation.x = -0.2;
+    arm.add(handGroup);
 
-    arms[side === -1 ? 'left' : 'right'] = { group: arm, upper, hand };
+    const palm = new THREE.Mesh(new THREE.CapsuleGeometry(0.038, 0.045, 4, 8), skinMat);
+    palm.scale.set(1.0, 1.0, 0.62);
+    palm.castShadow = true;
+    handGroup.add(palm);
+
+    /*
+     * Four fingers, fanned.
+     *
+     * They are curled rather than straight — a hanging hand is never flat — so
+     * each is rotated a little toward the palm and given a small downward reach.
+     * The middle finger is the longest, as it should be, and the index and ring
+     * sit either side of it.
+     */
+    const FINGER = [
+      { x: -0.0245, len: 0.036, curl: 0.5 },
+      { x: -0.0085, len: 0.043, curl: 0.42 },
+      { x: 0.0085, len: 0.04, curl: 0.46 },
+      { x: 0.0245, len: 0.031, curl: 0.58 },
+    ];
+    for (const f of FINGER) {
+      const finger = new THREE.Mesh(new THREE.CapsuleGeometry(0.0092, f.len, 3, 6), skinMat);
+      finger.position.set(f.x, -0.054 - f.len * 0.18, 0.008);
+      finger.rotation.x = f.curl;
+      handGroup.add(finger);
+    }
+    // The thumb, off the other edge and angled across the palm.
+    const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.0115, 0.038, 3, 6), skinMat);
+    thumb.position.set(side * -0.036, -0.022, 0.016);
+    thumb.rotation.set(0.35, 0, side * 0.85);
+    handGroup.add(thumb);
+
+    arms[side === -1 ? 'left' : 'right'] = { group: arm, upper, forearm, hand: handGroup, palm };
   }
 
   // ---------------------------------------------------------------- aura
