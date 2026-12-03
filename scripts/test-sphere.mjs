@@ -22,7 +22,9 @@ import { buildManaZone, MANA_ZONE_SPHERE_LIFT } from '../src/fieldfx.js';
 import { ZONE_SPHERE_LIFT, zoneShape } from '../src/skills/ancients.js';
 import {
   consecutiveVolley,
+  consecutivePlan,
   CONSECUTIVE_POWER,
+  CONSECUTIVE_DAMAGE_SCALE,
   CONSECUTIVE_WINDOW,
   CONSECUTIVE_CADENCE,
   CONSECUTIVE_GLOW,
@@ -146,6 +148,27 @@ test('the sigils burn gold, whatever the chant named', () => {
   // across the arena for every element it carries.
   assert.equal(CONSECUTIVE_GLOW.color, 0xffd166);
   assert.equal(CONSECUTIVE_GLOW.accent, 0xfffbe8);
+});
+
+test('the word costs double the mana of the spell itself', () => {
+  const cheap = consecutivePlan({ power: 1, manaCost: 12 });
+  assert.equal(cheap.cost, 12, "the surcharge is the spell's own price again");
+  assert.equal(cheap.totalCost, 24, 'double, exactly');
+  const dear = consecutivePlan({ power: 3, manaCost: 40 });
+  assert.equal(dear.totalCost, 80);
+  // A broken figure falls back to a plain cast, never to a negative bill.
+  const broken = consecutivePlan({ power: 1, manaCost: 0 });
+  assert.equal(broken.totalCost, 0);
+});
+
+test('every consecutive hit loses a further 20% of its damage', () => {
+  assert.equal(CONSECUTIVE_DAMAGE_SCALE, 0.8);
+  // Half power, then 20% off: a bolt lands at 40% of the real cast.
+  const perBolt = CONSECUTIVE_POWER * CONSECUTIVE_DAMAGE_SCALE;
+  assert.ok(Math.abs(perBolt - 0.4) < 1e-9);
+  // And the whole storm is honest arithmetic, not nine free spells.
+  const shots = consecutiveVolley({ random: () => 0 });
+  assert.ok(shots.length * perBolt > 2, 'the stream is still worth fighting through');
 });
 
 test('the stream fires one bolt after another, alternating sigils', () => {

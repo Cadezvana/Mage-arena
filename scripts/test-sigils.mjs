@@ -51,7 +51,7 @@ globalThis.document = {
 };
 
 const THREE = await import('three');
-const { createMagicCircle } = await import('../src/circle.js');
+const { createMagicCircle, CONSECUTIVE_SIGIL_X } = await import('../src/circle.js');
 
 const results = [];
 let failed = 0;
@@ -71,9 +71,9 @@ function rig() {
   const camera = new THREE.PerspectiveCamera(75, 16 / 9, 0.1, 500);
   const api = createMagicCircle(camera);
   camera.updateMatrixWorld(true);
-  // The sigils are the two groups parked at x = ±0.95 inside the hero rig.
+  // The sigils are the two groups parked at x = ±CONSECUTIVE_SIGIL_X.
   const sides = api.group.children.filter(
-    (c) => c.isGroup && Math.abs(Math.abs(c.position.x) - 0.95) < 1e-9,
+    (c) => c.isGroup && Math.abs(Math.abs(c.position.x) - CONSECUTIVE_SIGIL_X) < 1e-9,
   );
   return { camera, api, sides };
 }
@@ -89,6 +89,27 @@ function opacities(group) {
   });
   return out;
 }
+
+test('each sigil is the hero circle itself, smaller', () => {
+  const { api, sides } = rig();
+  for (const side of sides) {
+    // The hero's resting stack: core bloom, outer rune disc, mid disc, inner
+    // sigil — four textured planes.
+    let planes = 0;
+    let sprites = 0;
+    let points = 0;
+    side.traverse((obj) => {
+      if (obj.isSprite) sprites += 1;
+      else if (obj.isPoints) points += 1;
+      else if (obj.isMesh && obj.geometry?.type === 'PlaneGeometry') planes += 1;
+    });
+    assert.equal(planes, 4, 'core, outer, mid and inner — the same four layers as the hero');
+    assert.equal(sprites, 8, 'the shard constellation');
+    assert.equal(points, 1, 'the particle halo');
+    // A third of the hero's size, give or take the breath.
+    assert.ok(side.scale.x > 0.35 && side.scale.x < 0.5, `sigil scale ${side.scale.x}`);
+  }
+});
 
 test('the sigils are built hidden, one to a side', () => {
   const { api, sides } = rig();
@@ -176,6 +197,55 @@ test('a shot kicks its sigil gold without breaking the fade', () => {
       assert.ok(Number.isFinite(o) && o >= 0 && o <= 1, 'the kick decays back inside legal range');
     }
   }
+});
+
+test('the typed word makes the main circle glow gold', () => {
+  const { api } = rig();
+  const halo = api.group.children.find(
+    (c) => c.isMesh && Math.abs(c.position.z + 0.04) < 1e-9,
+  );
+  assert.ok(halo, 'the halo exists, behind the hero disc');
+  assert.equal(halo.visible, false, 'dark while the word is not being typed');
+  api.setConsecutiveGlow(true);
+  step(api, 30);
+  assert.equal(halo.visible, true, 'the word lights it');
+  assert.ok(halo.material.opacity > 0.02, 'and it actually shows');
+  assert.equal(halo.material.color.getHex(), 0xffd166, 'in gold');
+  api.setConsecutiveGlow(false);
+  step(api, 60);
+  assert.ok(halo.material.opacity < 0.01, 'deleting the word lets it breathe out');
+});
+
+test('the main circle stays active through the fire time', () => {
+  const { api } = rig();
+  api.setAnalysis({
+    element: 'fire', elementInfo: { id: 'fire' },
+    wordCount: 3, charge: 0.6, power: 1,
+  });
+  step(api, 30);
+  api.burst(1);
+  api.volleyWindow(3);
+  step(api, 30); // half a second into the stream
+  assert.ok(api.visible > 0.4, `the circle is still lit mid-stream (${api.visible})`);
+  assert.ok(api.group.position.z > -2.5, 'and it never made the burst forward jump');
+  step(api, 260); // past the window and the fade
+  assert.ok(api.visible < 0.1, 'and it fades once the fire time is up');
+});
+
+test('closing the volley lifts the hold at once', () => {
+  const { api } = rig();
+  api.setAnalysis({
+    element: 'fire', elementInfo: { id: 'fire' },
+    wordCount: 3, charge: 0.6, power: 1,
+  });
+  step(api, 20);
+  api.burst(1);
+  api.volleyWindow(5);
+  step(api, 20);
+  assert.ok(api.visible > 0.4, 'held mid-stream');
+  api.closeVolley();
+  step(api, 60);
+  assert.ok(api.visible < 0.15, 'and the hold is lifted the moment the promise is withdrawn');
 });
 
 test('the window streams, then the sigils fold away on their own', () => {

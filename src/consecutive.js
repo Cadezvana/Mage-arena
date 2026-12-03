@@ -7,23 +7,26 @@
  * is spoken. They stay there for the whole volley and stream the same spell
  * out of themselves — one bolt every half-second-ish, alternating sigil, all
  * of them flying at the middle of the screen at half power. The word buys a
- * *storm*, not a pair of follow-ups. It costs extra mana up front.
+ * *storm*, not a pair of follow-ups. It costs double the mana up front.
  *
  * Everything about it is arithmetic, so it lives here rather than inside the
  * cast path: what the word costs, what each shot is worth, when the stream
  * fires, and what colour the sigils burn. The cast path and `circle.js` only
  * have to open the sigils and fire the schedule.
  *
- * Three rules, and the reasons they are the numbers they are:
+ * The rules, and the reasons they are the numbers they are:
  *
- *   - **20 extra mana, charged once.** The volley is not free spells; they are
- *     the same cast thrown again, so the price should be in the same league as
- *     the cast rather than a whole stream's worth. Twenty is also what a mage
- *     can afford next to an ordinary spell, which is what makes the choice
- *     real rather than theoretical.
+ *   - **Double the mana, charged once.** The word buys a storm, and a storm is
+ *     paid for: the whole chant costs twice the mana of the same chant without
+ *     it. Charged up front, so a cast you cannot afford is refused before the
+ *     wind-up rather than half-happening mid-stream.
  *   - **Half power per shot.** The shot that leaves the caster's own hand is
  *     the real cast; everything the sigils throw is an echo of it at half —
  *     many small honest bolts rather than one expensive one.
+ *   - **A further 20% off every echo's damage.** The stream is dense — nine
+ *     bolts across the window — and density is its own kind of power. The cut
+ *     is what keeps each echo honest: a bolt lands at 40% of the real cast,
+ *     so the storm is nine smaller truths rather than one spell in disguise.
  *   - **A steady stream across a five-second window.** The word means
  *     *consecutive*: shots one after another, alternating sigil, so the fire
  *     never stops for the whole window. A hair of jitter on the first shot
@@ -31,11 +34,11 @@
  *     picture can keep.
  */
 
-/** Extra mana the word costs, charged once on top of the spell. */
-export const CONSECUTIVE_COST = 20;
-
 /** Fraction of the cast's power each echo carries — half power. */
 export const CONSECUTIVE_POWER = 0.5;
+
+/** Extra cut to every echo's damage, on top of the power fraction. */
+export const CONSECUTIVE_DAMAGE_SCALE = 0.8;
 
 /** The whole volley plays out across this many seconds. */
 export const CONSECUTIVE_WINDOW = 5;
@@ -81,11 +84,12 @@ export function wantsConsecutive(text) {
 }
 
 /**
- * What the word costs, on top of the spell itself.
+ * What the word costs: double the spell's own mana.
  *
  * `power` and `manaCost` are the *resolved* figures for the main cast — after
  * passives, buffs and the zone the mage is standing in — because the volley is
- * the same spell and should inherit whatever shaped it.
+ * the same spell and should inherit whatever shaped it. The surcharge is the
+ * spell's own price again, so `totalCost` is exactly twice the plain cast.
  *
  * @param {{ power: number, manaCost: number }} base
  * @returns {{ cost: number, totalCost: number }}
@@ -93,8 +97,8 @@ export function wantsConsecutive(text) {
 export function consecutivePlan({ power, manaCost } = {}) {
   const baseCost = Number(manaCost) > 0 ? Number(manaCost) : 0;
   return {
-    cost: CONSECUTIVE_COST,
-    totalCost: baseCost + CONSECUTIVE_COST,
+    cost: baseCost,
+    totalCost: baseCost * 2,
   };
 }
 

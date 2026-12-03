@@ -10,6 +10,15 @@ import * as THREE from 'three';
 import { ELEMENT_INFO } from './magic.js';
 import { CONSECUTIVE_GLOW } from './consecutive.js';
 
+/**
+ * How far to each side of the hero circle the consecutive sigils stand, in rig
+ * units. Exported so the headless tests can find them without guessing.
+ */
+export const CONSECUTIVE_SIGIL_X = 1.0;
+
+/** The sigils are the hero circle at this fraction of its size. */
+const SIGIL_SCALE = 0.42;
+
 const RUNES = 'ᚠᚢᚦᚨᚱᚲᚷᚹᚺᚾᛁᛃᛈᛉᛊᛏᛒᛖᛗᛚᛜᛞᛟ';
 
 /**
@@ -572,59 +581,122 @@ export function createMagicCircle(camera) {
   /*
    * ======================= CONSECUTIVE SIDE SIGILS =========================
    *
-   * When the chant says "consecutive", two smaller versions of this circle snap
-   * open on screen — one to each side of the hero circle — and stay there for
-   * the length of the volley, streaming half-power bolts at the middle of the
-   * screen. They are built once, at rest and invisible, because the rune discs
-   * bake canvas textures and that is not something to do mid-fight.
+   * When the chant says "consecutive", two sigils snap open on screen — one to
+   * each side of the hero circle — and stay there for the length of the volley,
+   * streaming half-power bolts at the middle of the screen.
+   *
+   * They are *the hero circle itself*, smaller: the same layered stack — core
+   * bloom, outer rune disc, counter-turning mid disc, inner sigil, the orbiting
+   * shard constellation and the particle halo — built from the very same baked
+   * textures at `SIGIL_SCALE` of the hero's size. Identical in composition,
+   * a third of the width, standing beside it.
    *
    * They are gold whatever the chant named: `CONSECUTIVE_GLOW` is the word's
    * own identity, and their materials are separate from the hero's so
-   * `setAnalysis` recolouring the main circle never touches them.
+   * `setAnalysis` recolouring the main circle never touches them. They are
+   * built once, at rest and invisible, because the rune discs bake canvas
+   * textures and that is not something to do mid-fight.
    */
   function makeSideCircle(side) {
     const g = new THREE.Group();
-    g.position.set(side * 0.95, 0, 0.012);
+    g.position.set(side * CONSECUTIVE_SIGIL_X, 0, 0.012);
+    g.scale.setScalar(SIGIL_SCALE);
     g.visible = false;
 
-    // The small hero: a dense rune disc, turning.
-    const outerMat = glyphMat({
-      map: runeDiscTexture('#ffffff', { runeCount: 18 }),
-      color: new THREE.Color(CONSECUTIVE_GLOW.color),
-      opacity: 0,
-    });
-    const outer = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5), outerMat);
-    g.add(outer);
-
-    // An inner sigil, counter-turning, in the warm white.
-    const innerMat = glyphMat({
-      map: runeDiscTexture('#ffffff', { runeCount: 10, inner: true }),
-      color: new THREE.Color(CONSECUTIVE_GLOW.accent),
-      opacity: 0,
-    });
-    const inner = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.3), innerMat);
-    inner.position.z = 0.004;
-    inner.rotation.z = Math.PI;
-    g.add(inner);
-
-    // A crisp rim of light around the ink.
-    const rimMat = addMat({ color: new THREE.Color(CONSECUTIVE_GLOW.color), opacity: 0 });
-    const rim = new THREE.Mesh(new THREE.RingGeometry(0.243, 0.257, 48), rimMat);
-    rim.position.z = 0.006;
-    g.add(rim);
-
-    // The core bloom — what a shot leaves through.
-    const coreMat = addMat({
+    // The hero's own stack, in the hero's own proportions, in gold.
+    const sigCoreMat = addMat({
       map: glowTex,
       color: new THREE.Color(CONSECUTIVE_GLOW.accent),
       opacity: 0,
     });
-    const core = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.42), coreMat);
-    core.position.z = 0.008;
-    g.add(core);
+    const sigCore = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 1.15), sigCoreMat);
+    g.add(sigCore);
+
+    const sigOuterMat = glyphMat({
+      map: outerTex,
+      color: new THREE.Color(CONSECUTIVE_GLOW.color),
+      opacity: 0,
+    });
+    const sigOuter = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 1.15), sigOuterMat);
+    sigOuter.position.z = 0.005;
+    g.add(sigOuter);
+
+    const sigMidMat = glyphMat({
+      map: midTex,
+      color: new THREE.Color(CONSECUTIVE_GLOW.accent),
+      opacity: 0,
+    });
+    const sigMid = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.8), sigMidMat);
+    sigMid.rotation.z = Math.PI;
+    sigMid.position.z = 0.01;
+    g.add(sigMid);
+
+    const sigInnerMat = glyphMat({
+      map: innerTex,
+      color: new THREE.Color(CONSECUTIVE_GLOW.color),
+      opacity: 0,
+    });
+    const sigInner = new THREE.Mesh(new THREE.PlaneGeometry(0.52, 0.52), sigInnerMat);
+    sigInner.position.z = 0.015;
+    g.add(sigInner);
+
+    // The shard constellation, eight of them turning the ring.
+    const sigShardMat = new THREE.SpriteMaterial({
+      map: glowTex,
+      color: new THREE.Color(CONSECUTIVE_GLOW.accent),
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      opacity: 0,
+    });
+    const sigShards = [];
+    for (let i = 0; i < 8; i++) {
+      const m = new THREE.Sprite(sigShardMat);
+      m.position.z = 0.02;
+      g.add(m);
+      sigShards.push(m);
+    }
+
+    // The particle halo, swirling.
+    const SIGIL_PARTICLES = 26;
+    const sigPGeo = new THREE.BufferGeometry();
+    const sigPPos = new Float32Array(SIGIL_PARTICLES * 3);
+    const sigPSeed = [];
+    for (let i = 0; i < SIGIL_PARTICLES; i++) {
+      sigPSeed.push({
+        angle: Math.random() * Math.PI * 2,
+        radius: 0.35 + Math.random() * 0.35,
+        speed: 0.4 + Math.random() * 1.4,
+        wobble: Math.random() * Math.PI * 2,
+        y: (Math.random() - 0.5) * 0.1,
+      });
+    }
+    sigPGeo.setAttribute('position', new THREE.BufferAttribute(sigPPos, 3));
+    const sigPMat = new THREE.PointsMaterial({
+      map: glowTex,
+      size: 0.055,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      color: new THREE.Color(CONSECUTIVE_GLOW.accent),
+      opacity: 0,
+      sizeAttenuation: true,
+    });
+    const sigParticles = new THREE.Points(sigPGeo, sigPMat);
+    sigParticles.frustumCulled = false;
+    g.add(sigParticles);
 
     group.add(g);
-    return { side, g, outer, inner, outerMat, innerMat, rimMat, coreMat, kick: 0 };
+    return {
+      side, g,
+      sigCore, sigCoreMat,
+      sigOuter, sigOuterMat,
+      sigMid, sigMidMat,
+      sigInner, sigInnerMat,
+      sigShards, sigShardMat,
+      sigPGeo, sigPPos, sigPSeed, sigPMat,
+      kick: 0,
+    };
   }
 
   const sideCircles = [makeSideCircle(-1), makeSideCircle(1)];
@@ -634,8 +706,36 @@ export function createMagicCircle(camera) {
   let volleyFade = 0;
   /** Seconds of volley left once the stream starts; -1 = open, stay. */
   let volleyWindowLeft = -1;
+  /*
+   * The main circle's hold: while it is counting down, the hero circle stays
+   * active through the five seconds of fire time instead of fading out with
+   * its own release. -1 = no hold.
+   */
+  let volleyHoldT = -1;
   /** The sigils' own clock, so their breath never syncs with the hero's. */
   let volleyTime = 0;
+
+  /*
+   * The word's glow: a golden halo that burns around the hero circle while
+   * "consecutive" is in the chant being typed — the spell knows it is a storm
+   * before a single bolt leaves. Eased, so typing the word in lights it and
+   * deleting the word lets it breathe out.
+   */
+  const haloMat = addMat({
+    map: glowTex,
+    color: new THREE.Color(CONSECUTIVE_GLOW.color),
+    opacity: 0,
+  });
+  const halo = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.7), haloMat);
+  halo.position.z = -0.04;
+  halo.visible = false;
+  group.add(halo);
+  let consecutiveGlowOn = false;
+  let haloFade = 0;
+
+  function setConsecutiveGlow(on) {
+    consecutiveGlowOn = !!on;
+  }
 
   // ------------------------------------------------------------------ state
   let t = 0;
@@ -750,6 +850,30 @@ export function createMagicCircle(camera) {
     // a quarter of a second regardless of the frame rate).
     const approach = (current, target, rate) =>
       target + (current - target) * Math.exp(-rate * dt);
+
+    /*
+     * The consecutive hold: the main circle stays *active* for the whole five
+     * seconds of fire time. The release burst's forward sweep is cancelled
+     * while the hold counts (a held circle that jumps a metre and a half away
+     * and snaps back reads as a glitch), and for as long as no new chant owns
+     * the circle, its visibility and charge rest at a floor instead of fading
+     * to nothing after the release flare. When the window is up, the floor is
+     * lifted and the circle fades on its own.
+     */
+    if (volleyHoldT > 0) {
+      burstT = -1;
+      volleyHoldT -= dt;
+      if (!analysisState.active) {
+        targetVisible = Math.max(targetVisible, 0.62);
+        targetCharge = Math.max(targetCharge, 0.3);
+      }
+      if (volleyHoldT <= 0 && !analysisState.active) {
+        targetVisible = 0;
+        targetCharge = 0;
+        volleyHoldT = -1;
+      }
+    }
+
     visibleAmount = approach(visibleAmount, targetVisible, 14);
     charge = approach(charge, targetCharge, 9);
     // Snap tiny residuals so the fade actually completes.
@@ -908,10 +1032,26 @@ export function createMagicCircle(camera) {
     });
 
     /*
-     * The consecutive sigils: their own clock, their own fade, their own
-     * breath. They live and die independently of the hero circle — the hero
-     * flares and fades on every release, while the sigils stand at their sides
-     * for the whole volley, and each shot leaves through a kick of gold.
+     * The word's golden halo, breathing while "consecutive" is in the chant.
+     */
+    haloFade = approach(haloFade, consecutiveGlowOn ? 1 : 0, 9);
+    if (haloFade > 0.002) {
+      halo.visible = true;
+      haloMat.opacity = haloFade * Math.max(appear, 0.3) * (0.3 + 0.12 * Math.sin(t * 4.2));
+      halo.scale.setScalar(1 + 0.05 * Math.sin(t * 2.6) + haloFade * 0.06);
+    } else if (halo.visible) {
+      halo.visible = false;
+      haloMat.opacity = 0;
+    }
+
+    /*
+     * The consecutive sigils: the hero circle at a third of the size, on their
+     * own clock, on their own fade. They live and die independently of the hero
+     * — the hero flares and is *held* through the stream, while the sigils
+     * stand at its sides for the whole volley, and each shot leaves through a
+     * kick of gold. Every layer turns the way its hero counterpart does: core
+     * pulsing, discs counter-turning, the shard constellation orbiting, the
+     * particle halo swirling.
      */
     if (volleyOpen || volleyFade > 0.001) {
       volleyTime += dt;
@@ -924,10 +1064,12 @@ export function createMagicCircle(camera) {
         volleyFade = 0;
         for (const sc of sideCircles) {
           sc.g.visible = false;
-          sc.outerMat.opacity = 0;
-          sc.innerMat.opacity = 0;
-          sc.rimMat.opacity = 0;
-          sc.coreMat.opacity = 0;
+          sc.sigCoreMat.opacity = 0;
+          sc.sigOuterMat.opacity = 0;
+          sc.sigMidMat.opacity = 0;
+          sc.sigInnerMat.opacity = 0;
+          sc.sigShardMat.opacity = 0;
+          sc.sigPMat.opacity = 0;
         }
       } else {
         for (const sc of sideCircles) {
@@ -935,13 +1077,43 @@ export function createMagicCircle(camera) {
           sc.kick = Math.max(0, sc.kick - dt * 3.4);
           const dirn = sc.side < 0 ? 1 : -1;
           const pulse = 0.72 + 0.28 * Math.sin(volleyTime * 3.2 + (sc.side < 0 ? 0 : Math.PI));
-          sc.g.scale.setScalar(1 + Math.sin(volleyTime * 2.1 + sc.side) * 0.04 + sc.kick * 0.17);
-          sc.outer.rotation.z += dt * 0.9 * dirn;
-          sc.inner.rotation.z -= dt * 1.5 * dirn;
-          sc.outerMat.opacity = (0.8 * pulse + sc.kick * 0.2) * volleyFade;
-          sc.innerMat.opacity = (0.65 * pulse + sc.kick * 0.35) * volleyFade;
-          sc.rimMat.opacity = (0.45 + 0.3 * pulse + sc.kick * 0.5) * volleyFade;
-          sc.coreMat.opacity = (0.28 + 0.22 * pulse + sc.kick * 0.7) * volleyFade;
+          sc.g.scale.setScalar(SIGIL_SCALE * (1 + Math.sin(volleyTime * 2.1 + sc.side) * 0.04 + sc.kick * 0.17));
+
+          // The discs turn the way the hero's do — and faster, at this size.
+          sc.sigOuter.rotation.z += dt * 0.5 * dirn;
+          sc.sigMid.rotation.z -= dt * 0.9 * dirn;
+          sc.sigInner.rotation.z += dt * 1.4 * dirn;
+
+          sc.sigCoreMat.opacity = (0.34 + 0.2 * pulse + sc.kick * 0.6) * volleyFade;
+          sc.sigCore.scale.setScalar(0.9 + Math.sin(volleyTime * 2.4 + sc.side) * 0.06 + sc.kick * 0.5);
+          sc.sigOuterMat.opacity = (0.85 * pulse + sc.kick * 0.15) * volleyFade;
+          sc.sigMidMat.opacity = (0.7 * pulse + sc.kick * 0.3) * volleyFade;
+          sc.sigInnerMat.opacity = (0.8 * pulse + sc.kick * 0.25) * volleyFade;
+
+          // The shard constellation, orbiting.
+          sc.sigShardMat.opacity = 0.85 * volleyFade;
+          const shardRadius = 0.44 + sc.kick * 0.1;
+          sc.sigShards.forEach((sp, i) => {
+            const a = volleyTime * (0.9 + i * 0.06) * dirn + (i / sc.sigShards.length) * Math.PI * 2;
+            sp.position.set(
+              Math.cos(a) * shardRadius,
+              Math.sin(a) * shardRadius,
+              0.02 + Math.sin(a * 3) * 0.02,
+            );
+            sp.scale.setScalar(0.055 + Math.sin(volleyTime * 5 + i * 1.7) * 0.016 + sc.kick * 0.05);
+          });
+
+          // The particle halo, swirling outward with each kick.
+          for (let i = 0; i < sc.sigPSeed.length; i++) {
+            const sd = sc.sigPSeed[i];
+            const a = sd.angle + volleyTime * sd.speed * 0.5;
+            const r = sd.radius + Math.sin(volleyTime * 2.1 + sd.wobble) * 0.035 + sc.kick * 0.06;
+            sc.sigPPos[i * 3] = Math.cos(a) * r;
+            sc.sigPPos[i * 3 + 1] = Math.sin(a) * r * 0.98 + sd.y;
+            sc.sigPPos[i * 3 + 2] = Math.sin(volleyTime * 3 + sd.wobble) * 0.03;
+          }
+          sc.sigPGeo.attributes.position.needsUpdate = true;
+          sc.sigPMat.opacity = (0.6 + 0.3 * pulse) * volleyFade;
         }
       }
     }
@@ -1007,11 +1179,20 @@ export function createMagicCircle(camera) {
   function closeVolley() {
     volleyOpen = false;
     volleyWindowLeft = -1;
+    // The hold is lifted with the promise: the main circle fades on its own
+    // unless a fresh chant already owns it.
+    volleyHoldT = -1;
+    if (!analysisState.active) {
+      targetVisible = 0;
+      targetCharge = 0;
+    }
   }
 
   function volleyWindow(seconds) {
     volleyOpen = true;
     volleyWindowLeft = Math.max(0.2, Number(seconds) || 0);
+    // The main circle stays active for the whole fire time, not just the flare.
+    volleyHoldT = volleyWindowLeft;
   }
 
   function volleyKick(side) {
@@ -1039,6 +1220,7 @@ export function createMagicCircle(camera) {
     volleyWindow,
     volleyKick,
     volleyMuzzle,
+    setConsecutiveGlow,
 
     /**
      * Shape the circle for a cast that is building.
