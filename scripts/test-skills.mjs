@@ -336,6 +336,51 @@ test('hybrid clusters grow outward and never share a line', () => {
   }
 });
 
+test('each school\'s branches are evenly spaced across its own wedge', () => {
+  /*
+   * "Make sure everything is evenly spaced."
+   *
+   * Branches used to sit at `i / (n - 1) - 0.5` across the wedge, which pins the
+   * first branch to the left edge and the last to the right. The spacing between
+   * branches was then uniform but the gap to the wedge boundary was half a slice
+   * on one side and none on the other, so each fan read as lopsided and the six
+   * fans together read as an uneven wheel. Placing each branch at the centre of
+   * its own slice makes every gap equal by construction.
+   *
+   * The assertion is on the *stored* angle rather than on the position, because
+   * positions are translated by the bounds pass and the relaxation moves nodes
+   * radially; the angle is the wedge's own decision and is what must be even.
+   */
+  const W = layoutWorld(TREE);
+  for (const school of TREE.schools) {
+    const nodes = W.nodes.filter((n) => n.kind === 'node' && n.element === school.id);
+    assert.ok(nodes.length > 0, `${school.id} has no branch nodes`);
+
+    /*
+     * The innermost chain ring, one node per branch.
+     *
+     * The wedge widens a little at each ring by design — branches visibly
+     * diverge — and capstones fan sideways onto their own ring, so neither is a
+     * fair sample of "how are the branches spaced". The first ring is the one
+     * place every branch contributes exactly one node at exactly its own angle.
+     */
+    const radii = nodes.filter((n) => !n.capstone).map((n) => Math.hypot(n.x - W.cx, n.y - W.cy));
+    const firstRing = Math.min(...radii);
+    const base = nodes.filter((n) => !n.capstone && Math.abs(Math.hypot(n.x - W.cx, n.y - W.cy) - firstRing) < 4.5);
+    assert.equal(base.length, school.branches.length, `${school.id}: expected one node per branch on the first ring`);
+    const angles = base.map((n) => n.angle).sort((a, b) => a - b);
+
+    const steps = angles.slice(1).map((a, i) => a - angles[i]);
+    const mean = steps.reduce((s, v) => s + v, 0) / steps.length;
+    for (const step of steps) {
+      assert.ok(
+        Math.abs(step - mean) < 0.02,
+        `${school.id} branches are unevenly spaced: step ${step.toFixed(3)} vs mean ${mean.toFixed(3)}`,
+      );
+    }
+  }
+});
+
 test('triple-element abilities sit outside the hybrid band', () => {
   const W = layoutWorld(TREE);
   const hybridMax = Math.max(

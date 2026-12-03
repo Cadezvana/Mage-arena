@@ -47,11 +47,30 @@ export const RING_CAPSTONE = 148.0;
  */
 const RING_HYBRID = [176.0, 190.0, 204.0, 218.0, 232.0, 246.0];
 
-/** Four rings for the triples. */
+/** Where the triples sit. */
 const RING_TRIPLE = 264.0;
 
-/** Half-width of a school's angular wedge, in radians. */
-const WEDGE_HALF = 0.36;
+/**
+ * Angular step between triples that share a ring position, in radians.
+ *
+ * 0.17 rad is about 45 units of arc at the triple ring — a little over one
+ * node's diameter, so a pair clears without touching and still clearly belongs
+ * to the same wedge of the wheel.
+ */
+const TRIPLE_FAN = 0.17;
+
+/**
+ * Half-width of a school's angular wedge, in radians.
+ *
+ * Each school owns a sixth of the wheel — 1.047 rad — and this is the half-width
+ * of the fan its four branches spread across. At 0.36 the wedge was 0.72 rad, so
+ * four branches sat in the middle 69% of the school's own sixth with a wide
+ * empty gutter on either side, and the ring read as a tight clump with nothing
+ * around it. At 0.45 the fan uses most of its sixth and leaves a 0.147 rad
+ * gutter between neighbours — enough to see the boundary between schools
+ * without the wheel reading as six separate pies.
+ */
+const WEDGE_HALF = 0.45;
 
 /** Node radius per tier, in tree units. */
 export const NODE_RADIUS = {
@@ -430,7 +449,18 @@ export function layoutWorld(tree, names = {}, { register = 0 } = {}) {
     branches.forEach((branch, bi) => {
       const chain = branch.nodes.filter((n) => !n.capstone);
       const caps = branch.nodes.filter((n) => n.capstone);
-      const offset = branches.length > 1 ? bi / (branches.length - 1) - 0.5 : 0;
+      /*
+       * Branches sit at the *centres* of equal slices, not at the ends.
+       *
+       * `bi / (n - 1) - 0.5` puts the first branch on the left edge of the wedge
+       * and the last on the right edge, so the outer two have the wedge boundary
+       * against one side and a full slice against the other, and the spacing
+       * reads as uneven even though it is arithmetically regular. Centring each
+       * branch in its own slice makes the gaps uniform by construction: the gap
+       * between any two neighbours is the same, and the gap to the wedge edge is
+       * half of it on both sides.
+       */
+      const offset = branches.length > 0 ? (bi + 0.5) / branches.length - 0.5 : 0;
 
       let previous = core;
       chain.forEach((node, i) => {
@@ -630,6 +660,36 @@ export function layoutWorld(tree, names = {}, { register = 0 } = {}) {
 
   // ----------------------------------------------------------------- the triples
   const secrets = tree.secrets || [];
+  /*
+   * Group the triples by ring position, so each group can be fanned around its
+   * own centre. Computed before the loop because a fan's width depends on how
+   * large its group is, which is not known until every mean has been read.
+   */
+  const tripleGroups = new Map();
+  {
+    const buckets = [];
+    secrets.forEach((secret, idx) => {
+      let sx = 0;
+      let sy = 0;
+      for (const el of secret.elements) {
+        const ang = CORE_ANGLE[el];
+        sx += Math.sin(ang);
+        sy += Math.cos(ang);
+      }
+      const mean = Math.atan2(sx, sy);
+      let bucket = buckets.find((b) => Math.abs(angleDelta(b.mean, mean)) < 0.08);
+      if (!bucket) {
+        bucket = { mean, members: [] };
+        buckets.push(bucket);
+      }
+      bucket.members.push(idx);
+    });
+    for (const bucket of buckets) {
+      bucket.members.forEach((idx, slot) => {
+        tripleGroups.set(idx, { slot, count: bucket.members.length });
+      });
+    }
+  }
   secrets.forEach((secret, i) => {
     // Direction: circular mean of the contributing schools.
     let sx = 0;
@@ -641,8 +701,17 @@ export function layoutWorld(tree, names = {}, { register = 0 } = {}) {
     }
     const mean = Math.atan2(sx, sy);
 
-    // Several triples share a mean; fan them out so they do not stack.
-    const spread = (i - (secrets.length - 1) / 2) * 0.115;
+    /*
+     * Several triples share a mean; fan each group around its own centre.
+     *
+     * The fan used to be `(i - (n - 1) / 2) * 0.115` over the *global* index,
+     * which centres the whole list rather than each ring position. Triples whose
+     * means coincide then sat a fixed step apart wherever that group happened to
+     * fall, while triples in different groups got whatever the index difference
+     * gave them. The outer ring was twenty-one nodes at visibly random spacing.
+     */
+    const group = tripleGroups.get(i) || { slot: 0, count: 1 };
+    const spread = group.count > 1 ? (group.slot - (group.count - 1) / 2) * TRIPLE_FAN : 0;
     const a = mean + spread;
     /*
      * Triples sit just outside the hybrid ring, not far beyond it.
