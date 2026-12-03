@@ -98,9 +98,18 @@ export function createWorld(scene) {
         float h = clamp(dir.y * 1.25 + 0.08, 0.0, 1.0);
         vec3 color = mix(bottomColor, midColor, smoothstep(0.0, 0.45, h));
         color = mix(color, topColor, smoothstep(0.45, 1.0, h));
-        float sun = pow(max(dot(dir, normalize(sunDir)), 0.0), 260.0);
-        float halo = pow(max(dot(dir, normalize(sunDir)), 0.0), 12.0) * 0.22;
-        color += vec3(1.0, 0.95, 0.82) * (sun * 1.6 + halo);
+        vec3 sd = normalize(sunDir);
+        float sunDot = max(dot(dir, sd), 0.0);
+        float sun = pow(sunDot, 260.0);
+        float halo = pow(sunDot, 12.0) * 0.22;
+        // A broad warm wash around the sun's side of the sky, so the light
+        // has a source you can feel even looking away from the disc.
+        float warm = pow(sunDot, 3.2) * 0.14;
+        // And a thin bright haze hugging the horizon line, the way real
+        // atmosphere thickens where you look through the most of it.
+        float haze = pow(1.0 - abs(dir.y), 9.0) * 0.10;
+        color += vec3(1.0, 0.95, 0.82) * (sun * 1.6 + halo + warm);
+        color += vec3(0.82, 0.91, 1.0) * haze;
         gl_FragColor = vec4(color, 1.0);
       }
     `,
@@ -258,13 +267,57 @@ export function createWorld(scene) {
 
   // --------------------------------------------------------------- grass tufts
   const tuftCount = 5200;
-  const bladeGeo = new THREE.ConeGeometry(0.055, 0.42, 3, 1, true);
+  // Three height segments, not one: the wind bends the blade along a curve,
+  // and a curve needs vertices to curve through. One segment could only lean.
+  const bladeGeo = new THREE.ConeGeometry(0.055, 0.42, 3, 3, true);
   bladeGeo.translate(0, 0.21, 0);
   const bladeMat = new THREE.MeshStandardMaterial({
     color: 0x4f9e33,
     roughness: 0.9,
     side: THREE.DoubleSide,
   });
+
+  /*
+   * Wind through the meadow.
+   *
+   * The bend happens in the vertex shader — 5200 instanced blades never
+   * touch the CPU again per frame — and it is weighted by height, so roots
+   * stay planted and tips swing. Each tuft gets its own phase from its world
+   * position, which turns the gust into something that *travels* across the
+   * field instead of the whole meadow flexing in unison like one sheet of
+   * plywood. Two detuned sine waves keep the rhythm from looking metronomic.
+   *
+   * The shadows keep the old static shape; at this scale a blade is a soft
+   * dapple and nobody reads the difference between a dappling and a
+   * swaying one.
+   */
+  const windUniform = { value: 0 };
+  bladeMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uWind = windUniform;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', /* glsl */ `
+        #include <common>
+        uniform float uWind;
+      `)
+      .replace('#include <begin_vertex>', /* glsl */ `
+        #include <begin_vertex>
+        #ifdef USE_INSTANCING
+          {
+            vec3 iOrigin = instanceMatrix[3].xyz;
+            float phase = iOrigin.x * 0.35 + iOrigin.z * 0.27;
+            float height = clamp(position.y / 0.42, 0.0, 1.0);
+            float bend = height * height;
+            float gust = sin(uWind * 1.7 + phase) * 0.62
+                       + sin(uWind * 0.83 + phase * 1.7) * 0.38;
+            transformed.x += gust * bend * 0.17;
+            transformed.z += gust * bend * 0.10;
+          }
+        #endif
+      `);
+  };
+  // Without a distinct cache key the injected shader can collide with the
+  // cache entry of a plain MeshStandardMaterial elsewhere in the scene.
+  bladeMat.customProgramCacheKey = () => 'grass-wind';
   const blades = new THREE.InstancedMesh(bladeGeo, bladeMat, tuftCount);
   const dummy = new THREE.Object3D();
   const tint = new THREE.Color();
@@ -289,6 +342,9 @@ export function createWorld(scene) {
   blades.castShadow = true;
   blades.receiveShadow = true;
   scene.add(blades);
+  updaters.push((t) => {
+    windUniform.value = t;
+  });
 
   // ------------------------------------------------------------------ rocks
   const rockMat = new THREE.MeshStandardMaterial({ color: 0xa7a08f, roughness: 1, flatShading: true });
@@ -428,6 +484,82 @@ export function createWorld(scene) {
       b.l.rotation.z = flap;
       b.r.rotation.z = Math.PI - flap;
     }
+  });
+
+  // ------------------------------------------------------ drifting motes
+  /*
+   * Pollen and dust hanging in the light.
+   *
+   * A sunlit meadow with nothing in the air reads as a screenshot: the eye
+   * has no depth cue between the grass and the far hills. A couple of hundred
+   * warm specks, drifting on slow arcs and twinkling as they turn, give the
+   * air something to hold — and because they are additive, they sit *in* the
+   * light rather than on top of it. Bloom in postfx picks the bright ones up
+   * for free.
+   *
+   * One draw call, 260 points, positions and colours rewritten per frame —
+   * cheap enough to run on the performance preset too.
+   */
+  const moteCount = 260;
+  const motePos = new Float32Array(moteCount * 3);
+  const moteCol = new Float32Array(moteCount * 3);
+  const moteState = [];
+  for (let i = 0; i < moteCount; i++) {
+    const a = hash(i, 201) * Math.PI * 2;
+    const r = 4 + Math.pow(hash(i, 202), 0.6) * 92;
+    const x = Math.cos(a) * r;
+    const z = Math.sin(a) * r;
+    const y = 0.4 + hash(i, 203) * 8.5;
+    motePos[i * 3] = x;
+    motePos[i * 3 + 1] = y;
+    motePos[i * 3 + 2] = z;
+    moteState.push({
+      x, y, z,
+      phase: hash(i, 204) * Math.PI * 2,
+      speed: 0.12 + hash(i, 205) * 0.25,
+      drift: 0.3 + hash(i, 206) * 0.7,
+      twinkle: 0.7 + hash(i, 207) * 1.5,
+      warm: 0.85 + hash(i, 208) * 0.15,
+    });
+  }
+  const moteGeo = new THREE.BufferGeometry();
+  moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
+  moteGeo.setAttribute('color', new THREE.BufferAttribute(moteCol, 3));
+  const moteMat = new THREE.PointsMaterial({
+    size: 0.11,
+    map: makeSoftCircleTexture('rgba(255,246,220,0.95)', 'rgba(255,246,220,0)'),
+    transparent: true,
+    opacity: 0.8,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    sizeAttenuation: true,
+    vertexColors: true,
+    fog: false,
+  });
+  const motes = new THREE.Points(moteGeo, moteMat);
+  // The positions move every frame and the bounding sphere is computed once;
+  // culling against a stale sphere would pop motes out at the screen edges.
+  motes.frustumCulled = false;
+  scene.add(motes);
+  updaters.push((t) => {
+    const pos = moteGeo.attributes.position;
+    const col = moteGeo.attributes.color;
+    for (let i = 0; i < moteCount; i++) {
+      const m = moteState[i];
+      const a = m.phase + t * m.speed * 0.22;
+      pos.setXYZ(
+        i,
+        m.x + Math.sin(a) * m.drift,
+        m.y + Math.sin(t * m.speed * 1.7 + m.phase * 2.1) * 0.55,
+        m.z + Math.cos(a * 0.8) * m.drift,
+      );
+      // Twinkle in warm gold: dark points under additive blending read as
+      // faint ones, so this is a fade without touching per-point opacity.
+      const tw = (0.4 + 0.6 * (0.5 + 0.5 * Math.sin(t * m.twinkle + m.phase * 3.3))) * m.warm;
+      col.setXYZ(i, tw, tw * 0.93, tw * 0.74);
+    }
+    pos.needsUpdate = true;
+    col.needsUpdate = true;
   });
 
   return world;

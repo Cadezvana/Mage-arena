@@ -17,10 +17,17 @@ export const DEFAULTS = {
   look: { robe: 'scholar', wand: 'oak', sigil: 'common' },
 };
 
+/*
+ * `bloomStrength` drives postfx.js: 0 means the composer is torn down and the
+ * scene renders straight to the canvas, so the performance preset pays nothing
+ * for bloom. `samples` is MSAA on the composer's scene target — with a
+ * composer in the loop the canvas' own antialias flag no longer covers the
+ * scene pass, so the target carries it instead.
+ */
 const QUALITY = {
-  high: { label: 'High', pixelRatio: 2, shadows: true, antialias: true, note: 'Full detail' },
-  balanced: { label: 'Balanced', pixelRatio: 1.25, shadows: true, antialias: true, note: 'Sharper frames' },
-  performance: { label: 'Performance', pixelRatio: 1, shadows: false, antialias: false, note: 'Smoothest' },
+  high: { label: 'High', pixelRatio: 2, shadows: true, antialias: true, bloomStrength: 0.6, samples: 4, note: 'Full detail' },
+  balanced: { label: 'Balanced', pixelRatio: 1.25, shadows: true, antialias: true, bloomStrength: 0.45, samples: 4, note: 'Sharper frames' },
+  performance: { label: 'Performance', pixelRatio: 1, shadows: false, antialias: false, bloomStrength: 0, samples: 0, note: 'Smoothest' },
 };
 
 export const QUALITY_PRESETS = QUALITY;
