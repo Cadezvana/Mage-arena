@@ -141,7 +141,7 @@ export function castPose(k) {
    * Three beats, not one ramp.
    *
    * A single smooth curve made every cast feel the same whatever its length —
-   * the eye reads shape, not duration, so a 0.9s cast and a 2.75s cast looked
+   * the eye reads shape, not duration, so a 0.9s cast and a 3.75s cast looked
    * identical and only the clock differed. Splitting the build into a gather, a
    * shape and a release gives the long casts something to *do*:
    *

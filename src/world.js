@@ -30,9 +30,17 @@ const WORLD_SEGMENTS = 200;
 export function groundHeight(x, z) {
   const d = Math.sqrt(x * x + z * z);
   const plain = d < 40 ? 0 : Math.pow(Math.min(1, (d - 40) / 170), 2) * 26;
+  /*
+   * The hills run ~50% taller than they used to.
+   *
+   * The arena itself (inside r=34) stays dead flat — the gate below is what
+   * guarantees it — but the country around it is meant to read as country:
+   * rolling ground you can see over from the rim, not a flat plain with a
+   * plateau on the horizon.
+   */
   const hills =
-    (noise2(x * 0.018 + 11, z * 0.018 - 4) - 0.5) * 7 +
-    (noise2(x * 0.05 - 3, z * 0.05 + 8) - 0.5) * 2.2;
+    (noise2(x * 0.018 + 11, z * 0.018 - 4) - 0.5) * 10.5 +
+    (noise2(x * 0.05 - 3, z * 0.05 + 8) - 0.5) * 3.4;
   return plain + hills * Math.min(1, Math.max(0, (d - 34) / 40));
 }
 

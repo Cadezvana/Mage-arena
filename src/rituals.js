@@ -95,6 +95,18 @@ export function createRituals(scene) {
     if (!caster) return null;
 
     /*
+     * Grand tiers draw grander circles on the ground.
+     *
+     * The `radius` handed in is sized for the caster's own ritual; an ultimate
+     * or ancient's release field is scaled by how much wider its tether ring
+     * opens (normalised against the old ultimate value), so the ground record
+     * of a Worldbreaker is a field of big circles rather than the master-sized
+     * one. Master and below get `1` — unchanged.
+     */
+    const ringScale = Math.max(1, spec.ring / 2.5);
+    const echoRadius = radius * ringScale;
+
+    /*
      * Where the echo's circles go.
      *
      * The caster's own circle is always the first, because the ground under the
@@ -124,9 +136,9 @@ export function createRituals(scene) {
       for (let i = 0; i < n; i++) {
         const a = (i / n) * Math.PI * 2 + 0.4;
         positions.push({
-          x: c.x + Math.cos(a) * radius * ECHO_SPREAD * 0.55,
+          x: c.x + Math.cos(a) * echoRadius * ECHO_SPREAD * 0.55,
           y: 0,
-          z: c.z + Math.sin(a) * radius * ECHO_SPREAD * 0.55,
+          z: c.z + Math.sin(a) * echoRadius * ECHO_SPREAD * 0.55,
         });
       }
     } else {
@@ -135,9 +147,9 @@ export function createRituals(scene) {
       for (let i = 0; i < n; i++) {
         const a = (i / n) * Math.PI * 2 + 0.6;
         positions.push({
-          x: caster.x + Math.cos(a) * radius * ECHO_SPREAD,
+          x: caster.x + Math.cos(a) * echoRadius * ECHO_SPREAD,
           y: 0,
-          z: caster.z + Math.sin(a) * radius * ECHO_SPREAD,
+          z: caster.z + Math.sin(a) * echoRadius * ECHO_SPREAD,
         });
       }
     }
@@ -148,7 +160,7 @@ export function createRituals(scene) {
       tier,
       // The anchor behind the caster is drawn a little smaller than the rest so
       // it cannot dominate the frame from close range.
-      radius,
+      radius: echoRadius,
       life: 1.5,
       at: positions,
       scales: positions.map((_, i) => (i === 0 ? 0.5 : 1)),
