@@ -3733,6 +3733,17 @@ document.getElementById('pause-quit-button').addEventListener('click', () => {
   audio.ui();
   returnToMenu();
 });
+/*
+ * The in-game exit button. It reaches `returnToMenu` directly — no pause step
+ * first, because the states it can actually be clicked in (cursor free, game
+ * running or not locked) are exactly the states where pausing then unpausing
+ * would flash a menu on the way out. The click never reaches the canvas, so
+ * it cannot double as a cast or a lock request.
+ */
+document.getElementById('hud-menu-button').addEventListener('click', () => {
+  audio.ui();
+  returnToMenu();
+});
 
 // ---------------------------------------------------------------------------
 // Resize

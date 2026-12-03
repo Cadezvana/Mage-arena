@@ -214,6 +214,57 @@ body.playing #hud {
   transition: opacity 0.25s ease, transform 0.25s ease;
 }
 
+/*
+ * The in-game exit button — top-right, the corner nothing else uses.
+ *
+ * It lives inside #hud, so it inherits the HUD's two rules for free: it only
+ * exists while `body.playing` (the HUD is otherwise opacity 0) and a button
+ * inside the HUD keeps `pointer-events: auto` against the HUD's blanket none.
+ * The display guard below is belt-and-braces against a phantom click landing
+ * on an invisible button between states — the overlays sit above it anyway,
+ * but an exit that can be clicked while you cannot see it is a trap.
+ */
+.hud-menu-btn {
+  position: absolute;
+  top: 20px;
+  right: 22px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 13px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: rgba(232, 222, 200, 0.72);
+  background: rgba(12, 10, 8, 0.55);
+  border: 1px solid rgba(196, 172, 122, 0.28);
+  border-radius: 2px;
+  cursor: pointer;
+  transition: color 0.2s ease, border-color 0.2s ease, background 0.2s ease;
+}
+
+.hud-menu-btn:hover {
+  color: #fff6e2;
+  border-color: rgba(232, 205, 148, 0.65);
+  background: rgba(26, 20, 13, 0.78);
+}
+
+.hud-menu-btn:active {
+  background: rgba(38, 28, 16, 0.85);
+}
+
+.hud-menu-btn .hmb-glyph {
+  font-size: 12px;
+  line-height: 1;
+  opacity: 0.85;
+}
+
+body:not(.playing) .hud-menu-btn {
+  display: none;
+}
+
 .ch-dot {
   position: absolute;
   left: 50%;
