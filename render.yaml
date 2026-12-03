@@ -1,0 +1,62 @@
+# Render.com blueprint for MAGE ARENA.
+#
+# The game is a static bundle *plus* a WebSocket room server, and the room server
+# already serves both on one port (see server/room-server.mjs). That is the whole
+# reason this is a Web Service rather than a Static Site: a Static Site would
+# serve the HTML but there would be nowhere for /ws to land, so every duel would
+# sit in "connecting" forever.
+#
+# To deploy: push this file, then in Render choose
+#   New → Blueprint → pick this repo
+# and Render reads everything below. The alternative — New → Web Service and
+# typing the same fields by hand — is documented at the bottom.
+
+services:
+  - type: web
+    name: mage-arena
+    runtime: node
+    plan: free
+    region: ohio
+    branch: main
+    # `npm ci` installs exactly what package-lock.json pins; `npm run build`
+    # produces dist/, which the room server then serves.
+    buildCommand: npm ci && npm run build
+    startCommand: npm run server
+    healthCheckPath: /healthz
+    # Render assigns PORT itself and the server reads it (`process.env.PORT`), so
+    # there is nothing to configure for the port. HOST defaults to 0.0.0.0, which
+    # is what Render needs to route traffic in.
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      # `ws` is a dependency, so NODE_ENV=production keeps devDependencies out of
+      # the runtime image. Vite is a devDependency, but it is only needed during
+      # buildCommand, so it is installed there by `npm ci` and never shipped.
+      - key: NODE_ENV
+        value: production
+
+# ---------------------------------------------------------------------------
+# Doing it by hand instead (New → Web Service)
+# ---------------------------------------------------------------------------
+#
+#   Repository        Cadezvana/Mage-arena
+#   Branch            main
+#   Runtime           Node
+#   Build Command     npm ci && npm run build
+#   Start Command     npm run server
+#   Health Check      /healthz
+#   Instance Type     Free
+#
+# Notes that are easy to get wrong:
+#
+#   - **Do not** set the start command to `npm run preview` or `vite`. Those serve
+#     the static bundle and nothing else; the duel socket lives on the same port
+#     and only `server/room-server.mjs` speaks both protocols.
+#   - **Do not** set a PORT env var. Render injects one and the server reads it.
+#     Setting it manually pins the app to a port Render is not routing to.
+#   - The free instance sleeps after 15 minutes idle and cold-starts in about
+#     30–50 seconds. An open duel connection keeps it awake; a player arriving
+#     to a sleeping instance will see the loading screen for a moment.
+#   - WebSockets work on Render's free tier over wss:// automatically because the
+#     site is HTTPS. `src/net/client.js` already picks `wss:` when the page is
+#     https, so no configuration is needed there either.
