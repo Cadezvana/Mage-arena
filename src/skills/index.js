@@ -23,6 +23,7 @@ import light from './data/light.js';
 import dark from './data/dark.js';
 import FUSION_DATA from './data/fusions.js';
 import TRIPLE_DATA from './data/triples.js';
+import ANCIENT_DATA from './data/ancients.js';
 
 // ---------------------------------------------------------------------------
 // Tier metadata
@@ -214,6 +215,28 @@ function finish(node) {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Ancient assembly
+// ---------------------------------------------------------------------------
+
+/*
+ * Ancients live beside the tree rather than inside a school.
+ *
+ * They are keyed to elements by the *chant*, not by the branch they hang off, so
+ * putting one under a school would say it belonged to that school — which is the
+ * one thing it does not do. `elements: []` is the honest value: no element owns
+ * it yet, and `zoneShape` fills them in when it is cast.
+ */
+const ANCIENTS = (ANCIENT_DATA.nodes || []).map((node) => finish({
+  ...node,
+  kind: 'ancient',
+  ancient: true,
+  tier: 'ancient',
+  elements: node.elements || [],
+  requires: [],
+  requiredMastery: requiredMasteryFor('ancient'),
+}));
+
 export const TREE = {
   schools: SCHOOLS.map((s) => ({
     ...s,
@@ -224,6 +247,7 @@ export const TREE = {
     nodes: p.nodes.map((n) => ({ ...finish(n), tier: n.tier })),
   })),
   secrets: SECRETS.map((s) => finish(s)),
+  ancients: ANCIENTS,
 };
 
 TREE.__index = indexTree(TREE);

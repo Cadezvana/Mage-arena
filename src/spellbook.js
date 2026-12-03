@@ -256,7 +256,15 @@ export function spellFromNode(node, { rank = 1, mastery = 0 } = {}) {
      * read wrong in their element's plain colour. The renderer uses this to pick
      * the body it draws and the colour it glows.
      */
-    substance: substanceOf(node.name, element, node.combat || node.desc || ''),
+    /*
+     * An Ancient has no element until it is cast, so it has no substance yet.
+     *
+     * Every other spell's colour comes from what it is made of. A Mana Zone's
+     * colour comes from the chant that raises it, so resolving a substance here
+     * would bake in an arcane grey that the caster could never escape. `null` is
+     * the honest value and the renderer fills it in from the zone's elements.
+     */
+    substance: node.ancient ? null : substanceOf(node.name, element, node.combat || node.desc || ''),
     /*
      * The form the spell should take on screen, read from its own description.
      *

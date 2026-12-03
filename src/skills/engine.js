@@ -84,6 +84,17 @@ export const TIERS = {
   master: { key: 'master', label: 'Master', nodeCost: 4, cost: 4, mastery: 6, level: 10, order: 3 },
   ultimate: { key: 'ultimate', label: 'Ultimate', nodeCost: 5, cost: 5, mastery: 8, level: 14, order: 4 },
   transformation: { key: 'transformation', label: 'Transformation', nodeCost: 6, cost: 6, mastery: 9, level: 18, order: 5 },
+  /*
+   * Ancient sits above everything else on the ladder, and it is deliberately
+   * *not* a bigger ultimate.
+   *
+   * An ultimate is the top of one school's ladder; a transformation is a form
+   * you wear. An Ancient spell is one nobody teaches and nobody masters — it is
+   * recovered, and it answers to a chant no school asks for. It costs more than
+   * any transformation and wants mastery of the whole circle rather than one
+   * school, because what it does is combine elements that do not normally meet.
+   */
+  ancient: { key: 'ancient', label: 'Ancient', nodeCost: 8, cost: 8, mastery: 10, level: 24, order: 6 },
 };
 
 export const NODE_TYPES = {
@@ -218,6 +229,18 @@ export function indexTree(tree) {
 
   for (const secret of tree.secrets) {
     nodes.set(secret.id, { ...secret, element: secret.element || null, kind: 'secret' });
+  }
+
+  /*
+   * Ancients are indexed last and marked by their own kind.
+   *
+   * They are not school abilities, not fusions and not great works, so folding
+   * them into any of those three counts would be a lie in the codex and in the
+   * tree's own arithmetic. Their `element` stays null: an Ancient's element is
+   * decided by the chant that casts it, and there is no chant yet at index time.
+   */
+  for (const ancient of tree.ancients || []) {
+    nodes.set(ancient.id, { ...ancient, element: null, kind: 'ancient', ancient: true });
   }
 
   return { nodes, byElement, pairs, tree };

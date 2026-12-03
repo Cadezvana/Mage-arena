@@ -38,6 +38,13 @@ export const TIER_TICKS = {
   master: 4,
   ultimate: 5,
   transformation: 6,
+  /*
+   * Seven ticks for an Ancient: one more than a transformation and visibly the
+   * most of any tier, so a player can read "this is above everything I know"
+   * from the circle alone. The dial divides by the tick count, so the number only
+   * has to be larger — it does not need to divide 360.
+   */
+  ancient: 7,
 };
 
 /** Short caption used in the tooltip and detail panel. */

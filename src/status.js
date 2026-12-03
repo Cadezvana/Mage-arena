@@ -163,6 +163,19 @@ export const SPELL_EFFECTS = {
  */
 const BENIGN_SPELLS = new Set(['heal', 'mending', 'renewal']);
 
+/**
+ * Spells that carry their own effect rather than their school's.
+ *
+ * MANA ZONE belongs to no school until it is cast, so there is no signature for
+ * `effectsFor` to fall back on — and an ability that lands as pure nothing is
+ * exactly the lie this file exists to prevent. Its status is the zone itself:
+ * anything standing inside suffers the zone's passive, which is a real, ticking
+ * effect, so it is declared here rather than invented at the call site.
+ */
+export const ANCIENT_EFFECTS = {
+  'ancient-mana-zone': 'wither',
+};
+
 /** Words in a spell's name that imply an effect, whatever its school. */
 const NAME_EFFECTS = [
   [/bleed|cut|slash|claw|razor|edge|blade/i, 'bleed'],
@@ -229,6 +242,7 @@ export function effectsFor({ spellId, title, element, elements, pair, tiers, del
    * and water" should feel like.
    */
   if (BENIGN_SPELLS.has(spellId)) return [...out];
+  if (spellId && ANCIENT_EFFECTS[spellId]) out.add(ANCIENT_EFFECTS[spellId]);
   const list = resolveElements({ element, elements, pair, tiers });
   const school = SCHOOL_EFFECTS[list[0]];
   if (school) out.add(school);

@@ -584,12 +584,22 @@ test('node ids are unique', () => {
   }
 });
 
-test('the tree totals 261 nodes: 150 school, 90 hybrid, 21 triple', () => {
+test('the tree totals 262 nodes: 150 school, 90 hybrid, 21 triple, 1 ancient', () => {
+  /*
+   * The three authored tiers still total 261. The 262nd is the Ancient, which
+   * sits beside the tree rather than inside it: it belongs to no school, so
+   * counting it as a school node would break every per-element total.
+   */
   const stats = treeStats();
-  assert.equal(stats.total, 261);
+  assert.equal(stats.total, 262);
   assert.equal(stats.school, 150);
   assert.equal(stats.hybrids, 90);
   assert.equal(stats.triples, 21);
+  const ancients = [...TREE.__index.nodes.values()].filter((n) => n.kind === 'ancient');
+  assert.equal(ancients.length, 1, 'one Ancient so far');
+  assert.equal(ancients[0].tier, 'ancient');
+  assert.equal(ancients[0].id, 'ancient-mana-zone');
+  assert.equal(stats.total, stats.school + stats.hybrids + stats.triples + ancients.length);
 });
 
 test('every element has UI metadata', () => {

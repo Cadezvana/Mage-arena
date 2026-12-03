@@ -1971,6 +1971,13 @@ test('every castable ability in the tree resolves to a substance', () => {
   for (const node of index.nodes.values()) {
     if (node.type === 'passive' || node.type === 'transformation') continue;
     if (!node.effect) continue;
+    /*
+     * An Ancient is the one exception, and it is a real one: its substance is
+     * whichever elements the chant gives it, so there is nothing to resolve until
+     * the spell is cast. Checking it here would demand a colour for a spell whose
+     * whole point is that it takes the colour you name.
+     */
+    if (node.ancient) continue;
     const sp = spellFromNode(node);
     assert.ok(sp.substance, `${node.name} has a substance`);
     assert.ok(sp.substance.id, `${node.name} substance has an id`);
