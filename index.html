@@ -75,6 +75,26 @@
         </div>
 
         <div id="hud">
+          <!--
+            The in-game exit: a small menu button in the top-right corner, the
+            one corner the HUD never uses. It is visible for the whole session
+            so the way back to the title is never more than a glance away.
+
+            The honest caveat, printed here because the CSS cannot explain it:
+            while the pointer is *locked* to the canvas — normal play, mouse
+            look — the browser gives every click to the game and no DOM button
+            can receive one. That is what Esc is for: it pauses, the pause
+            releases the lock, and the pause menu carries the same exit. This
+            button is the exit for every state where the cursor is free: the
+            game running without a lock, the look-around hint up, a browser
+            that refused the lock. Same destination either way —
+            `returnToMenu()`.
+          -->
+          <button id="hud-menu-button" class="hud-menu-btn" type="button"
+                  title="Return to menu" aria-label="Return to menu">
+            <span class="hmb-glyph" aria-hidden="true">⏻</span><span>Menu</span>
+          </button>
+
           <div id="crosshair">
             <span class="ch-dot"></span>
             <span class="ch-ring"></span>
