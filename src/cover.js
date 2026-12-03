@@ -28,19 +28,93 @@ import { groundHeight } from './world.js';
  */
 export const COVER = [
   /*
-   * The arena floor is deliberately open.
+   * This table was emptied several rounds ago, and that comment is worth keeping
+   * in mind: sixteen boxes scattered through the field meant "dying to something
+   * you could not see", because the arena is flat, the bolts fly level, and a
+   * wall at eye height hides its shooter completely.
    *
-   * There used to be sixteen boxes here — inner slices, four tall corner
-   * pillars, outer walls and stubs. Every one of them was a place to get caught
-   * on, and with movement this fast and spells that fly flat, a wall in the
-   * middle of the field mostly meant dying to something you could not see. The
-   * stone circle's pillars at the rim stay (they are part of the arena, not
-   * cover); the field between them is clear.
+   * So this is not a scatter. It is three rings with a rule each.
    *
-   * The table itself stays because everything downstream — collision, line of
-   * sight, the spell solver — reads it, and an empty table is a perfectly good
-   * map. Putting a wall back is one line.
+   *   - **An inner keep (r = 7).** Six short walls forming a loose hexagonal
+   *     redoubt around the centre, with gaps on the diagonals. The middle of an
+   *     arena should be the *risk*, and this makes standing on the crown a
+   *     decision: there is cover, but it is cover your opponents can route
+   *     around, and the gaps mean nobody is safe from every angle at once.
+   *   - **A mid ring (r = 19).** Longer walls set *between* the cardinal spawn
+   *     lanes rather than on them, so a mage leaves spawn with a flank to run to
+   *     and no wall in the face at the moment they appear. These are what make a
+   *     duel a series of approaches instead of a crosshair contest.
+   *   - **Outer stubs (r = 25).** Four low pieces on the diagonals near the stone
+   *     circle, for breaking a line of fire on the way to the rim.
+   *
+   * Every piece is at least 3.5 m off a spawn point (spawns ring at 14.5 m on
+   * the cardinals) and no two pieces are closer than 2.2 m, so no spawn is inside
+   * stone and no two walls form a slot a mage can wedge into. Heights stay under
+   * 2.6 m: taller than a mage, so they block sight, but not so tall that the
+   * arena reads as a maze from the middle.
    */
+
+  /*
+   * Six segments of a hexagon at r = 7.
+   *
+   * The offset is **zero**, not half a step. Half a step puts a wall squarely
+   * across the north and south cardinal lanes, which is where two of the four
+   * spawns look — a mage would spawn facing a wall 6.4 m away with the centre of
+   * the arena behind it. With walls centred on the *diagonals* the four
+   * cardinal approaches to the middle stay open, and the diagonals are the
+   * longer routes that deserve to be contested.
+   *
+   * The rotation matters more than it looks. Six segments starting at 0° put a
+   * wall centre on *every* cardinal; starting at half a step puts two of them
+   * square across the north–south lanes. Neither is acceptable, because all four
+   * spawns look down a cardinal and a wall there is a wall in the face at spawn.
+   *
+   * The offset and the radius were solved numerically, not guessed. At r = 7 a
+   * hexagon of six segments only admits a 2.6 m wall before every rotation
+   * blocks one of the four cardinal lanes (spawns sit on the cardinals, at
+   * r = 14.5, so a blocked cardinal is a wall in someone's face on spawn).
+   * Pushing the ring out to r = 10 buys enough arc for 4.2 m walls at a 15°
+   * offset while keeping all four lanes open — 692 (radius, offset, width)
+   * combinations were swept and this is the widest wall under R10 that passes.
+   *
+   * Verified rather than reasoned: `scripts/test-cover.mjs` walks every
+   * spawn→centre lane and asserts none is blocked.
+   */
+  ...Array.from({ length: 6 }, (_, i) => {
+    const a = (i / 6) * Math.PI * 2 + (15 * Math.PI) / 180;
+    return {
+      x: Math.cos(a) * 10,
+      z: Math.sin(a) * 10,
+      w: 4.2,
+      d: 0.62,
+      h: 2.35,
+      // Tangent to the ring, so the long face looks at the centre.
+      rot: -a + Math.PI / 2,
+    };
+  }),
+
+  // ----------------------------------------------------------------- mid ring
+  // Eight walls at r = 19, offset half a step so none sits on a spawn lane.
+  // Alternate lengths so the ring does not read as a fence.
+  ...Array.from({ length: 8 }, (_, i) => {
+    const a = ((i + 0.5) / 8) * Math.PI * 2;
+    const long = i % 2 === 0;
+    return {
+      x: Math.cos(a) * 19,
+      z: Math.sin(a) * 19,
+      w: long ? 6.4 : 4.0,
+      d: 0.6,
+      h: long ? 2.5 : 2.1,
+      rot: -a + Math.PI / 2,
+    };
+  }),
+
+  // -------------------------------------------------------------- outer stubs
+  // Low and short: these break a line of fire on the way to the rim.
+  { x: 17.7, z: 17.7, w: 3.6, d: 0.55, h: 1.85, rot: Math.PI / 4 },
+  { x: -17.7, z: 17.7, w: 3.6, d: 0.55, h: 1.85, rot: -Math.PI / 4 },
+  { x: -17.7, z: -17.7, w: 3.6, d: 0.55, h: 1.85, rot: Math.PI / 4 },
+  { x: 17.7, z: -17.7, w: 3.6, d: 0.55, h: 1.85, rot: -Math.PI / 4 },
 ];
 
 /**

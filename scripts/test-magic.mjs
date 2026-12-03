@@ -1593,24 +1593,50 @@ test('the spawn point is never inside a wall', () => {
   assert.equal(blockedAt(0, 0, 0.42), null, 'the middle of the arena stays open');
 });
 
-test('the arena floor ships with no cover walls', () => {
+test('the arena ships with cover, and the cover is a sane amount', () => {
   /*
-   * The field was cleared on purpose: sixteen boxes in the middle of a fast,
-   * flat-firing arena meant dying to something you could not see past. This test
-   * pins that decision so a stray wall cannot reappear unnoticed.
+   * This used to pin the opposite: the field had been cleared on purpose,
+   * because sixteen boxes in the middle of a fast arena meant dying to
+   * something you could not see past. That decision has been reversed — the map
+   * has cover again — but the original worry has not gone away, so it is now
+   * pinned as a *range* rather than as zero.
+   *
+   * Too few pieces and the arena is a shooting gallery; too many and a bolt
+   * cannot cross the middle at all. The bands below are wide enough to allow
+   * redesigning the layout and narrow enough to catch a table that was meant to
+   * be emptied or filled wholesale.
    */
-  assert.equal(COVER.length, 0, 'COVER is empty — the arena is open');
+  assert.ok(COVER.length >= 8, `${COVER.length} pieces is too open to be cover`);
+  assert.ok(COVER.length <= 40, `${COVER.length} pieces is a maze, not an arena`);
 });
 
-test('with no cover, nothing blocks a shot and line of sight is clear', () => {
+test('the middle of the arena is still open ground', () => {
   /*
-   * The collision code is still live and still tested — against a synthetic wall
-   * below — but on the shipped map every ray must be free. If this fails, a wall
-   * came back.
+   * A piece on the centre point is the worst possible placement: both spawns
+   * aim at it, and every long shot in the game passes through it. The cover is
+   * arranged in rings around an empty middle, and this is what keeps that true.
    */
-  assert.equal(blockedAtHeight(0, 1.5, 0), null);
-  assert.equal(segmentHit({ x: 0, z: 0 }, { x: 14, z: 14 }), null, 'the old corner pillar is gone');
-  assert.equal(segmentHit({ x: -25, z: 0 }, { x: 25, z: 0 }), null, 'a full-width shot crosses clean');
+  assert.equal(blockedAtHeight(0, 1.5, 0), null, 'the centre must be clear');
+  assert.equal(blockedAt(0, 0, 0.42), null);
+});
+
+test('a bolt can still cross the arena', () => {
+  /*
+   * Cover that blocks every line of sight is a wall, not cover. At least one
+   * full-width shot has to get through, or the arena is unplayable from the
+   * spawns — `test-cover` proves the four spawn lanes specifically, and this is
+   * the looser invariant for any other axis.
+   */
+  const dirs = [
+    { x: 25, z: 0 },
+    { x: 0, z: 25 },
+    { x: 18, z: 18 },
+    { x: -18, z: 18 },
+  ];
+  const open = dirs.filter(
+    (d) => segmentHit({ x: -d.x, z: -d.z }, { x: d.x, z: d.z }, 0.25) === null,
+  );
+  assert.ok(open.length > 0, 'not one full-width shot crosses the arena');
 });
 
 test('the wall solver still stops a bolt when a wall is put in its path', () => {

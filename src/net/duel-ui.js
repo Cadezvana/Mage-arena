@@ -42,11 +42,39 @@ export function createDuelUi({ multiplayer, onOpen, onClose, onToast }) {
     document.body.classList.toggle('duel-open', open);
     if (open) {
       render();
+      startTicker();
       nameInput.focus({ preventScroll: true });
       onOpen?.();
     } else {
+      stopTicker();
       onClose?.();
     }
+  }
+
+  /*
+   * A second hand for the prep countdown.
+   *
+   * Everything in this panel is otherwise re-rendered from events, which is
+   * right for a lobby — nothing changes on its own. The prep phase breaks that
+   * assumption: it has a number in it that counts down with no message to
+   * announce each second, so an event-driven panel shows "10s" until the fight
+   * starts. Rather than have the server broadcast ten timers a round, the panel
+   * ticks itself, and only while it is actually open.
+   */
+  let ticker = null;
+  const stopTicker = () => {
+    if (!ticker) return;
+    clearInterval(ticker);
+    ticker = null;
+  };
+  function startTicker() {
+    if (ticker || !open) return;
+    ticker = setInterval(() => {
+      if (!open) return stopTicker();
+      const st = multiplayer.getState();
+      if (st.status === 'prep') render();
+      else stopTicker();
+    }, 250);
   }
 
   for (const b of openers) b.addEventListener('click', () => setOpen(true));
@@ -90,6 +118,8 @@ export function createDuelUi({ multiplayer, onOpen, onClose, onToast }) {
         return 'Connecting to the room server…';
       case 'lobby':
         return state.room ? `In room ${state.room}.` : 'Connected. Host a duel, or join one.';
+      case 'prep':
+        return 'Preparing — the fight begins shortly.';
       case 'fighting':
         return 'Duel in progress.';
       case 'over':
@@ -150,7 +180,8 @@ export function createDuelUi({ multiplayer, onOpen, onClose, onToast }) {
       const readyButton = el('duel-ready');
       const me = state.members.find((m) => m.id === state.you);
       const alone = state.members.length < 2;
-      readyButton.disabled = alone || state.status === 'fighting' || Boolean(me?.ready);
+      readyButton.disabled =
+        alone || state.status === 'fighting' || state.status === 'prep' || Boolean(me?.ready);
       readyButton.textContent = me?.ready
         ? 'Ready — waiting'
         : alone
@@ -159,7 +190,14 @@ export function createDuelUi({ multiplayer, onOpen, onClose, onToast }) {
 
       const hint = el('duel-hint');
       if (alone) hint.textContent = `Share the code ${state.room} with the other mage.`;
-      else if (state.status === 'fighting') hint.textContent = 'Fight.';
+      else if (state.status === 'prep') {
+        // The countdown is the whole point of the phase: a hint that just says
+        // "preparing" leaves the player guessing how long they have.
+        const endsAt = state.round?.prepEndsAt;
+        const secs = endsAt ? Math.max(0, Math.ceil(endsAt - Date.now() / 1000)) : null;
+        hint.textContent =
+          secs === null ? 'Preparing…' : `Prepare your spells — ${secs}s`;
+      } else if (state.status === 'fighting') hint.textContent = 'Fight.';
       else if (state.status === 'over') {
         hint.textContent = state.round?.winnerName
           ? `${state.round.winnerName} wins the round.`

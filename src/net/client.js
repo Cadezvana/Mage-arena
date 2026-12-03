@@ -264,7 +264,17 @@ export function createMultiplayer({
         break;
 
       case MSG.ROUND:
-        setStatus({ round: msg, status: msg.phase === 'fight' ? 'fighting' : msg.phase === 'over' ? 'over' : 'lobby' });
+        setStatus({
+          round: msg,
+          status:
+            msg.phase === 'fight'
+              ? 'fighting'
+              : msg.phase === 'over'
+                ? 'over'
+                : msg.phase === 'prep'
+                  ? 'prep'
+                  : 'lobby',
+        });
         if (msg.phase === 'fight') {
           for (const [, r] of remotes) {
             r.hp = STARTING_HP;

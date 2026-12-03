@@ -7549,6 +7549,18 @@ body.typing .nt {
   color: rgba(234, 244, 255, 0.75);
 }
 
+/*
+ * The prep countdown is a deadline; the fight clock is not.
+ *
+ * Only one of the two numbers can be run out, so only one of them is worth
+ * colouring. Gold rather than red: running out of prep starts the fight, it does
+ * not lose you the round.
+ */
+#duel-hud .dh-clock.is-prep {
+  color: #ffcf5c;
+  letter-spacing: 0.04em;
+}
+
 #duel-hud .dh-ping {
   font-size: 11px;
   color: rgba(234, 244, 255, 0.4);

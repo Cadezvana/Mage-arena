@@ -44,7 +44,17 @@ export const RARITY = {
 /** Cost of one summon, in Astral Fragments. */
 export const SUMMON_COST = 100;
 
-/** Fragments handed out for reaching a new character level. */
+/**
+ * Fragments handed out for reaching a new character level.
+ *
+ * `LEVEL_REWARD` is retained as the *base* of the schedule rather than a flat
+ * payout, because the reward is now `50 + 10n` — it climbs with the level. The
+ * curve lives in `fragmentsForLevel` in the protocol module so the client and
+ * any future server-side award agree on the number; this constant is only the
+ * level-0 floor that the formula is built on.
+ *
+ * @deprecated Use `fragmentsForLevel(n)` — a flat reward is no longer correct.
+ */
 export const LEVEL_REWARD = 40;
 
 /** Fragments the player starts with, enough for two summons. */

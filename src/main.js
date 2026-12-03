@@ -27,11 +27,12 @@ import { createDuelUi } from './net/duel-ui.js';
 import { createChat } from './chat.js';
 import { createAccounts, parseChatLine, ADMIN_POWERS } from './accounts.js';
 import {
-  STARTING_HP as DUEL_HP, ROUND_TIME, spawnPoint,
+  STARTING_HP as DUEL_HP, PREP_TIME, spawnPoint,
+  fragmentsForLevel,
 } from './net/protocol.js';
 import { createCosmeticsUi } from './cosmetics-ui.js';
 import { createSummonUi } from './summon-ui.js';
-import { createWardrobe, LEVEL_REWARD } from './wardrobe.js';
+import { createWardrobe } from './wardrobe.js';
 import { resolveLook } from './cosmetics.js';
 import { createProgression, TREE } from './skills/index.js';
 import { MANA_ZONE, judgeZoneChant } from './skills/ancients.js';
@@ -353,12 +354,17 @@ const skillTree = createSkillTreeUi({
 });
 
 /**
- * Levels are the only source of Astral Fragments, so the reward is bound to the
- * level itself rather than to the cast that happened to cause it. Every route to
- * XP pays out, and no caller can cross a threshold without the player seeing it.
+ * Level-up payout: `50 + 10n` fragments for each level crossed.
+ *
+ * The sum is per-level, not `levels × fragmentsForLevel(level)`. Crossing two
+ * levels at once from level 4 to 6 must pay `(50 + 50) + (50 + 60)`, not
+ * `2 × (50 + 60)` — the second formula quietly skips the cheaper earlier level
+ * and overpays. `fromLevel` is the level we were on before the award, so the
+ * levels crossed are `fromLevel + 1` through `level`.
  */
-progression.onLevelUp(({ levels, points, level }) => {
-  const fragments = LEVEL_REWARD * levels;
+progression.onLevelUp(({ levels, points, level, fromLevel = level - levels }) => {
+  let fragments = 0;
+  for (let n = fromLevel + 1; n <= level; n += 1) fragments += fragmentsForLevel(n);
   wardrobe.addFragments(fragments);
   cosmeticsUi?.refreshPurse?.();
   hud.toast(
@@ -588,6 +594,29 @@ const net = createMultiplayer({
       }
     }
     if (evt.t === 'round') handleDuelRound(evt.msg);
+    /*
+     * Astral Fragments for kills and wins.
+     *
+     * Paid from the KILL message rather than from the round-over message,
+     * because the round-over only knows who won — it does not know which blow
+     * ended it, and the same blow is worth a kill *and* a win. The server sends
+     * the total in `msg.fragments` so the number the player is shown is the
+     * number the server decided on; the client never recomputes it.
+     */
+    if (evt.t === 'kill') {
+      const k = evt.msg || {};
+      const st = net.getState();
+      if (k.killer === st.you && k.fragments > 0) {
+        wardrobe.addFragments(k.fragments);
+        cosmeticsUi?.refreshPurse?.();
+        hud.toast(
+          k.win ? `Last mage standing · +${k.fragments} ✧` : `Kill · +${k.fragments} ✧`,
+          'info',
+          2600,
+        );
+        audio.rhyme();
+      }
+    }
     /*
      * Chat and kick notices.
      *
@@ -1688,6 +1717,43 @@ function sweepForOpponentHits() {
 }
 
 /**
+ * Place the player on their spawn for the preparation phase.
+ *
+ * Deliberately the same placement `beginDuel` does, and for the same reason:
+ * the prep phase is meant to be *looked at*. If the player were left standing
+ * wherever the lobby dropped them, the ten seconds would be spent walking
+ * toward the arena rather than choosing how to open the fight.
+ *
+ * The only difference is that the duel is not marked active yet, so the spell
+ * sweep cannot claim a hit during prep even if a stale spell is still in flight
+ * from a previous round.
+ */
+function prepareDuel(msg) {
+  state.paused = false;
+  hud.showMenu(false);
+  duelUi?.close();
+  dummies.respawnAll();
+  for (const d of dummies.list) {
+    d.setHealthVisible?.(false);
+    d.alive = false;
+  }
+  hud.vitals.setVitals({ health: hud.vitals.maxHealth, mana: hud.vitals.maxMana });
+
+  const st = net.getState();
+  const me = st.members.find((m) => m.id === st.you);
+  const mine = me || st.members.find((m) => m.id === st.you);
+  const slot = mine?.slot ?? 0;
+  const spawn = spawnPoint(slot, st.members.length || 2);
+  if (!state.started) startGame({ mode: 'arena' });
+  player.position.set(spawn.x, player.getHeight(spawn.x, spawn.z), spawn.z);
+  player.yaw = spawn.yaw;
+  player.pitch = -0.03;
+
+  const secs = msg?.prepTime ?? PREP_TIME;
+  hud.toast(`Prepare — ${secs}s`, 'info', 2000);
+}
+
+/**
  * Start, and stop, a duel.
  *
  * Beginning is a teleport, not a walk: both mages are put on opposite sides of
@@ -1758,7 +1824,18 @@ function endDuel() {
 
 function handleDuelRound(msg) {
   if (!msg) return;
-  if (msg.phase === 'fight') {
+  if (msg.phase === 'prep') {
+    /*
+     * Prep is a real phase, not a countdown drawn over the lobby.
+     *
+     * The player is placed on their spawn and given the arena to look at, so
+     * they can pick a spell and read the ground they are about to fight over —
+     * and so that the fight does not open with everyone still stood at the
+     * lobby's default spawn. Combat is refused server-side until prep expires,
+     * so nothing here needs to gate the cast button.
+     */
+    prepareDuel(msg);
+  } else if (msg.phase === 'fight') {
     beginDuel();
   } else if (msg.phase === 'over') {
     state.duelActive = false;
@@ -1793,7 +1870,13 @@ function renderDuelHud() {
   const strip = document.getElementById('duel-hud');
   if (!strip) return;
   const st = net.getState();
-  const on = Boolean(st.room) && (st.status === 'fighting' || st.status === 'over' || st.round?.phase === 'fight');
+  const on =
+    Boolean(st.room) &&
+    (st.status === 'fighting' ||
+      st.status === 'prep' ||
+      st.status === 'over' ||
+      st.round?.phase === 'fight' ||
+      st.round?.phase === 'prep');
   strip.classList.toggle('visible', Boolean(st.room));
   if (!st.room) return;
 
@@ -1809,12 +1892,28 @@ function renderDuelHud() {
     barEl.style.width = `${Math.round((hp / DUEL_HP) * 100)}%`;
   }
   if (clockEl) {
-    const started = st.round?.startedAt;
-    let left = ROUND_TIME;
-    if (started) left = Math.max(0, ROUND_TIME - (Date.now() / 1000 - started));
-    const mm = Math.floor(left / 60);
-    const ss = String(Math.floor(left % 60)).padStart(2, '0');
-    clockEl.textContent = on ? `${mm}:${ss}` : 'ready';
+    /*
+     * The clock counts *up* now.
+     *
+     * It used to count down from ROUND_TIME to a draw, which no longer exists:
+     * the round runs until one mage is standing. A countdown to nothing is worse
+     * than no clock at all, so this shows elapsed fight time instead — and a
+     * countdown to the fight during prep, which is the one deadline that does
+     * exist.
+     */
+    const phase = st.round?.phase;
+    if (phase === 'prep' && st.round?.prepEndsAt) {
+      const secs = Math.max(0, Math.ceil(st.round.prepEndsAt - Date.now() / 1000));
+      clockEl.textContent = `prep ${secs}s`;
+      clockEl.classList.add('is-prep');
+    } else {
+      clockEl.classList.remove('is-prep');
+      const started = st.round?.startedAt;
+      const elapsed = started ? Math.max(0, Date.now() / 1000 - started) : 0;
+      const mm = Math.floor(elapsed / 60);
+      const ss = String(Math.floor(elapsed % 60)).padStart(2, '0');
+      clockEl.textContent = on ? `${mm}:${ss}` : 'ready';
+    }
   }
   if (pingEl) pingEl.textContent = st.ping != null ? `${st.ping}ms` : '';
 }

@@ -110,6 +110,43 @@ export const ROUND_TIME = 180; // seconds before the round is a draw
 export const RESPAWN_DELAY = 2.5;
 export const STARTING_HP = 220;
 
+/**
+ * Seconds of preparation before the fighting starts.
+ *
+ * The prep phase exists so that a round does not open with two mages already
+ * mid-cast. Ten seconds is long enough to pick a spell, read its chant and get
+ * your bearings, and short enough that nobody gets bored waiting.
+ *
+ * It is *not* enforced only by the client: the server refuses casts and hits
+ * until the clock has run out, so a modified client cannot start the fight
+ * early. See `prepEndsAt` on the round message.
+ */
+export const PREP_TIME = 10;
+
+/**
+ * Astral Fragment payouts.
+ *
+ * Fragments are the cosmetic currency, so these numbers are the pace of the
+ * unlock economy. A kill is worth 40 and a round win 240 — a win is therefore
+ * worth six kills, which is the right ratio for a round that is only ever won
+ * by the last mage standing.
+ */
+export const FRAGMENTS_PER_KILL = 40;
+export const FRAGMENTS_PER_WIN = 240;
+
+/**
+ * Fragments for reaching character level `n`.
+ *
+ * 50 + 10n: level 1 pays 60, level 10 pays 150, level 30 pays 350. Deliberately
+ * linear with a floor, because the XP curve (`levelTotalCost`) already grows
+ * super-linearly — a compounding reward on a compounding curve would make the
+ * last levels worth more than the rest of the game put together.
+ */
+export function fragmentsForLevel(n) {
+  const level = Math.max(0, Math.floor(Number(n) || 0));
+  return 50 + 10 * level;
+}
+
 /** Room codes are short and unambiguous to read aloud. */
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no I, O, 0, 1
 

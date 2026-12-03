@@ -32,7 +32,10 @@ import {
   PROTOCOL_VERSION,
   STARTING_HP,
   ROUND_TIME,
+  PREP_TIME,
   RESPAWN_DELAY,
+  FRAGMENTS_PER_KILL,
+  FRAGMENTS_PER_WIN,
   hitAllowed,
   makeRoomCode,
   sanitizeName,
@@ -218,13 +221,22 @@ function roomSnapshot(room) {
   return {
     id: room.id,
     host: room.hostId,
-    members: [...room.players.values()].map((p) => ({
+    /*
+     * `slot` falls back to the player's position in the list, not to 0.
+     *
+     * Before the first round every player has no slot, and defaulting them all
+     * to 0 told every client it owned the same spawn — the exact "two mages in
+     * one body" condition the slot system exists to prevent. `startRound`
+     * assigns slots by this same insertion order, so the index is not a guess:
+     * it is the slot the player is about to be given.
+     */
+    members: [...room.players.values()].map((p, i) => ({
       id: p.id,
       name: p.name,
       hp: p.hp,
       alive: p.alive,
       ready: p.ready,
-      slot: p.slot ?? 0,
+      slot: p.slot ?? i,
     })),
     count: room.players.size,
   };
@@ -328,10 +340,35 @@ function leaveRoom(ws) {
   if (room.players.size === 0) {
     // The public arena outlives its players; a private duel does not.
     if (!room.public) rooms.delete(room.id);
+    /*
+     * The arena outlives its players, but the *round* must not.
+     *
+     * A round is only startable while `roundStartedAt` is zero, and a round that
+     * ended without a winner — everybody walked away, or the last two never
+     * landed a blow — leaves it set forever. The public room never gets deleted,
+     * so that one abandoned round wedged the arena permanently: every later
+     * player joined a room where the ready button could never start anything.
+     *
+     * Resetting on empty is the only place that can be guaranteed to run, since
+     * whoever left is by definition not around to finish the round.
+     */
+    room.roundStartedAt = 0;
+    room.prepEndsAt = 0;
+    room.roundOver = false;
     pushRoom(room);
     ws.roomId = null;
     ws.playerId = null;
     return;
+  }
+  /*
+   * A round cannot continue with one player in it.
+   *
+   * The surviving mage has won by default — there is nobody left to fight. This
+   * used to be left to the damage path, which only runs when a blow lands, so a
+   * round could sit in "fight" with a single player indefinitely.
+   */
+  if (room.roundStartedAt && !room.roundOver && room.players.size < 2) {
+    endRound(room, room.players.keys().next().value, 'last mage standing');
   }
   // The host leaving hands the room to whoever is left rather than closing it.
   if (room.hostId === ws.playerId) {
@@ -342,9 +379,21 @@ function leaveRoom(ws) {
   ws.playerId = null;
 }
 
+/**
+ * Begin the preparation phase.
+ *
+ * `roundStartedAt` is deliberately *not* set here. The round clock, the damage
+ * window and the "is this player fighting" test all key off it, so setting it
+ * at the start of prep would let a player be hit — and lose the round — before
+ * the fight had begun. It is set by `startFight` when prep expires.
+ *
+ * `prepEndsAt` is what the clients count down, and it is on the server's clock
+ * rather than a duration so a client cannot shorten its own wait.
+ */
 function startRound(room) {
-  room.roundStartedAt = now();
+  room.roundStartedAt = 0;
   room.roundOver = false;
+  room.prepEndsAt = now() + PREP_TIME;
   const players = [...room.players.values()];
   players.forEach((p, i) => {
     p.hp = STARTING_HP;
@@ -370,15 +419,48 @@ function startRound(room) {
    */
   pushRoom(room);
   broadcast(room, MSG.ROUND, {
-    phase: 'fight',
-    startedAt: room.roundStartedAt,
+    phase: 'prep',
+    prepEndsAt: room.prepEndsAt,
+    prepTime: PREP_TIME,
+    startedAt: 0,
     count: players.length,
   });
 }
 
+/**
+ * Prep is over: the fight is live.
+ *
+ * Called from the room clock rather than a `setTimeout` so that it is cancelled
+ * correctly when a room empties or the round is aborted mid-prep — a stray timer
+ * would fire into a room that no longer exists.
+ */
+function startFight(room) {
+  if (!room.prepEndsAt || room.roundOver) return;
+  room.prepEndsAt = 0;
+  room.roundStartedAt = now();
+  // Anyone still dead from a previous round starts the fight on their feet.
+  for (const p of room.players.values()) {
+    if (!p.alive) {
+      p.alive = true;
+      p.hp = STARTING_HP;
+      p.respawnAt = 0;
+    }
+  }
+  pushRoom(room);
+  broadcast(room, MSG.ROUND, {
+    phase: 'fight',
+    startedAt: room.roundStartedAt,
+    count: room.players.size,
+  });
+}
+
+
 function endRound(room, winnerId, reason) {
   if (room.roundOver) return;
   room.roundOver = true;
+  // A round that ends during prep (a player leaving leaves one behind) must not
+  // still have a pending fight start waiting to fire into the post-round lobby.
+  room.prepEndsAt = 0;
   const winner = room.players.get(winnerId);
   broadcast(room, MSG.ROUND, {
     phase: 'over',
@@ -390,6 +472,7 @@ function endRound(room, winnerId, reason) {
   setTimeout(() => {
     if (!rooms.has(room.id)) return;
     room.roundStartedAt = 0;
+    room.prepEndsAt = 0;
     room.roundOver = false;
     for (const p of room.players.values()) {
       p.hp = STARTING_HP;
@@ -545,6 +628,12 @@ wss.on('connection', (ws) => {
       const target = room.players.get(String(msg.target || ''));
       const t = now();
       if (!target || target.id === player.id || !target.alive) return;
+      /*
+       * `roundStartedAt` is 0 through the whole prep phase, so this one test
+       * covers both "the round has not begun" and "the round is over". A client
+       * that ignored the prep countdown and fired anyway gets its hit dropped
+       * here rather than being trusted to behave.
+       */
       if (!room.roundStartedAt || room.roundOver) return;
       if (!player.alive) return;
       if (!hitAllowed(player.lastHitAt, t)) return;
@@ -565,10 +654,48 @@ wss.on('connection', (ws) => {
         target.alive = false;
         target.anim = 'dead';
         target.respawnAt = t + RESPAWN_DELAY;
-        broadcast(room, MSG.KILL, { killer: player.id, killerName: player.name, victim: target.id, victimName: target.name });
+        /*
+         * Kills pay in Astral Fragments, and the final kill pays twice.
+         *
+         * A last-standing win is by definition the kill that ended the round, so
+         * the winner collects `FRAGMENTS_PER_KILL + FRAGMENTS_PER_WIN` — 280 for
+         * a clean sweep. Paying the win bonus separately from the kill would be
+         * wrong here: it would make a win *not* worth the 40 for the mage you
+         * beat, and the announcement of two awards for one blow reads as a bug.
+         *
+         * The payout is announced in the KILL message rather than sent as a
+         * private message, because every client needs it: the victim's HUD has to
+         * show what the killing blow cost them, and the winner's has to show what
+         * it earned. A ward that absorbed the hit never reaches this branch, so
+         * fragments can never be paid for a kill that did not happen.
+         */
+        /*
+         * "Remaining" means *standing*, not merely *connected*.
+         *
+         * This filtered on `p.id !== target.id`, which counted every player who
+         * had already died this round. In a three-mage duel that meant the first
+         * mage to fall never stopped counting: after the second kill there were
+         * still two entries in the list, so `wins` came out false, the round
+         * carried on with a single living player and no way to end — a stalemate
+         * that could only be broken by someone leaving the room.
+         *
+         * Every player who has dropped out of the round is `alive === false`
+         * (that is set for a death, and reset for everyone at the start of a
+         * fight), so filtering on it is the honest reading of the rule.
+         */
+        const remaining = [...room.players.values()].filter((p) => p.alive);
+        const wins = remaining.length === 1;
+        const earnedByKiller = FRAGMENTS_PER_KILL + (wins ? FRAGMENTS_PER_WIN : 0);
+        broadcast(room, MSG.KILL, {
+          killer: player.id,
+          killerName: player.name,
+          victim: target.id,
+          victimName: target.name,
+          fragments: earnedByKiller,
+          win: wins,
+        });
         pushRoom(room);
-        const remaining = [...room.players.values()].filter((p) => p.id !== target.id);
-        if (remaining.length === 1) endRound(room, remaining[0].id, 'last mage standing');
+        if (wins) endRound(room, remaining[0].id, 'last mage standing');
       }
       return;
     }
@@ -750,18 +877,36 @@ wss.on('connection', (ws) => {
 setInterval(() => {
   const t = now();
   for (const room of rooms.values()) {
-    // Respawns.
+    /*
+     * Prep → fight.
+     *
+     * Checked before anything else in the tick so that the fight starts on the
+     * frame the clock crosses, and so that the respawn and damage paths below
+     * already see `roundStartedAt` set. A room that emptied mid-prep clears
+     * `prepEndsAt` on leave, so this simply never fires for it.
+     */
+    if (room.prepEndsAt && !room.roundOver && t >= room.prepEndsAt) {
+      startFight(room);
+    }
+
+    /*
+     * No respawns inside a round.
+     *
+     * The rule the round plays by is "until one mage is standing": a death is
+     * final until the round is over. This used to resurrect players in a room of
+     * three or more so the last two did not have to wait, which meant a skirmish
+     * could never actually end — the mage who died came back and the round ran
+     * until the draw timer. With the round now running to a single survivor, a
+     * respawn would contradict the win condition outright.
+     *
+     * `respawnAt` is still cleared here so a stale timestamp cannot resurrect
+     * someone the moment the next round starts.
+     */
     let changed = false;
     for (const p of room.players.values()) {
       if (!p.alive && p.respawnAt && t >= p.respawnAt) {
-        // In a duel a death ends the round; in a skirmish of three or more the
-        // player comes back so the last two do not have to wait.
-        if (room.players.size > 2) {
-          p.alive = true;
-          p.hp = STARTING_HP;
-          p.respawnAt = 0;
-          changed = true;
-        }
+        p.respawnAt = 0;
+        changed = true;
       }
     }
     if (changed) pushRoom(room);
@@ -785,11 +930,19 @@ setInterval(() => {
       }
     }
 
-    // A duel that runs out of time is a draw — better than an endless stalemate
-    // between two defensive players.
-    if (room.roundStartedAt && !room.roundOver && t - room.roundStartedAt > ROUND_TIME) {
-      endRound(room, null, 'time');
-    }
+    /*
+     * There is no draw timer any more.
+     *
+     * The round is defined as running until one mage remains, so cutting it off
+     * at ROUND_TIME and calling it a draw is the one outcome the rule forbids.
+     * A stalemate is broken by the players, not the clock: the arena shrinks to
+     * nothing to hide in, and the prep phase's spell selection is what makes an
+     * aggressive opener available.
+     *
+     * `ROUND_TIME` is still exported and still sent in the snapshot as the
+     * *display* clock, so the HUD keeps counting up from zero rather than the
+     * layout changing shape.
+     */
   }
 }, 1000 / 15).unref?.();
 
