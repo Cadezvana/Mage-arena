@@ -138,8 +138,21 @@ export function resolveSeams(tree) {
   for (const [angle, list] of groups) {
     list.sort((x, y) => x.pair.id.localeCompare(y.pair.id));
     list.forEach((entry, i) => {
-      // Centre the fan on the seam, spreading members evenly.
-      const spread = list.length > 1 ? (i - (list.length - 1) / 2) * 0.26 : 0;
+      /*
+       * Centre the fan on the seam, spreading members evenly.
+       *
+       * The spread was 0.26 rad, which is 46 units of arc at the outer ring —
+       * and a pair's own cluster is nearly that wide, so two pairs sharing a
+       * seam ended up 0.6 units apart: touching, visually. At 0.42 the same
+       * seam gives each cluster about a cluster's width of clear air on both
+       * sides, which is the difference between "two pairs" and "one smear".
+       *
+       * The fan is deliberately wider than a cluster needs rather than exactly
+       * as wide: the relaxation pass below can always push a node outward, but
+       * it cannot invent angular room, so the angle is the thing that has to be
+       * generous up front.
+       */
+      const spread = list.length > 1 ? (i - (list.length - 1) / 2) * 0.42 : 0;
       out.set(entry.pair.id, { angle: angle + spread, seam: angle, slot: i, count: list.length });
     });
   }
@@ -152,8 +165,18 @@ export function resolveSeams(tree) {
  * Only the distance from the hub is changed, never the general direction, so a
  * node stays on its own branch. Iterating a few dozen times is enough because
  * every pass halves the remaining overlap.
+ *
+ * The margin is what the eye actually reads as "spaced out", and it is not a
+ * cosmetic number: every pair of circles is pushed until their *surfaces* are
+ * this far apart, so a margin of 0.6 means two nodes whose radii already sum to
+ * six units are drawn with a sixth of a unit of air between them — touching, at
+ * any zoom a player uses. At 3.4 the same pair clears by more than half of the
+ * smaller circle's own diameter, which reads as two things rather than one.
+ *
+ * It costs world size, and world size is cheap: the map is a canvas with a
+ * zoom-to-fit control, and the alternative is a wheel that cannot be read.
  */
-function separate(nodes, iterations = 30, margin = 0.6) {
+function separate(nodes, iterations = 30, margin = 3.4) {
   for (let pass = 0; pass < iterations; pass++) {
     let moved = 0;
     for (let i = 0; i < nodes.length; i++) {
@@ -507,7 +530,18 @@ export function layoutWorld(tree, names = {}, { register = 0 } = {}) {
        * the far tip. It grows by a fraction of PACK rather than by a full ring,
        * because a cluster that shoots straight out is a spoke again.
        */
-      const radius = R.RING_HYBRID + i * PACK * 0.62;
+      /*
+       * Radius grows with the chain, and by more than it used to.
+       *
+       * 0.62 of a pack per slot meant the six nodes of a cluster spanned about
+       * 4.5 rings' worth of *nothing* and then leaned out almost not at all — so
+       * the whole cluster sat in one narrow annulus and had to fit its width into
+       * the angular space available. Growing by a full pack per slot gives the
+       * chain a real diagonal: the basic node near the hub, the ultimate at the
+       * tip, and every rung in between further out than the last. The eye reads
+       * that as a branch, which is what it is.
+       */
+      const radius = R.RING_HYBRID + i * PACK * 0.95;
       const across = (fanOffsets[i] ?? 0) * PACK;
       /*
        * Arc length at this radius, so a sideways offset of `across` is the same

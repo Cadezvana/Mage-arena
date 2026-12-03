@@ -97,6 +97,48 @@ test('no two circles on the world map overlap', () => {
 
 // Light and Dark are the wheel's poles: the user reads them as opposites, so
 // they belong on the vertical axis rather than tucked into adjacent diagonals.
+test('fused clusters are spaced apart, not merely not-overlapping', () => {
+  /*
+   * "Space everything out more" is not the same requirement as "stop overlapping",
+   * and the old map satisfied the second while failing the first: every pair of
+   * circles cleared by 0.6 units, which against radii that sum to six is a
+   * hairline. Two circles a hairline apart look like one thing, so the map read
+   * as a smear however correct its geometry was.
+   *
+   * The number below is deliberately much larger than zero. It is the margin the
+   * relaxation pass enforces, asserted at the surface level, so that shrinking it
+   * back toward touching fails here rather than silently in a screenshot.
+   */
+  const W = layoutWorld(TREE);
+  const fusions = W.nodes.filter((n) => n.kind === 'fusion');
+  assert.ok(fusions.length > 0, 'no fused nodes to measure');
+
+  const byPair = new Map();
+  for (const n of fusions) {
+    if (!byPair.has(n.pair)) byPair.set(n.pair, []);
+    byPair.get(n.pair).push(n);
+  }
+  assert.ok(byPair.size > 1, 'need more than one pair to measure the gap between them');
+
+  const ids = [...byPair.keys()];
+  let tightest = Infinity;
+  let where = '';
+  for (let i = 0; i < ids.length; i++) {
+    for (let j = i + 1; j < ids.length; j++) {
+      for (const a of byPair.get(ids[i])) {
+        for (const b of byPair.get(ids[j])) {
+          const gap = Math.hypot(a.x - b.x, a.y - b.y) - a.r - b.r;
+          if (gap < tightest) {
+            tightest = gap;
+            where = `${ids[i]} / ${ids[j]}`;
+          }
+        }
+      }
+    }
+  }
+  assert.ok(tightest >= 3.0, `neighbouring clusters only clear by ${tightest.toFixed(2)} (${where})`);
+});
+
 test('Light and Dark sit at the top and bottom of the core ring', () => {
   const W = layoutWorld(TREE);
   const core = (id) => W.cores.find((c) => c.element === id);
