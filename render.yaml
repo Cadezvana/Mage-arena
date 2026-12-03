@@ -28,11 +28,22 @@ services:
     #
     # `npm install` generates the resolution when no lockfile is present and
     # honours it when one is, so this command works on every branch instead of
-    # only the ones that happen to carry the file. The pinning is not lost: the
-    # dependencies are caret-ranged but small and stable (`three`, `ws`, three
-    # font packages), and `NODE_ENV=production` keeps devDependencies out of the
-    # runtime image.
-    buildCommand: npm install --no-audit --no-fund && npm run build
+    # only the ones that happen to carry the file.
+    #
+    # `--include=dev` is load-bearing and is the second thing that broke. Vite is
+    # a **devDependency**, and `NODE_ENV=production` makes npm skip
+    # devDependencies entirely — so on a host that sets NODE_ENV (Render does,
+    # via the env var below) `npm install` succeeds, installs five packages, and
+    # leaves no `vite` binary at all. `npm run build` then exits 127 with
+    # "vite: not found", the build step is marked failed, no `dist/` is produced,
+    # and the deployed server answers every request with its own
+    # "No build found. Run: npm run build" — which reads like a code problem
+    # rather than a missing dev dependency.
+    #
+    # `--include=dev` installs them regardless of NODE_ENV. It does not change
+    # the runtime image: Render builds and runs in the same container, but
+    # `NODE_ENV=production` still governs what the *server* does at boot.
+    buildCommand: npm install --no-audit --no-fund --include=dev && npm run build
     startCommand: npm run server
     healthCheckPath: /healthz
     # Render assigns PORT itself and the server reads it (`process.env.PORT`), so
@@ -41,9 +52,9 @@ services:
     envVars:
       - key: NODE_VERSION
         value: "22"
-      # `ws` is a dependency, so NODE_ENV=production keeps devDependencies out of
-      # the runtime image. Vite is a devDependency, but it is only needed during
-      # buildCommand, so `npm install` provides it there and it is never shipped.
+      # NODE_ENV=production is what lets the server skip dev-only work at boot.
+      # It is *why* the build command needs `--include=dev`: the same variable is
+      # visible to the install step, where it would otherwise suppress Vite.
       - key: NODE_ENV
         value: production
 
@@ -54,7 +65,7 @@ services:
 #   Repository        Cadezvana/Mage-arena
 #   Branch            main
 #   Runtime           Node
-#   Build Command     npm install --no-audit --no-fund && npm run build
+#   Build Command     npm install --no-audit --no-fund --include=dev && npm run build
 #   Start Command     npm run server
 #   Health Check      /healthz
 #   Instance Type     Free
