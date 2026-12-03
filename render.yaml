@@ -17,7 +17,17 @@ services:
     runtime: node
     plan: free
     region: ohio
-    branch: main
+    # NOT `main`.
+    #
+    # `main` in this repository holds a single README.md and nothing else — no
+    # package.json, no source. A blueprint deploy against it checks out an empty
+    # tree, and the build fails looking for a `package.json` that was never
+    # there. All of the game lives on the development branch below.
+    #
+    # Change this to `main` only after that branch has actually been merged into
+    # it. Until then a deploy from `main` cannot succeed no matter how right the
+    # build command is.
+    branch: arena/db48b8dc-mage-arena
     # `npm install`, not `npm ci`.
     #
     # `npm ci` refuses to run without a package-lock.json in the repository, and
@@ -63,7 +73,7 @@ services:
 # ---------------------------------------------------------------------------
 #
 #   Repository        Cadezvana/Mage-arena
-#   Branch            main
+#   Branch            arena/db48b8dc-mage-arena   (NOT main — main is README-only)
 #   Runtime           Node
 #   Build Command     npm install --no-audit --no-fund --include=dev && npm run build
 #   Start Command     npm run server
