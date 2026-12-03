@@ -62,6 +62,7 @@ import {
   consecutivePlan,
   consecutiveVolley,
   CONSECUTIVE_POWER,
+  CONSECUTIVE_DAMAGE_SCALE,
   CONSECUTIVE_WINDOW,
 } from './consecutive.js';
 import { moveKind, performMove, buildRift, previewMove } from './movement.js';
@@ -1006,6 +1007,13 @@ function showPreview(analysis) {
    */
   const spell = analysis?.spellbookSpell;
   magicCircle.setAnalysis(spell ? { ...analysis, tier: spell.tier } : analysis);
+  /*
+   * The word glows. The moment "consecutive" is in the chant being typed, a
+   * golden halo burns around the main circle — the storm is announced while it
+   * is still being written, not only when the sigils snap open at the release.
+   * Deleting the word lets the halo breathe out again.
+   */
+  magicCircle.setConsecutiveGlow?.(wantsConsecutive((analysis?.words || []).join(' ')));
   // The wand's crystal takes the colour of whatever is being channelled.
   wand.setElement(analysis && analysis.wordCount ? analysis.elementInfo : null);
 }
@@ -1257,7 +1265,9 @@ function launchConsecutiveVolley({
         elements,
         delivery,
         power: power * CONSECUTIVE_POWER,
-        damage: Math.round(damage * CONSECUTIVE_POWER),
+        // Half power, and a further 20% off the damage: the stream is dense,
+        // and density is its own kind of power.
+        damage: Math.round(damage * CONSECUTIVE_POWER * CONSECUTIVE_DAMAGE_SCALE),
         origin,
         direction: dir,
         speed,
@@ -1280,7 +1290,7 @@ function launchConsecutiveVolley({
   }
 
   hud.toast(
-    `Consecutive · golden sigils · ${shots.length} bolts at ${Math.round(CONSECUTIVE_POWER * 100)}%`,
+    `Consecutive · golden sigils · ${shots.length} bolts · ${Math.round(CONSECUTIVE_POWER * 100)}% power, −${Math.round((1 - CONSECUTIVE_DAMAGE_SCALE) * 100)}% damage`,
     element,
     2200,
   );
