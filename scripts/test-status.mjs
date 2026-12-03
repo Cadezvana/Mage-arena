@@ -279,6 +279,96 @@ test('the four buffs are case insensitive and survive padding', () => {
   assert.deepEqual(buffsFor({ title: 'FOCUS' }), ['focus']);
 });
 
+test('every protective spell is castable, and resolves to the right mechanic', () => {
+  /*
+   * Item 8: "make more shield and barrier spells, some that reduce damage taken
+   * and others that tank damage for you". Two mechanics, and which one a name
+   * resolves to is not cosmetic — an absorb spends a pool, a reduction scales the
+   * blow, and a spell that promises one and delivers the other is a lie in the
+   * tooltip.
+   */
+  const absorb = ['aegis', 'obsidian ward', 'ember veil'];
+  for (const name of absorb) {
+    const [id] = buffsFor({ title: name });
+    assert.ok(id, `${name} granted nothing`);
+    assert.ok(BUFFS[id].absorb > 0, `${name} should be an absorb pool, got ${id}`);
+  }
+  const reduction = ['bulwark', 'granite hide', 'frozen hide', 'wind screen', 'golden canopy'];
+  for (const name of reduction) {
+    const [id] = buffsFor({ title: name });
+    assert.ok(id, `${name} granted nothing`);
+    assert.ok(BUFFS[id].damageTaken > 0, `${name} should be a reduction, got ${id}`);
+    assert.ok(!(BUFFS[id].absorb > 0), `${name} must not also be an absorb`);
+  }
+});
+
+test('an absorb pool is spent before health, and only the overflow hurts', () => {
+  /*
+   * This is the mechanic that makes "tanks damage for you" true. A 45-point
+   * Aegis against a 30-point hit takes all 30 and the mage takes nothing; a
+   * 70-point hit takes all 45 and the mage takes 25. A percentage reduction can
+   * never produce the first case.
+   */
+  const b = createBuffs();
+  b.apply('aegis');
+  assert.equal(b.absorbRemaining(), 45);
+
+  const small = b.absorbDamage(30);
+  assert.equal(small.absorbed, 30);
+  assert.equal(small.overflow, 0, 'a hit smaller than the pool reaches nothing');
+  assert.equal(b.absorbRemaining(), 15);
+
+  const big = b.absorbDamage(70);
+  assert.equal(big.absorbed, 15, 'only what is left can be spent');
+  assert.equal(big.overflow, 55, 'everything past the pool reaches the mage');
+  assert.deepEqual(big.broken, ['aegis'], 'the pool is gone, and says so');
+  assert.equal(b.absorbRemaining(), 0);
+  assert.equal(b.has('aegis'), false, 'a spent pool is removed, not left at zero');
+});
+
+test('with no absorb standing, every point of damage is overflow', () => {
+  const b = createBuffs();
+  const r = b.absorbDamage(50);
+  assert.equal(r.absorbed, 0);
+  assert.equal(r.overflow, 50);
+  assert.deepEqual(r.broken, []);
+});
+
+test('two absorbs are two pools, spent oldest first', () => {
+  const b = createBuffs();
+  b.apply('emberveil'); // 40
+  b.apply('obsidianward'); // 60
+  assert.equal(b.absorbRemaining(), 100);
+  // A hit that empties the first pool spills into the second.
+  const r = b.absorbDamage(55);
+  assert.equal(r.absorbed, 55);
+  assert.equal(r.overflow, 0);
+  assert.deepEqual(r.broken, ['emberveil']);
+  assert.equal(b.absorbRemaining(), 45, 'the remaining 45 belongs to the ward');
+  assert.equal(b.has('obsidianward'), true);
+});
+
+test('recasting an absorb restores the whole pool', () => {
+  const b = createBuffs();
+  b.apply('aegis');
+  b.absorbDamage(30);
+  assert.equal(b.absorbRemaining(), 15);
+  b.apply('aegis');
+  assert.equal(b.absorbRemaining(), 45, 'a new shield is a new shield');
+});
+
+test('reductions multiply, and never reach immunity', () => {
+  const b = createBuffs();
+  assert.equal(b.damageTakenScale(), 1);
+  b.apply('bulwark'); // 0.35
+  b.apply('stoneskin'); // 0.30
+  const scale = b.damageTakenScale();
+  assert.ok(Math.abs(scale - 0.65 * 0.7) < 1e-9, `expected multiplicative stacking, got ${scale}`);
+  // A pile of every reduction still floors well above zero.
+  for (const id of Object.keys(BUFFS)) if (BUFFS[id].damageTaken) b.apply(id);
+  assert.ok(b.damageTakenScale() >= 0.25, 'no combination is allowed to reach immunity');
+});
+
 test('an unrelated chant grants nothing', () => {
   assert.deepEqual(buffsFor({ title: 'fire storm' }), []);
   assert.deepEqual(buffsFor({ title: '' }), []);
@@ -333,8 +423,14 @@ test('every declared buff is reachable and well formed', () => {
     assert.equal(def.id, id);
     assert.ok(def.name && def.glyph && def.color, `${id} can be drawn`);
     assert.ok(def.duration > 0, `${id} expires`);
+    /*
+     * An absorb *is* a payload, and a different one from every other field here:
+     * the rest are multipliers applied to a hit, while `absorb` is a pool that
+     * is spent. A buff with only an absorb therefore does something very real
+     * and must not be reported as inert.
+     */
     assert.ok(
-      def.speed || def.power || def.damageTaken || def.fallScale,
+      def.speed || def.power || def.damageTaken || def.fallScale || def.absorb > 0,
       `${id} does something`,
     );
   }

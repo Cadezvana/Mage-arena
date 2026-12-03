@@ -72,15 +72,15 @@ test('the world map holds every ability in the game', () => {
    * counted separately too.
    */
   const feet = W.nodes.filter((n) => n.kind === 'spoke-foot').length;
-  assert.equal(W.nodes.length, 267 + posts + feet, '261 abilities + 6 cores + seam posts + spoke feet');
+  assert.equal(W.nodes.length, 266 + 6 + posts + feet, '266 abilities + 6 cores + seam posts + spoke feet');
   assert.ok(posts > 0, 'the layout should place seam posts');
   const abilities = W.nodes.filter((n) => n.kind !== 'core' && n.kind !== 'seam-post' && n.kind !== 'spoke-foot');
-  assert.equal(abilities.length, 261);
+  assert.equal(abilities.length, 266);
   // One foot per contributing school on every great work: three each.
   assert.equal(feet, 21 * 3, 'each great work gets one spoke foot per school');
   assert.equal(W.nodes.filter((n) => n.kind === 'fusion').length, 90);
   assert.equal(W.nodes.filter((n) => n.kind === 'secret').length, 21);
-  assert.equal(W.nodes.filter((n) => n.kind === 'node').length, 150);
+  assert.equal(W.nodes.filter((n) => n.kind === 'node').length, 155);
 });
 
 test('no two circles on the world map overlap', () => {
@@ -671,15 +671,19 @@ test('node ids are unique', () => {
   }
 });
 
-test('the tree totals 262 nodes: 150 school, 90 hybrid, 21 triple, 1 ancient', () => {
+test('the tree totals 267 nodes: 155 school, 90 hybrid, 21 triple, 1 ancient', () => {
   /*
-   * The three authored tiers still total 261. The 262nd is the Ancient, which
-   * sits beside the tree rather than inside it: it belongs to no school, so
-   * counting it as a school node would break every per-element total.
+   * The three authored tiers total 266. The 267th is the Ancient, which sits
+   * beside the tree rather than inside it: it belongs to no school, so counting
+   * it as a school node would break every per-element total.
+   *
+   * The school tier grew by five when the protective family was expanded — a
+   * shield or a barrier in every element rather than only in Light — which is
+   * the one kind of change that should move this number.
    */
   const stats = treeStats();
-  assert.equal(stats.total, 262);
-  assert.equal(stats.school, 150);
+  assert.equal(stats.total, 267);
+  assert.equal(stats.school, 155);
   assert.equal(stats.hybrids, 90);
   assert.equal(stats.triples, 21);
   const ancients = [...TREE.__index.nodes.values()].filter((n) => n.kind === 'ancient');

@@ -38,6 +38,10 @@ export default {
           'Calls a wide multi-impact storm across the target area. Eight independent impacts, each with its own splash.',
           { d: 150, r: 42, cd: 24, m: 42, aoe: 8, dur: 5, st: 'burn 8s · stagger' },
           { 2: 'Nine impacts, +20% damage', 3: 'Leaves burning ground for 10s after' }),
+        a('fire-ember-veil', 'Ember Veil', 'The fire you made will take the hit on your behalf.',
+          'A pool of 40 damage that burns away in your place, and scorches whatever struck it.',
+          { d: 0, r: 0, cd: 13, m: 15, dur: 7, st: 'absorb 40 · thorns' },
+          { 2: 'Pool 40 → 70', 3: 'Breaking the veil bursts for 50 fire damage' }),
       ],
     },
     {

@@ -85,17 +85,26 @@ export default {
       blurb: 'The shield is not decorative. The shield is the point.',
       nodes: [
         a('light-aegis', 'Aegis', 'A shield of gold that takes the argument personally.',
-          'Absorbs damage and reflects a portion as radiant damage to the attacker.',
-          { d: 16, r: 0, cd: 16, m: 18, dur: 5, st: 'shield 45 · reflect 25%' },
-          { 2: 'Shield 45 → 80', 3: 'Reflects 40% instead of 25%' }),
-        p('light-halo', 'Halo', 'You are permanently lit and permanently protected.',
-          'Passive 6% damage reduction, doubled below half health.',
-          { passive: { damage: 1.02, healPower: 1.15 } },
-          { 2: 'Reduction 6% → 10%', 3: 'Adjacent allies gain the reduction' }),
+          'A pool of 45 damage that stands between you and every blow. It spends itself, so a big hit empties it and the overflow reaches you — a second health bar, not a smaller number.',
+          { d: 0, r: 0, cd: 14, m: 18, dur: 8, st: 'absorb 45' },
+          { 2: 'Pool 45 → 80', 3: 'Pool 80 → 120 and lasts 10s' }),
+        /*
+         * The other shape of protection, in the same branch so the choice
+         * between them is visible. These two are the "make the hit smaller"
+         * half of the family; Aegis above is the "take the hit" half.
+         */
+        a('light-golden-canopy', 'Golden Canopy', 'A roof of daylight, and you are under it.',
+          'Reduces all damage you take by 40% for eight seconds, and briefly slows anything that strikes you.',
+          { d: 0, r: 0, cd: 18, m: 20, dur: 8, st: 'damage −40% · attacker slowed' },
+          { 2: 'Reduction 40% → 50%', 3: 'Also reflects 20% as radiant' }),
         a('light-seal-of-warding', 'Seal of Warding', 'A sigil on the ground that says no.',
           'Places a ward that blocks projectiles passing through it for its duration.',
           { d: 0, r: 20, cd: 18, m: 22, aoe: 5, dur: 8, st: 'blocks projectiles · cleanse on enter' },
           { 2: 'Ward also nullifies area spells', 3: 'Ward pulses a 40 damage burst' }),
+        p('light-halo', 'Halo', 'You are permanently lit and permanently protected.',
+          'Passive 6% damage reduction, doubled below half health.',
+          { passive: { damage: 1.02, healPower: 1.15 } },
+          { 2: 'Reduction 6% → 10%', 3: 'Adjacent allies gain the reduction' }),
         a('light-radiant-bulwark', 'Radiant Bulwark', 'You stand between them and everything.',
           'Taunts nearby enemies, gains massive armour, and heals you when struck.',
           { d: 40, r: 12, cd: 22, m: 26, aoe: 6, dur: 5, st: 'taunt · armour +60% · heal on hit' },

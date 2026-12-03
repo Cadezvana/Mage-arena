@@ -42,6 +42,10 @@ export default {
           'A collapsing point that roots, silences, and drains everything inside it.',
           { d: 180, r: 34, cd: 34, m: 48, aoe: 9, dur: 4, st: 'root · silence · drain 20/s' },
           { 2: 'Duration 4 → 6s', 3: 'Collapses for a second, larger burst' }),
+        a('dark-obsidian-ward', 'Obsidian Ward', 'A slab of black glass that stands where you were.',
+          'A pool of 60 damage that spends itself in your place. The dark does not mind being hit.',
+          { d: 0, r: 0, cd: 16, m: 18, dur: 9, st: 'absorb 60' },
+          { 2: 'Pool 60 → 95', 3: 'While it holds, your spells cost 20% less' }),
       ],
     },
     {

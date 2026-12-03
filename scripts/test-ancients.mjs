@@ -282,8 +282,13 @@ test('Mana Zone is an Ancient, above every other tier, and no school owns it', (
   assert.equal(node.tier, 'ancient');
   assert.equal(node.kind, 'ancient');
   assert.equal(node.ancient, true);
-  // It is not counted as a school ability, a fusion or a great work.
-  assert.equal(stats.school, 150);
+  // It is not counted as a school ability, a fusion or a great work. The school
+  // total is whatever the five schools author — 155 since every school gained a
+  // protective spell — and the point of the assertion is that the Ancient is
+  // *not* in it, so the number is read from the same place the tree is.
+  assert.equal(stats.school, stats.perSchool.fire + stats.perSchool.water
+    + stats.perSchool.earth + stats.perSchool.air
+    + stats.perSchool.light + stats.perSchool.dark);
   assert.equal(stats.hybrids, 90);
   assert.equal(stats.triples, 21);
   // Nor does it hang off a school's branch, which would say one owned it.

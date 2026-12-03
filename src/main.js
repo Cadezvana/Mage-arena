@@ -3402,7 +3402,41 @@ function animate() {
    */
   const playerZone = spells.zoneAt?.(player.position) || { damageScale: 1 };
   for (const hit of dummies.drainHits()) {
-    const taken = hit.damage * damageMultiplier(shield.blocking) * playerZone.damageScale;
+    /*
+     * Two different defences, applied in the order that makes them two
+     * mechanics rather than one.
+     *
+     * The guard and the `damageTaken` buffs *scale* the blow; the absorb pools
+     * then *spend themselves* on whatever is left. Applying absorb first would
+     * let a percentage reduction soak a blow that a pool had already paid for,
+     * and the pool would appear to absorb more than its own size.
+     *
+     * Absorb is what "tanks damage for you" means: a 40-point pool against a
+     * 70-point hit absorbs 40 and the mage takes the remaining 30 (scaled by the
+     * guard and zone first). A percentage reduction can never do that — it makes
+     * the number smaller without ever fully standing between the blow and you.
+     */
+    const scaled = hit.damage * damageMultiplier(shield.blocking) * playerZone.damageScale
+      * playerBuffs.damageTakenScale?.();
+    const soak = playerBuffs.absorbDamage ? playerBuffs.absorbDamage(scaled) : { absorbed: 0, overflow: scaled, broken: [] };
+    const taken = soak.overflow;
+
+    if (soak.absorbed > 0) {
+      /*
+       * Absorbed damage is *felt* but not taken: the screen still shakes, the
+       * shield still chimes, and the bar does not move. Saying nothing would
+       * make a big hit under an Aegis look like a bug.
+       */
+      player.shakeCamera(0.08);
+      audio.impact('light', 0.45, 0);
+      hud.toast(`Absorbed ${Math.round(soak.absorbed)}`, 'light', 700, 'absorb');
+    }
+    for (const brokenId of soak.broken || []) {
+      const name = (playerBuffs.defOf?.(brokenId) || {}).name || 'Shield';
+      hud.toast(`${name} shattered`, 'warn', 1100, 'absorb');
+      audio.impact('earth', 0.4, 0);
+    }
+
     hud.vitals.damage(taken);
     if (shield.blocking) {
       shield.deflect();
@@ -3411,7 +3445,7 @@ function animate() {
       player.shakeCamera(0.06);
       // A bright, high chime: the blow landed on the guard, not on you.
       audio.impact('light', 0.5, 0);
-    } else {
+    } else if (taken > 0) {
       player.shakeCamera(0.16);
     }
   }

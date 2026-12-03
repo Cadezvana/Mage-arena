@@ -511,6 +511,124 @@ export const BUFFS = {
     damageTaken: 0.25,
     blurb: 'A skin of daylight',
   },
+
+  /*
+   * ---------------------------------------------------------------- reduction
+   *
+   * These are the "takes less damage" half of the protective family. Each is a
+   * flat multiplier on what lands, so two of them multiply: a mage under Bulwark
+   * and Stone Skin takes 0.65 * 0.7 = 45% of a hit, not 35%. Multiplicative
+   * rather than additive on purpose, because additive reduction is how a
+   * defensive build of four spells reaches zero and the game stops having a
+   * damage system.
+   */
+  bulwark: {
+    id: 'bulwark',
+    name: 'Bulwark',
+    glyph: '⛨',
+    school: 'earth',
+    color: '#c08a55',
+    duration: 7,
+    damageTaken: 0.35,
+    /*
+     * The trade that makes it a choice: a bulwark is a wall you plant, so it
+     * slows you while it holds. A defensive spell with no cost is a spell you
+     * always cast.
+     */
+    speed: -0.25,
+    blurb: 'You are the wall',
+  },
+  golden: {
+    id: 'golden',
+    name: 'Golden Canopy',
+    glyph: '☀',
+    school: 'light',
+    color: '#ffe9a8',
+    duration: 8,
+    /*
+     * Light's reduction, and the strongest of the family, because Light is the
+     * school that spends its whole budget on protection. It costs the most mana
+     * and the longest cooldown of the four, which is the price of the number.
+     */
+    damageTaken: 0.4,
+    blurb: 'A roof of daylight',
+  },
+  stoneskin: {
+    id: 'stoneskin',
+    name: 'Stone Skin',
+    glyph: '⬡',
+    school: 'earth',
+    color: '#a87f52',
+    duration: 10,
+    damageTaken: 0.3,
+    blurb: 'The stone remembers being a mountain',
+  },
+  frozenhide: {
+    id: 'frozenhide',
+    name: 'Frozen Hide',
+    glyph: '❄',
+    school: 'water',
+    color: '#7fd4ff',
+    duration: 8,
+    damageTaken: 0.3,
+    speed: -0.15,
+    blurb: 'A shell of ice, and it is cold inside',
+  },
+  windscreen: {
+    id: 'windscreen',
+    name: 'Wind Screen',
+    glyph: 'ᘛ',
+    school: 'air',
+    color: '#bfe9ff',
+    duration: 6,
+    damageTaken: 0.2,
+    speed: 0.15,
+    blurb: 'The blow arrives tired',
+  },
+
+  /*
+   * ------------------------------------------------------------------ absorb
+   *
+   * The other half of the family, and a genuinely different mechanic: an absorb
+   * does not make a hit smaller, it *takes* the hit. `absorb` is a pool of
+   * points that are spent before any reaches health, which is why it is the
+   * right shape for "tanks damage for you" — a big blow spends the whole pool
+   * and the overflow is what hurts, exactly like a second health bar.
+   *
+   * A pool is not a multiplier, so it does not stack multiplicatively or
+   * otherwise: two absorbs are two pools, spent one after the other, and the
+   * order is the order they were raised.
+   */
+  aegis: {
+    id: 'aegis',
+    name: 'Aegis',
+    glyph: '✧',
+    school: 'light',
+    color: '#ffe9a8',
+    duration: 8,
+    absorb: 45,
+    blurb: 'Gold takes the blow instead',
+  },
+  obsidianward: {
+    id: 'obsidianward',
+    name: 'Obsidian Ward',
+    glyph: '◆',
+    school: 'dark',
+    color: '#b48cff',
+    duration: 9,
+    absorb: 60,
+    blurb: 'Something black is standing in front of you',
+  },
+  emberveil: {
+    id: 'emberveil',
+    name: 'Ember Veil',
+    glyph: '△',
+    school: 'fire',
+    color: '#ff8a3d',
+    duration: 7,
+    absorb: 40,
+    blurb: 'The fire takes it for you',
+  },
 };
 
 export const BUFF_IDS = Object.keys(BUFFS);
@@ -574,16 +692,75 @@ export function channelBuffFor(node) {
 export function buffsFor({ spellId, title, element } = {}) {
   const out = new Set();
   const name = String(title || '');
+  const trimmed = name.trim();
+
+  /*
+   * Exact names first.
+   *
+   * A shield called "Aegis" must raise the absorb pool called `aegis`, not the
+   * percentage buff that the loose `aegis` pattern below would otherwise claim.
+   * Exact matches are checked before every pattern so a spell named for a buff
+   * always gets *that* buff, whatever the fuzzy rules would have said.
+   */
+  const byExact = {
+    aegis: 'aegis',
+    'obsidian ward': 'obsidianward',
+    'ember veil': 'emberveil',
+    bulwark: 'bulwark',
+    'stone skin': 'stoneskin',
+    'frozen hide': 'frozenhide',
+    'wind screen': 'windscreen',
+    tailwind: 'tailwind',
+    hover: 'hover',
+    focus: 'focus',
+    ward: 'ward',
+  };
+  const exact = byExact[trimmed.toLowerCase()];
+  if (exact && (!element || BUFFS[exact])) {
+    /*
+     * An exact name is a *request*, but only when the chant is about that
+     * element or the name carries no element at all. "aegis" in a fire chant is
+     * the player naming a light spell, so the element gate is skipped for the
+     * exact case — the name is the instruction.
+     */
+    out.add(exact);
+    return [...out];
+  }
+
   if (/tailwind|gale|gust|wind.*behind|haste|quick/i.test(name) && element === 'air') out.add('tailwind');
   if (/hover|levitat|float|drifting|feather/i.test(name)) out.add('hover');
   if (/focus|clarity|insight|concentrat|attun|mind/i.test(name)) out.add('focus');
-  if (/ward|aegis|shield|barrier|sanctuary|guard.*light/i.test(name)) out.add('ward');
-  // The schools' signature self-buffs, so a bare "tailwind" and a bare
-  // "focus" chant work even when no spell in the tree is named for them.
-  if (/^tailwind$/i.test(name.trim())) out.add('tailwind');
-  if (/^hover$/i.test(name.trim())) out.add('hover');
-  if (/^focus$/i.test(name.trim())) out.add('focus');
-  if (/^ward$/i.test(name.trim())) out.add('ward');
+
+  /*
+   * The protective family, split by mechanic rather than by keyword soup.
+   *
+   * An *absorb* is named by things that stand in front of you — aegis, obsidian
+   * ward, ember veil — and a *reduction* by things that harden you — bulwark,
+   * stone skin, frozen hide, wind screen. The split matters because the two are
+   * not interchangeable: one spends itself, the other scales the blow. A spell
+   * called "Glass Aegis" should therefore be a pool, and "Radiant Bulwark" a
+   * multiplier.
+   */
+  if (/obsidian.*ward|black.*ward|void.*ward/i.test(name)) out.add('obsidianward');
+  else if (/ember.*veil|flame.*veil|fire.*shield/i.test(name)) out.add('emberveil');
+  else if (/aegis|absorb|bubble|shell/i.test(name) && element !== 'earth') out.add('aegis');
+  /*
+   * The generic reduction, chosen by school.
+   *
+   * Every school now has a "takes less damage" spell, and they should not all
+   * resolve to the earth buff — a Light spell called Golden Canopy that grants
+   * *Stone Skin* is the wrong colour, the wrong icon and the wrong words in the
+   * HUD. Each name maps to the reduction whose school it belongs to, and the
+   * three specific earth names still win over the generic earth fallback so
+   * "Granite Hide" and "Stone Skin" both land on the earth buff they mean.
+   */
+  else if (/granite|stone.?skin|stoneskin|rock.?hide|bulwark.?earth/i.test(name)) out.add('stoneskin');
+  else if (/canopy|golden.?roof|sun.?roof|sanctuar|halo/i.test(name)) out.add('golden');
+  else if (/bulwark|bastion|rampart|aegis.*earth/i.test(name)) out.add('bulwark');
+  else if (/frozen.?hide|ice.?shell|glacier.?skin/i.test(name)) out.add('frozenhide');
+  else if (/wind.?screen|airscreen|slipstream|deflect/i.test(name)) out.add('windscreen');
+  else if (/ward|shield|barrier|sanctuary|guard/i.test(name)) out.add('ward');
+
   return [...out];
 }
 
@@ -610,6 +787,15 @@ export function createBuffs() {
           remaining: active[id].remaining,
           duration: def.duration,
           ratio: Math.max(0, Math.min(1, active[id].remaining / def.duration)),
+          /*
+           * Absorb pools report how much is left, so the HUD can show a number
+           * falling rather than only a timer. `poolRatio` is what a bar would
+           * draw; a pool that is not an absorb reports neither.
+           */
+          pool: def.absorb > 0 ? (active[id].pool ?? def.absorb) : null,
+          poolRatio: def.absorb > 0
+            ? Math.max(0, Math.min(1, (active[id].pool ?? def.absorb) / def.absorb))
+            : null,
         };
       });
     },
@@ -623,7 +809,7 @@ export function createBuffs() {
     applyDynamic(def) {
       if (!def || !def.id) return null;
       dynamic[def.id] = def;
-      active[def.id] = { remaining: def.duration };
+      active[def.id] = { remaining: def.duration, ...(def.absorb > 0 ? { pool: def.absorb } : {}) };
       return active[def.id];
     },
     /** The definition backing a live buff, static or dynamic. */
@@ -634,7 +820,13 @@ export function createBuffs() {
     apply(id) {
       const def = defOf(id);
       if (!def) return null;
-      active[id] = { remaining: def.duration };
+      /*
+       * A fresh absorb starts at full even if a previous one was half spent:
+       * recasting is a new shield, not a top-up of the old one. Recasting while
+       * it is standing therefore refreshes the duration *and* the pool, which is
+       * the behaviour a player means by "raise it again".
+       */
+      active[id] = { remaining: def.duration, ...(def.absorb > 0 ? { pool: def.absorb } : {}) };
       return active[id];
     },
     clear(id) {
@@ -688,6 +880,58 @@ export function createBuffs() {
       }
       return Math.max(0.25, scale);
     },
+    /**
+     * Spend an incoming hit against the absorb pools.
+     *
+     * This is what "tanks damage for you" means mechanically: the pools are a
+     * second health bar that is spent before the real one, so a 70-point blow
+     * against a 40-point Aegis takes 40 from the shield and 30 from the mage.
+     *
+     * Order is oldest-first, which is the order they were raised, so the earliest
+     * shield is spent first and a player can see it run out in the HUD rather
+     * than watching two bars drain in an unspecified order. A pool that is fully
+     * spent is *removed*, not left at zero, so the effect chip disappears at the
+     * moment the protection does.
+     *
+     * @param {number} damage  the hit, already through every multiplier
+     * @returns {{absorbed: number, overflow: number, broken: string[]}}
+     */
+    absorbDamage(damage) {
+      let left = Math.max(0, Number(damage) || 0);
+      let absorbed = 0;
+      const broken = [];
+      // Insertion order of `Object.keys` is oldest-first for string keys, which
+      // is exactly the order the pools were raised in.
+      for (const id of Object.keys(active)) {
+        if (left <= 0) break;
+        const def = defOf(id);
+        if (!def || !(def.absorb > 0)) continue;
+        const state = active[id];
+        if (state.pool == null) state.pool = def.absorb;
+        const take = Math.min(state.pool, left);
+        state.pool -= take;
+        left -= take;
+        absorbed += take;
+        if (state.pool <= 0) {
+          broken.push(id);
+          delete active[id];
+        }
+      }
+      return { absorbed, overflow: left, broken };
+    },
+
+    /** How much absorb is currently standing, across every pool. */
+    absorbRemaining() {
+      let total = 0;
+      for (const id of Object.keys(active)) {
+        const def = defOf(id);
+        if (!def || !(def.absorb > 0)) continue;
+        const state = active[id];
+        total += state.pool == null ? def.absorb : state.pool;
+      }
+      return total;
+    },
+
     fallScale() {
       let scale = 1;
       for (const id of Object.keys(active)) {

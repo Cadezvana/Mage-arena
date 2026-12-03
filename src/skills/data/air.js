@@ -38,6 +38,10 @@ export default {
           'A persistent storm around the caster: constant chain strikes, constant noise, no escape.',
           { d: 140, r: 0, cd: 28, m: 44, aoe: 11, dur: 6, st: 'chain · blind · push' },
           { 2: 'Duration 6 → 9s', 3: 'Storm follows you exactly' }),
+        a('air-wind-screen', 'Wind Screen', 'A curtain of moving air that makes every blow arrive late.',
+          'Reduces damage taken by 20% for six seconds and quickens your step while it holds.',
+          { d: 0, r: 0, cd: 12, m: 14, dur: 6, st: 'damage −20% · move +15%' },
+          { 2: 'Reduction 20% → 30%', 3: 'Also deflects projectiles outright' }),
       ],
     },
     {
