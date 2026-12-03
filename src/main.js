@@ -1211,15 +1211,16 @@ function abilityAnalysis(spell, text) {
 /*
  * The consecutive volley.
  *
- * The word "consecutive" opens two golden sigils on screen — but not here:
- * they snapped in beside the hero circle the moment the word was spoken (see
- * `magicCircle.openVolley` in `beginCast`) and stood at the caster's sides
- * through the whole wind-up. This call starts the stream: the sigils live for
- * the window, and every shot leaves *through* one of them — origin at the
- * sigil, direction at the far point of the aim ray — so the bolts converge on
- * the middle of the screen from both sides at half power, one after another
- * for the whole five seconds. The main cast has already gone by the time this
- * runs; what it leaves behind is the storm.
+ * The word "consecutive" opens two sigils on screen — but not here: they
+ * snapped in beside the hero circle the moment the word was spoken (see
+ * `magicCircle.openVolley` in `beginCast`), wearing the main circle's own base
+ * colour, and stood at the caster's sides through the whole wind-up. This call
+ * starts the stream: the sigils live for the window, and every shot leaves
+ * *through* one of them — origin at the sigil, direction at the far point of
+ * the aim ray — so the bolts converge on the middle of the screen from both
+ * sides at half power, one after another for the whole 3.5-second window. The
+ * main cast has already gone by the time this runs; what it leaves behind is
+ * the storm.
  *
  * @param {object} opts everything a shot needs, resolved at cast time
  */
@@ -1290,7 +1291,7 @@ function launchConsecutiveVolley({
   }
 
   hud.toast(
-    `Consecutive · golden sigils · ${shots.length} bolts · ${Math.round(CONSECUTIVE_POWER * 100)}% power, −${Math.round((1 - CONSECUTIVE_DAMAGE_SCALE) * 100)}% damage`,
+    `Consecutive · twin sigils · ${shots.length} bolts · ${Math.round(CONSECUTIVE_POWER * 100)}% power, −${Math.round((1 - CONSECUTIVE_DAMAGE_SCALE) * 100)}% damage`,
     element,
     2200,
   );
@@ -1488,10 +1489,10 @@ function beginCast(analysis, payload, { consecutive = false } = {}) {
   });
 
   /*
-   * The word "consecutive" was part of this chant: two golden sigils snap open
-   * on screen *now*, right beside the hero circle, and stay there through the
-   * whole wind-up. The payload starts their stream when the spell fires; a
-   * broken cast, a death or a menu withdraws them.
+   * The word "consecutive" was part of this chant: two sigils snap open on
+   * screen *now*, right beside the hero circle, in its own base colour, and
+   * stay there through the whole wind-up. The payload starts their stream when
+   * the spell fires; a broken cast, a death or a menu withdraws them.
    */
   if (consecutive) {
     magicCircle.openVolley();
@@ -2305,10 +2306,11 @@ function fireHeldSpell() {
   hud.flashScreen(info.css);
 
   /*
-   * Consecutive: the word opens the volley — two magic circles beside the
-   * caster's own, three shots each over five seconds. Everything about the
+   * Consecutive: the word opened the volley while the chant was still being
+   * written — two sigils in the main circle's own colour beside it — and the
+   * stream runs for 3.5 seconds from this hand-off. Everything about the
    * schedule lives in `launchConsecutiveVolley` and `consecutive.js`; this is
-   * just the hand-off.
+   * just the trigger.
    */
   if (plan) {
     launchConsecutiveVolley({

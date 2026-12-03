@@ -11,6 +11,7 @@
 import { ELEMENT_INFO, analyzeChant } from './magic.js';
 import { spellNameMatches, partialSpellName } from './spellbook.js';
 import { lineRefusal, checkComposition, isImmediateRepeat, lastWordOf } from './chant-shape.js';
+import { wantsConsecutive } from './consecutive.js';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -427,6 +428,19 @@ export function createHud() {
           cls = 'w-partial';
           title = `Incomplete name — ${partial.spells.map((sp) => sp.name).join(' or ')}`;
         }
+      }
+
+      /*
+       * The storm word glows gold in the mirror the moment it is typed.
+       *
+       * "consecutive" is not a spell word and not an element — it is the word
+       * that turns a cast into a storm — so whatever the lexicon had to say
+       * about it is overridden: gold, with a title that says what the word
+       * does. The aliases glow too; they are the same instruction.
+       */
+      if (wantsConsecutive(tok.word)) {
+        cls = 'w-consec';
+        title = title || 'Consecutive — the storm word: double mana, twin sigils, a stream of echoes';
       }
 
       const attr = title ? ` title="${escapeHtml(title)}"` : '';

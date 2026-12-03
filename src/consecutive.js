@@ -2,12 +2,15 @@
  * MAGE ARENA — the *consecutive* chant.
  *
  * Saying "consecutive" in a chant commits the mage to a volley instead of a
- * single cast: the spell fires where they aimed it, and two smaller golden
- * sigils snap open on screen beside the main cast circle the moment the word
- * is spoken. They stay there for the whole volley and stream the same spell
- * out of themselves — one bolt every half-second-ish, alternating sigil, all
- * of them flying at the middle of the screen at half power. The word buys a
- * *storm*, not a pair of follow-ups. It costs double the mana up front.
+ * single cast: the spell fires where they aimed it, and two smaller sigils snap
+ * open on screen beside the main cast circle the moment the word is spoken.
+ * The sigils wear the main circle's own base colour; the *word* is what burns
+ * gold — in the chant mirror as it is typed, and in the halo around the hero
+ * circle. The sigils stay for the whole volley and stream the same spell out
+ * of themselves — one bolt every 0.45 s, alternating sigil, all of them flying
+ * at the middle of the screen at half power. The word buys a *storm*, not a
+ * pair of follow-ups — a fast one, and a short one. It costs double the mana
+ * up front.
  *
  * Everything about it is arithmetic, so it lives here rather than inside the
  * cast path: what the word costs, what each shot is worth, when the stream
@@ -26,10 +29,11 @@
  *   - **A further 20% off every echo's damage.** The stream is dense — nine
  *     bolts across the window — and density is its own kind of power. The cut
  *     is what keeps each echo honest: a bolt lands at 40% of the real cast,
- *     so the storm is nine smaller truths rather than one spell in disguise.
- *   - **A steady stream across a five-second window.** The word means
- *     *consecutive*: shots one after another, alternating sigil, so the fire
- *     never stops for the whole window. A hair of jitter on the first shot
+ *     so the storm is seven smaller truths rather than one spell in disguise.
+ *   - **A fast stream across a three-and-a-half-second window.** The word
+ *     means *consecutive*: shots one after another, alternating sigil, so the
+ *     fire never stops — but the storm is short and sharp now, seven bolts in
+ *     the time the old one spent on nine. A hair of jitter on the first shot
  *     keeps two casts from syncing, but the rhythm itself is a promise the
  *     picture can keep.
  */
@@ -41,18 +45,20 @@ export const CONSECUTIVE_POWER = 0.5;
 export const CONSECUTIVE_DAMAGE_SCALE = 0.8;
 
 /** The whole volley plays out across this many seconds. */
-export const CONSECUTIVE_WINDOW = 5;
+export const CONSECUTIVE_WINDOW = 3.5;
 
-/** Seconds between shots in the stream. */
-export const CONSECUTIVE_CADENCE = 0.55;
+/** Seconds between shots in the stream — faster than the old half-second. */
+export const CONSECUTIVE_CADENCE = 0.45;
 
 /**
  * The golden identity of the word.
  *
- * Whatever the chant named, the sigils the word opens burn gold — the light
- * school's own palette — so "consecutive" reads as one thing from across the
- * arena no matter what it is carrying. The bolts keep the spell's element;
- * the *sigils* are the signature.
+ * The gold is the *word's*, not the storm's: it is painted on "consecutive" in
+ * the chant mirror the moment it is typed, and it is the halo that breathes
+ * around the hero circle while the word is being written. The sigils the word
+ * opens wear the main circle's base colour instead, and the bolts keep the
+ * spell's element — so the word reads as gold from across the arena whatever
+ * it is carrying, and everything it summons reads as *the caster's* magic.
  */
 export const CONSECUTIVE_GLOW = { color: 0xffd166, accent: 0xfffbe8 };
 
@@ -103,13 +109,14 @@ export function consecutivePlan({ power, manaCost } = {}) {
 }
 
 /**
- * The volley schedule: one stream, two sigils, one five-second window.
+ * The volley schedule: one stream, two sigils, one three-and-a-half-second
+ * window.
  *
  * The first bolt leaves 0.45 s after the release (with a hair of jitter so two
  * casts never sync), then another every `CONSECUTIVE_CADENCE` seconds,
  * alternating left and right, until the window is up. That is a stream of
- * roughly nine bolts at half power — consecutive in the literal sense of the
- * word, and the last one always lands inside the window.
+ * seven bolts at half power — consecutive in the literal sense of the word —
+ * and the last one always lands inside the window.
  *
  * @param {{ random?: () => number }} [opts]
  * @returns {Array<{ side: -1 | 1, delay: number }>} sorted by `delay`
