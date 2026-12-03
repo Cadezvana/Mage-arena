@@ -3485,6 +3485,10 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
             name: hit.player.name || 'Mage',
             damage: p.damage,
             element: p.element,
+            // Where the body was when the bolt reached it — the shell pins
+            // the damage number to this spot, not to wherever the proxy has
+            // interpolated to by the time the event is drained.
+            position: hit.player.position.clone(),
           };
           if (onPlayerContact) onPlayerContact(hit.player, p);
         }

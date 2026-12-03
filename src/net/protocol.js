@@ -113,6 +113,18 @@ export const RESPAWN_DELAY = 2.5;
 export const STARTING_HP = 220;
 
 /**
+ * Mana Overuse: the price of casting past the safe line.
+ *
+ * A spell that costs between 100 and 130 mana can still be cast — but the
+ * strain lands on the caster for ten seconds (slowed, half-blind, mana regen
+ * cut in half), and it lands on the *receiving end* of every fight too: a
+ * mage in overuse takes 20% more damage from everything, because their guard
+ * is spent. The multiplier is applied by the server — the only place health
+ * lives — from the flag the client mirrors in its pose stream.
+ */
+export const OVERUSE_DAMAGE_TAKEN = 1.2;
+
+/**
  * Astral Fragment payouts.
  *
  * Fragments are the cosmetic currency, so these numbers are the pace of the
@@ -178,6 +190,13 @@ export function sanitizeState(raw) {
     // allowed into the renderer.
     anim: ['idle', 'walk', 'cast', 'dead'].includes(raw.anim) ? raw.anim : 'idle',
     hp: num(raw.hp, 0, STARTING_HP, STARTING_HP),
+    /*
+     * The Mana Overuse flag: true while the caster is under the strain. It
+     * is only ever a *cost* to the sender — the server trusts it as a nerf,
+     * never as a buff — so a lying client can only hurt itself. Anything
+     * that is not strictly `true` is false.
+     */
+    overuse: raw.overuse === true,
   };
 }
 

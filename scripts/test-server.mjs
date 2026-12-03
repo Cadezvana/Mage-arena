@@ -347,6 +347,49 @@ console.log('arena behaviour (live server)');
   c.close();
 }
 
+// ---------------------------------------------------------------------------
+{
+  const a = client(url);
+  const b = client(url);
+  await wait(300);
+  await joinArena(a, 'Dalla');
+  await joinArena(b, 'Ewan');
+  const two = await until(a, (e) => e.t === 'room' && e.members?.length === 2);
+  const aId = two.members.find((m) => m.name === 'Dalla').id;
+  const bId = two.members.find((m) => m.name === 'Ewan').id;
+
+  // Dalla declares the strain through her pose stream, exactly the way the
+  // game does: the flag rides along with the state message.
+  send(a, { t: 'state', x: 0, y: 0, z: 0, yaw: 0, anim: 'idle', hp: STARTING_HP, overuse: true });
+  await wait(120);
+
+  // Ewan hits her for 40: overuse means she actually loses 48, and the
+  // message she is told carries the multiplied figure and the health it left.
+  send(b, { t: 'hit', target: aId, amount: 40, element: 'fire' });
+  const dmg = await until(a, (e) => e.t === 'damage', 3000);
+  check(
+    'a mage in mana overuse takes 20% more from every hit',
+    dmg?.amount === 48 && dmg?.hp === STARTING_HP - 48,
+    `got ${JSON.stringify(dmg)}`,
+  );
+
+  // Drop the flag and the next hit lands clean: the strain is a state, not
+  // a scar.
+  await wait(400);
+  send(a, { t: 'state', x: 0, y: 0, z: 0, yaw: 0, anim: 'idle', hp: STARTING_HP - 48, overuse: false });
+  await wait(120);
+  send(b, { t: 'hit', target: aId, amount: 40, element: 'water' });
+  const dmg2 = await until(a, (e) => e.t === 'damage' && e !== dmg, 3000);
+  check(
+    'the strain lifts with the flag: the next hit lands at face value',
+    dmg2?.amount === 40 && dmg2?.hp === STARTING_HP - 88,
+    `got ${JSON.stringify(dmg2)}`,
+  );
+
+  a.close();
+  b.close();
+}
+
 cleanup();
 console.log(
   failures.length === 0
