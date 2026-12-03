@@ -62,16 +62,16 @@
 
         <!-- ============================== HUD ============================== -->
         <!--
-          The duel strip: the other mage's health, the round clock and the
-          current round-trip time. Hidden unless a duel is actually running, so
-          a training session is untouched by any of it.
+          The arena strip: who is standing, how long this session has been in
+          the arena, and the current round-trip time. Hidden unless the player
+          is actually in the shared arena, so a training session is untouched
+          by any of it.
         -->
-        <div id="duel-hud" aria-live="polite">
-          <span class="dh-vs">duel</span>
-          <span class="dh-name" id="dh-name">—</span>
-          <span class="dh-bar"><i id="dh-bar"></i></span>
-          <span class="dh-clock" id="dh-clock">3:00</span>
-          <span class="dh-ping" id="dh-ping"></span>
+        <div id="arena-hud" aria-live="polite">
+          <span class="ah-tag">arena</span>
+          <span class="ah-count" id="dh-count">—</span>
+          <span class="ah-clock" id="dh-clock">0:00</span>
+          <span class="ah-ping" id="dh-ping"></span>
         </div>
 
         <div id="hud">
@@ -462,7 +462,7 @@
                     <button id="pause-tree-button" class="quiet-button">Skill Tree · <b id="pause-points">0</b> pts · Lv <b id="pause-level">1</b></button>
                     <button id="pause-cosmetics-button" class="quiet-button" data-cosmetics-open>Cosmetics</button>
                     <button id="pause-settings-button" class="quiet-button" data-settings-open>Settings</button>
-                    <button id="pause-duel-button" class="quiet-button" data-duel-open>Multiplayer · duel</button>
+                    <button id="pause-arena-button" class="quiet-button" data-arena-open>Multiplayer · arena</button>
                   </div>
                 </div>
               </div>
@@ -601,66 +601,59 @@
                 </div>
               </div>
 
-              <!-- ========================= multipayer_placeholder ============ -->
+              <!-- ========================= multiplayer ======================== -->
               <!--
-                The duel lobby.
+                The arena lobby.
 
-                A duel needs two things from this screen and nothing else: a code
-                to read out, and a button that says everyone is ready. Everything
-                here is driven by the room server's own messages, so what this
-                shows is the server's view, not a local guess.
+                The arena needs one thing from this screen and nothing else: a
+                button that drops you into the shared field. Everything here is
+                driven by the room server's own messages, so what this shows is
+                the server's view, not a local guess.
               -->
-              <div id="duel-panel" aria-hidden="true" aria-label="Multiplayer duel">
-                <div class="set-shell duel-shell">
+              <div id="arena-panel" aria-hidden="true" aria-label="Multiplayer arena">
+                <div class="set-shell arena-shell">
                   <header class="cos-top">
                     <div>
-                      <p class="cos-eyebrow">Two mages</p>
-                      <h2>Duel</h2>
+                      <p class="cos-eyebrow">One shared field</p>
+                      <h2>Arena</h2>
                     </div>
-                    <button type="button" id="duel-close" class="cos-close" aria-label="Close duel">×</button>
+                    <button type="button" id="arena-close" class="cos-close" aria-label="Close arena panel">×</button>
                   </header>
 
                   <div class="set-body">
                     <section class="set-group">
                       <h3>Your name</h3>
-                      <label class="duel-field">
-                        <span>Seen by the other mage</span>
-                        <input id="duel-name" type="text" maxlength="24" autocomplete="off" spellcheck="false" placeholder="Mage" />
+                      <label class="arena-field">
+                        <span>Seen by every other mage</span>
+                        <input id="arena-name" type="text" maxlength="24" autocomplete="off" spellcheck="false" placeholder="Mage" />
                       </label>
                     </section>
 
-                    <section class="set-group" id="duel-connect-group">
+                    <section class="set-group" id="arena-enter-group">
                       <h3>The arena</h3>
-                      <p class="setting-note" id="duel-status">Not connected.</p>
-                      <div class="duel-row">
-                        <button type="button" id="duel-host" class="cast-button">Enter the arena</button>
-                        <button type="button" id="duel-refresh" class="quiet-button">Reconnect</button>
+                      <p class="setting-note" id="arena-status">Not connected.</p>
+                      <div class="arena-row">
+                        <button type="button" id="arena-enter" class="cast-button">Enter the arena</button>
+                        <button type="button" id="arena-reconnect" class="quiet-button">Reconnect</button>
                       </div>
                       <p class="setting-note">
                         There is one arena and it is always open. Pressing
                         <b>Enter the arena</b> on the title screen puts you in it —
-                        everyone connected to this server shares it.
+                        everyone connected to this server shares the same field,
+                        and the fight never ends.
                       </p>
                     </section>
 
-                    <!-- Kept hidden: the code box and Join button are gone, but the
-                         elements the duel UI reads must still exist. -->
-                    <section class="set-group" id="duel-join-group" hidden>
-                      <input id="duel-code" type="text" maxlength="5" value="ARENA" class="duel-code" />
-                      <button type="button" id="duel-join" class="cast-button">Join</button>
+                    <section class="set-group" id="arena-roster-group" hidden>
+                      <h3>In the arena — <b id="arena-room-name">The Arena</b></h3>
+                      <ul class="arena-members" id="arena-members"></ul>
+                      <p class="setting-note" id="arena-hint">Fight anywhere, anytime.</p>
+                      <button type="button" id="arena-leave" class="quiet-button">Leave the arena</button>
                     </section>
 
-                    <section class="set-group" id="duel-room-group" hidden>
-                      <h3>Room <b id="duel-room-code">—</b></h3>
-                      <ul class="duel-members" id="duel-members"></ul>
-                      <p class="setting-note" id="duel-hint">Waiting for a second mage.</p>
-                      <button type="button" id="duel-ready" class="cast-button" disabled>Ready</button>
-                      <button type="button" id="duel-leave" class="quiet-button">Leave</button>
-                    </section>
-
-                    <section class="set-group" id="duel-error-group" hidden>
+                    <section class="set-group" id="arena-error-group" hidden>
                       <h3>Connection</h3>
-                      <p class="setting-note duel-error" id="duel-error"></p>
+                      <p class="setting-note arena-error" id="arena-error"></p>
                     </section>
                   </div>
                 </div>

@@ -1,17 +1,23 @@
 /**
  * MAGE ARENA — cover.
  *
- * Low ruined walls scattered around the ring. They exist for two reasons:
+ * **The arena is open ground now.** The ruined walls are gone and so is the
+ * stone circle at the rim: every fight happens across clear sight-lines, and a
+ * bolt that dies on stone 19 m from the caster looks, from the shooter's end,
+ * exactly like a hit that did no damage. What remains here is:
  *
- *   - **They break line of fire.** A bolt that meets a wall dies on it, so a
- *     duel is about angles rather than about who clicked first.
- *   - **They break movement.** The player and the arena edge are not the only
- *     things that stop you any more.
+ *   - the collision solvers (`blockedAt`, `segmentHit`, `circleCast`,
+ *     `resolveMove`, …). They still answer "is this point in stone" for any
+ *     table a caller passes explicitly — the machinery is intact, the data is
+ *     not;
+ *   - the `COVER` and `PILLARS` tables, kept as exported data (both empty of
+ *     anything the game loads). The game never activates them: `createCover`
+ *     draws nothing and the active wall table is permanently empty.
  *
- * Everything here is data plus two pure functions: `blockedAt` for "is this
- * point inside stone" and `segmentHit` for "did this shot cross stone". The
- * scene objects are built from the same table, so a wall can never be visible in
- * one place and solid in another.
+ * The wall meshes used to be built from the same table the collision read, so
+ * stone could never be visible in one place and solid in another. With both
+ * gone there is nothing left to disagree — but the invariant is worth keeping
+ * in mind for whatever gets added next.
  */
 import * as THREE from 'three';
 import { groundHeight } from './world.js';
@@ -93,15 +99,17 @@ export const COVER = [
 /**
  * The wall table every collision function uses when the caller passes none.
  *
- * A live binding rather than a literal `COVER` default on each function, because
- * online play has no walls and *everything* that asks "is this point in stone"
- * reads this table — the player controller, the spell solver, the aim assist.
- * Swapping it is the only way to remove cover without an invisible wall holding
- * a mage where a wall used to be.
+ * A live binding rather than a literal default on each function, because
+ * *everything* that asks "is this point in stone" reads this table — the player
+ * controller, the spell solver, the aim assist. Swapping it is the only way to
+ * remove cover without an invisible wall holding a mage where a wall used to be.
  *
- * It is still `COVER` for single-player, which is the whole game except a duel.
+ * The default is now the empty table: the arena is open ground in every mode,
+ * so a caller that forgets to configure collision gets open ground too, never
+ * the authored `COVER` layout. `useWalls(COVER)` still puts the old walls back
+ * for anyone who explicitly asks for them.
  */
-let ACTIVE_WALLS = COVER;
+let ACTIVE_WALLS = [];
 
 /** The table collision is currently using. Read-only for callers. */
 export function activeWalls() {
@@ -111,61 +119,30 @@ export function activeWalls() {
 /**
  * Point every default-argument collision function at a different wall table.
  *
- * Passing `[]` removes walls everywhere at once — rendering is handled by
- * `setEnabled` on the cover handle, which also hides the meshes. Passing `COVER`
- * puts the authored layout back.
+ * Passing `[]` removes walls everywhere at once — there is nothing to render
+ * any more, so collision is the whole job. Passing `COVER` puts the authored
+ * layout back for callers that explicitly want it; anything that is not an
+ * array falls back to open ground, never to a stale table.
  *
  * @param {object[]} walls
  * @returns {object[]} the table now in force
  */
 export function useWalls(walls) {
-  ACTIVE_WALLS = Array.isArray(walls) ? walls : COVER;
+  ACTIVE_WALLS = Array.isArray(walls) ? walls : [];
   return ACTIVE_WALLS;
 }
 
 /**
  * Round colliders: the stone circle's pillars and the rubble at their feet.
  *
- * These were drawn by `world.js` and had no collision at all, so a player could
- * walk clean through a five-metre column and every bolt flew through it. A
- * pillar is not a box, so it gets its own shape rather than being faked with a
- * rotated rectangle whose corners would block air the player can see.
- *
- * `world.js` imports this table to place the meshes, so the stone you see and
- * the stone that stops you are the same numbers.
+ * The circle came down with the walls — the arena is one open field from edge
+ * to edge, so there is no stone left to collide with. The export stays (and
+ * every pillar branch in the solvers below stays, iterating this empty table)
+ * so the shape of the collision code is unchanged and a future scenery pass
+ * has a documented place to put round colliders back.
  */
-export const PILLARS = (() => {
-  const out = [];
-  const COUNT = 12;
-  const RING = 28.8; // ARENA_RADIUS - 1.2, mirrored from world.js
-  // Deterministic hash, identical to the one world.js uses, so the visual pillar
-  // and its collider cannot drift apart.
-  const hash = (i, k) => {
-    const x = Math.sin(i * 127.1 + k * 311.7) * 43758.5453;
-    return x - Math.floor(x);
-  };
-  for (let i = 0; i < COUNT; i++) {
-    const a = (i / COUNT) * Math.PI * 2;
-    const x = Math.cos(a) * RING;
-    const z = Math.sin(a) * RING;
-    const broken = i % 4 === 2;
-    const scale = broken ? 0.42 : 0.94 + hash(i, 3) * 0.16;
-    const height = 5.2 * scale - 0.1;
-    // Radius of the tapered cylinder at its widest (the base).
-    const radius = (0.78 * (1 - hash(i, 1) * 0.12)) + 0.06;
-    out.push({
-      kind: 'pillar',
-      x, z,
-      radius,
-      // The capital block is wider than the shaft and is what you actually
-      // walk into at head height, so the collider takes the larger of the two.
-      capRadius: broken ? 0 : 0.92,
-      height,
-      broken,
-    });
-  }
-  return out;
-})();
+export const PILLARS = [];
+
 
 /**
  * Is a point inside (or within `pad` of) any piece of cover?
@@ -321,7 +298,7 @@ export function surfaceAt(x, z, maxY = Infinity) {
   let top = Math.max(0, groundHeight(x, z));
   if (top > maxY) return top; // the terrain itself is high ground
 
-  for (const wall of COVER) {
+  for (const wall of ACTIVE_WALLS) {
     const c = Math.cos(-wall.rot);
     const s = Math.sin(-wall.rot);
     const lx = (x - wall.x) * c - (z - wall.z) * s;
@@ -690,104 +667,34 @@ export function blockedAtHeight(x, y, z, walls = ACTIVE_WALLS) {
   return y < top ? wall : null;
 }
 
-/** Build the visible walls and return a handle with an update hook. */
+/*
+ * The arena has no walls and no pillars any more, so there is nothing to build.
+ * The handle is kept because the rest of the game reads its collision surface —
+ * the player controller sweeps through `resolveMove`, bolts die on
+ * `blockedAtHeight`, and blink teleports test `blockedAtHeight` — and all of
+ * those keep answering, for an empty field.
+ *
+ * `group` stays in the scene graph empty. If a future change adds scenery that
+ * needs its own on/off switch, this is the handle it hangs off.
+ */
 export function createCover(scene) {
   const group = new THREE.Group();
   group.name = 'cover';
 
-  // Weathered stone, with a slightly different tint per wall so a row of them
-  // does not read as one extruded shape.
-  const makeMat = (shade) =>
-    new THREE.MeshStandardMaterial({
-      color: new THREE.Color().setHSL(0.09, 0.16, shade),
-      // The arena's sun is bright and these are the only large flat surfaces in
-      // it, so the albedo is kept low or stone reads as white card.
-      envMapIntensity: 0.35,
-      roughness: 0.96,
-      metalness: 0.02,
-      flatShading: true,
-    });
-
   const pieces = [];
-
-  for (let i = 0; i < COVER.length; i++) {
-    const wall = COVER[i];
-    const shade = 0.17 + (i % 4) * 0.022;
-    const mat = makeMat(shade);
-
-    const geo = new THREE.BoxGeometry(wall.w, wall.h, wall.d, 1, 1, 1);
-    /*
-     * Rough the box up a little: straight machined edges look like a debug
-     * collider rather than a wall that has been standing there for a while.
-     *
-     * The jitter only ever eats *into* the box. A symmetric ±2 cm wobble left
-     * the drawn face up to 2 cm proud of the collider, so you could see stone
-     * where you could still stand — the wall looked like it was letting you
-     * through. Carving inward means the mesh is always inside its own hitbox,
-     * so the stone you can see is stone you can touch, and the worst case is a
-     * 2 cm gap you cannot perceive.
-     */
-    const pos = geo.attributes.position;
-    const jitter = 0.045;
-    for (let v = 0; v < pos.count; v++) {
-      const x = pos.getX(v);
-      const z = pos.getZ(v);
-      pos.setX(v, x - Math.sign(x) * Math.random() * jitter);
-      pos.setZ(v, z - Math.sign(z) * Math.random() * jitter);
-    }
-    geo.computeVertexNormals();
-
-    // Courses of stone: a few darker horizontal bands break up the flat face,
-    // which matters because the arena sun is directly on it.
-    const mesh = new THREE.Mesh(geo, mat);
-    const ground = groundHeight(wall.x, wall.z);
-    mesh.position.set(wall.x, ground + wall.h / 2, wall.z);
-    mesh.rotation.y = wall.rot;
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    group.add(mesh);
-    pieces.push({ mesh, wall });
-
-    // A darker plinth so the wall sits in the grass rather than on it.
-    const plinth = new THREE.Mesh(
-      new THREE.BoxGeometry(wall.w + 0.24, 0.2, wall.d + 0.24),
-      new THREE.MeshStandardMaterial({ color: 0x3c3a30, roughness: 1 }),
-    );
-    plinth.position.set(wall.x, ground + 0.08, wall.z);
-    plinth.rotation.y = wall.rot;
-    plinth.receiveShadow = true;
-    group.add(plinth);
-  }
 
   scene.add(group);
 
-  /*
-   * Online mode has no walls.
-   *
-   * A duel is fought at range, across open ground, between two mages who can see
-   * each other. The ruined walls are scenery for exploring the arena alone — and
-   * worse than scenery in a duel, because a bolt that dies on a wall 19 m from the
-   * caster looks, from the shooter's end, exactly like a hit that did no damage.
-   * That is one of the reasons "I couldn't damage the other player" was hard to
-   * diagnose: the walls were eating the shots.
-   *
-   * Hiding them is not enough. Everything that asks "is this point in stone"
-   * reads this object, so the collision table has to empty as well, or the mage
-   * would walk into invisible walls where nothing is drawn.
-   */
   /**
-   * Turn the whole cover layer on or off, collision included.
+   * Kept for the callers that used to switch the cover layer per mode — there
+   * is nothing left to switch. The arena has no walls in *any* mode now, so
+   * this always enforces the empty table and always reports "off".
    *
-   * One call does both jobs, because doing only one of them is a bug either way:
-   * hiding the meshes alone leaves invisible walls, and emptying the table alone
-   * leaves walls you walk straight through.
-   *
-   * @param {boolean} on
-   * @returns {object[]} the table now in force
+   * @returns {object[]} the table now in force (always empty)
    */
-  function setEnabled(on) {
-    group.visible = Boolean(on);
-    return useWalls(on ? COVER : []);
+  function setEnabled() {
+    group.visible = false;
+    return useWalls([]);
   }
 
   return {

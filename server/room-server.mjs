@@ -2,21 +2,26 @@
 /**
  * MAGE ARENA — LAN room server.
  *
- * A tiny authoritative room server for duels on a local network. It serves the
- * built game over HTTP and accepts WebSocket connections on the same port, so a
- * friend only needs one URL: `http://<your-ip>:8787`.
+ * A tiny authoritative server for **one shared arena**. It serves the built
+ * game over HTTP and accepts WebSocket connections on the same port, so a
+ * friend only needs one URL: `http://<your-ip>:8787`. Everyone who enters is
+ * in the same place, fighting whenever they like — there are no duels, no room
+ * codes and no rounds any more.
  *
- *   npm run server          # build the game, then serve it with rooms
+ *   npm run server          # build the game, then serve it
  *
  * Design notes:
  *
- *   - **The server is the referee.** It owns health. A client says "my spell
- *     reached player X"; the server checks the claim against its own clock and
- *     broadcasts the result. No client ever decides that it won.
- *   - **Positions are relayed, not simulated.** For a LAN duel at 15 Hz there is
- *     no useful prediction to do: send where you are, draw everyone else where
- *     the server last saw them, and smooth in between on the client.
- *   - **Rooms are ephemeral.** A room exists while it has members. No accounts,
+ *   - **The server is the referee.** It owns health. A client says "my
+ *     projectile touched player X"; the server checks the claim against its own
+ *     clock and rate limit, and broadcasts the result. No client ever decides
+ *     that it hit something.
+ *   - **Positions are relayed, not simulated.** For a LAN arena at 15 Hz there
+ *     is no useful prediction to do: send where you are, draw everyone else
+ *     where the server last saw them, and smooth in between on the client.
+ *   - **Deaths are pauses, not eliminations.** A felled mage respawns after
+ *     `RESPAWN_DELAY` with full health and keeps fighting.
+ *   - **The arena is ephemeral.** It exists while the server runs. No accounts,
  *     no persistence, no database.
  */
 import { createServer } from 'node:http';
@@ -31,16 +36,11 @@ import {
   MSG,
   PROTOCOL_VERSION,
   STARTING_HP,
-  ROUND_TIME,
-  PREP_TIME,
   RESPAWN_DELAY,
   FRAGMENTS_PER_KILL,
-  FRAGMENTS_PER_WIN,
   hitAllowed,
-  makeRoomCode,
   sanitizeName,
   sanitizeState,
-  isRoomCode,
 } from '../src/net/protocol.js';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
@@ -142,28 +142,18 @@ const rooms = new Map();
  * secure against a determined friend".
  */
 /**
- * The one public room.
+ * The one arena.
  *
  * The game used to be code-based: someone hosted, read out a five-character
- * code, and everyone else typed it in. That is a LAN-party flow, and it made
- * "play with other people" a chore — most sessions had nobody to join because
- * nobody had started a room.
- *
- * Now there is exactly one arena, always open, joined by pressing Enter. The code
- * is a fixed string so it is stable across server restarts and shows up clearly
- * in the lobby UI.
+ * code, and everyone else typed it in — and once inside, two mages were put in
+ * a *round*: prep, fight, last mage standing, repeat. That was a tournament
+ * bolted onto a place. There is no tournament any more: there is exactly one
+ * arena, always open, joined by pressing Enter, and everyone in it is simply
+ * fighting. The code is a fixed string so it is stable across restarts.
  */
 const PUBLIC_ROOM_CODE = 'ARENA';
 const PUBLIC_ROOM_NAME = 'The Arena';
 const MAX_PLAYERS = 8;
-
-/**
- * Seconds between "enough mages are in the room" and the prep phase starting.
- *
- * Long enough that a joiner sees the arena before it changes under them, short
- * enough that nobody sits waiting and wonders whether the game is broken.
- */
-const AUTO_START_DELAY = 3;
 
 const ADMIN_NAME = 'monochromebutterfly';
 
@@ -232,18 +222,15 @@ function roomSnapshot(room) {
     /*
      * `slot` falls back to the player's position in the list, not to 0.
      *
-     * Before the first round every player has no slot, and defaulting them all
+     * A player who has not been placed yet has no slot, and defaulting them all
      * to 0 told every client it owned the same spawn — the exact "two mages in
-     * one body" condition the slot system exists to prevent. `startRound`
-     * assigns slots by this same insertion order, so the index is not a guess:
-     * it is the slot the player is about to be given.
+     * one body" condition the slot system exists to prevent.
      */
     members: [...room.players.values()].map((p, i) => ({
       id: p.id,
       name: p.name,
       hp: p.hp,
       alive: p.alive,
-      ready: p.ready,
       slot: p.slot ?? i,
     })),
     count: room.players.size,
@@ -257,37 +244,12 @@ function pushRoom(room) {
   }
 }
 
-function createRoom(hostWs, name) {
-  let code = makeRoomCode();
-  // Astronomically unlikely, but a collision would silently merge two games.
-  let guard = 0;
-  while (rooms.has(code) && guard++ < 500) code = makeRoomCode();
-
-  const room = {
-    id: code,
-    hostId: null,
-    players: new Map(),
-    roundStartedAt: 0,
-    roundOver: false,
-    createdAt: now(),
-  };
-  rooms.set(code, room);
-
-  const player = makePlayer(hostWs, name);
-  room.players.set(player.id, player);
-  room.hostId = player.id;
-  hostWs.roomId = code;
-  hostWs.playerId = player.id;
-  return { room, player };
-}
-
 /**
- * The public room, created on first use and kept alive forever.
+ * The one arena, created on first use and kept alive forever.
  *
- * A normal room is deleted when its last player leaves, which is right for a
- * private duel and wrong for a lobby: the arena would vanish under anyone
- * sitting on the title screen waiting for people to arrive. This one is never
- * reaped — see `leaveRoom`.
+ * It is never reaped: anyone sitting on the title screen waiting for people to
+ * arrive would otherwise watch the whole place vanish under them. There are no
+ * other rooms — one shared space is the entire multiplayer design now.
  */
 function publicRoom() {
   let room = rooms.get(PUBLIC_ROOM_CODE);
@@ -298,8 +260,6 @@ function publicRoom() {
       public: true,
       hostId: null,
       players: new Map(),
-      roundStartedAt: 0,
-      roundOver: false,
       createdAt: now(),
     };
     rooms.set(PUBLIC_ROOM_CODE, room);
@@ -321,19 +281,6 @@ function enterPublicRoom(ws, name) {
   return { room, player };
 }
 
-function joinRoom(code, ws, name) {
-  const room = rooms.get(code);
-  if (!room) return { error: 'No room with that code.' };
-  if (room.players.size >= 8) return { error: 'That room is full.' };
-  if (room.roundStartedAt) return { error: 'That duel has already begun.' };
-
-  const player = makePlayer(ws, name);
-  room.players.set(player.id, player);
-  ws.roomId = code;
-  ws.playerId = player.id;
-  return { room, player };
-}
-
 function leaveRoom(ws) {
   const room = rooms.get(ws.roomId);
   if (!room) return;
@@ -345,179 +292,20 @@ function leaveRoom(ws) {
     name: player ? player.name : 'Mage',
   });
 
-  if (room.players.size === 0) {
-    // The public arena outlives its players; a private duel does not.
-    if (!room.public) rooms.delete(room.id);
-    /*
-     * The arena outlives its players, but the *round* must not.
-     *
-     * A round is only startable while `roundStartedAt` is zero, and a round that
-     * ended without a winner — everybody walked away, or the last two never
-     * landed a blow — leaves it set forever. The public room never gets deleted,
-     * so that one abandoned round wedged the arena permanently: every later
-     * player joined a room where the ready button could never start anything.
-     *
-     * Resetting on empty is the only place that can be guaranteed to run, since
-     * whoever left is by definition not around to finish the round.
-     */
-    room.roundStartedAt = 0;
-    room.prepEndsAt = 0;
-    room.autoStartAt = 0;
-    room.roundOver = false;
-    pushRoom(room);
-    ws.roomId = null;
-    ws.playerId = null;
-    return;
-  }
   /*
-   * A round cannot continue with one player in it.
+   * Leaving is quiet now.
    *
-   * The surviving mage has won by default — there is nobody left to fight. This
-   * used to be left to the damage path, which only runs when a blow lands, so a
-   * round could sit in "fight" with a single player indefinitely.
+   * There is no round to abort, no prep clock to cancel and no win condition to
+   * settle: the arena is a place people are *in*, and it keeps being one for
+   * whoever stays. The only thing a departure changes is the member list, which
+   * `pushRoom` hands back to everyone.
    */
-  if (room.roundStartedAt && !room.roundOver && room.players.size < 2) {
-    endRound(room, room.players.keys().next().value, 'last mage standing');
-  }
-  // The host leaving hands the room to whoever is left rather than closing it.
   if (room.hostId === ws.playerId) {
     room.hostId = room.players.keys().next().value;
   }
   pushRoom(room);
   ws.roomId = null;
   ws.playerId = null;
-}
-
-/**
- * Start a round when the room is ready for one — on a short countdown.
- *
- * The countdown exists for a real reason: a second player joining must not be
- * dropped into a fight that began before their first frame rendered. `AUTO_START`
- * gives them a moment to spawn, and gives the round a clean, predictable start
- * that nobody has to organise.
- */
-function maybeStartRound(room) {
-  if (room.roundStartedAt || room.roundOver || room.prepEndsAt) return; // already running
-  const players = [...room.players.values()];
-  if (players.length < 2) {
-    // Not enough mages. Cancel any countdown that was running for one who left.
-    room.autoStartAt = 0;
-    return;
-  }
-  if (!room.autoStartAt) {
-    room.autoStartAt = now() + AUTO_START_DELAY;
-    return;
-  }
-  if (now() >= room.autoStartAt) {
-    room.autoStartAt = 0;
-    startRound(room);
-  }
-}
-
-/**
- * Begin the preparation phase.
- *
- * `roundStartedAt` is deliberately *not* set here. The round clock, the damage
- * window and the "is this player fighting" test all key off it, so setting it
- * at the start of prep would let a player be hit — and lose the round — before
- * the fight had begun. It is set by `startFight` when prep expires.
- *
- * `prepEndsAt` is what the clients count down, and it is on the server's clock
- * rather than a duration so a client cannot shorten its own wait.
- */
-function startRound(room) {
-  room.roundStartedAt = 0;
-  room.roundOver = false;
-  room.prepEndsAt = now() + PREP_TIME;
-  const players = [...room.players.values()];
-  players.forEach((p, i) => {
-    p.hp = STARTING_HP;
-    p.alive = true;
-    p.respawnAt = 0;
-    p.lastHitAt = -Infinity;
-    p.ready = false;
-    /*
-     * Slot order is fixed for the whole round. If it were recomputed per frame,
-     * a player leaving mid-round would shuffle everyone else's spawn and both
-     * mages would teleport.
-     */
-    p.slot = i;
-  });
-  /*
-   * Room first, then the round.
-   *
-   * Slots are assigned just above, so the ROOM message is what carries them to
-   * the clients. Sending ROUND first made each client place itself from the
-   * *previous* room snapshot, where every player still had slot 0 — both mages
-   * spawned on the host's point, inside each other, and neither could hit the
-   * other because the crosshair saw one body at two coordinates.
-   */
-  pushRoom(room);
-  broadcast(room, MSG.ROUND, {
-    phase: 'prep',
-    prepEndsAt: room.prepEndsAt,
-    prepTime: PREP_TIME,
-    startedAt: 0,
-    count: players.length,
-  });
-}
-
-/**
- * Prep is over: the fight is live.
- *
- * Called from the room clock rather than a `setTimeout` so that it is cancelled
- * correctly when a room empties or the round is aborted mid-prep — a stray timer
- * would fire into a room that no longer exists.
- */
-function startFight(room) {
-  if (!room.prepEndsAt || room.roundOver) return;
-  room.prepEndsAt = 0;
-  room.roundStartedAt = now();
-  // Anyone still dead from a previous round starts the fight on their feet.
-  for (const p of room.players.values()) {
-    if (!p.alive) {
-      p.alive = true;
-      p.hp = STARTING_HP;
-      p.respawnAt = 0;
-    }
-  }
-  pushRoom(room);
-  broadcast(room, MSG.ROUND, {
-    phase: 'fight',
-    startedAt: room.roundStartedAt,
-    count: room.players.size,
-  });
-}
-
-
-function endRound(room, winnerId, reason) {
-  if (room.roundOver) return;
-  room.roundOver = true;
-  // A round that ends during prep (a player leaving leaves one behind) must not
-  // still have a pending fight start waiting to fire into the post-round lobby.
-  room.prepEndsAt = 0;
-  const winner = room.players.get(winnerId);
-  broadcast(room, MSG.ROUND, {
-    phase: 'over',
-    winner: winnerId,
-    winnerName: winner ? winner.name : null,
-    reason,
-  });
-  // A round stays open for a rematch: reset it a few seconds later.
-  setTimeout(() => {
-    if (!rooms.has(room.id)) return;
-    room.roundStartedAt = 0;
-    room.prepEndsAt = 0;
-    room.autoStartAt = 0;
-    room.roundOver = false;
-    for (const p of room.players.values()) {
-      p.hp = STARTING_HP;
-      p.alive = true;
-      p.ready = false;
-    }
-    broadcast(room, MSG.ROUND, { phase: 'lobby' });
-    pushRoom(room);
-  }, 6000);
 }
 
 // ---------------------------------------------------------------------------
@@ -586,28 +374,10 @@ wss.on('connection', (ws) => {
       return;
     }
 
-    if (msg.t === MSG.CREATE) {
-      leaveRoom(ws);
-      if (typeof msg.name === 'string' && msg.name.trim().length > MAX_NAME_LENGTH) {
-        send(ws, MSG.ERROR, { message: `Names are ${MAX_NAME_LENGTH} characters or fewer.` });
-        return;
-      }
-      const name = sanitizeName(msg.name);
-      const { room, player } = createRoom(ws, name);
-      send(ws, MSG.WELCOME, {
-        version: PROTOCOL_VERSION,
-        you: player.id,
-        room: room.id,
-        hp: STARTING_HP,
-      });
-      pushRoom(room);
-      return;
-    }
-
     /*
-     * Entering the arena: no code, no host, no readiness dance. The player is put
-     * into the single public room, and the reply is the same WELCOME a code join
-     * sends, so the client does not need two paths.
+     * Entering the arena: the one and only path in. No code, no host, no
+     * readiness dance — the player is put into the single public arena, and the
+     * fight is whatever they make of it from the moment they arrive.
      */
     if (msg.t === MSG.PUBLIC) {
       leaveRoom(ws);
@@ -635,45 +405,6 @@ wss.on('connection', (ws) => {
         hp: STARTING_HP,
       });
       pushRoom(joined.room);
-      maybeStartRound(joined.room);
-      return;
-    }
-
-    if (msg.t === MSG.JOIN) {
-      const code = String(msg.room || '').toUpperCase();
-      if (!isRoomCode(code)) {
-        send(ws, MSG.ERROR, { message: 'That is not a room code.' });
-        return;
-      }
-      if (typeof msg.name === 'string' && msg.name.trim().length > MAX_NAME_LENGTH) {
-        send(ws, MSG.ERROR, { message: `Names are ${MAX_NAME_LENGTH} characters or fewer.` });
-        return;
-      }
-      leaveRoom(ws);
-      const name = sanitizeName(msg.name);
-      /*
-       * A ban has to be checked *here*, on the way in, or it is only ever a kick:
-       * the banned player reconnects and walks straight back into the room. This
-       * is the difference between the two commands, and it is the whole reason
-       * both exist.
-       */
-      const banned = bans.get(code);
-      if (banned && banned.has(normaliseName(name))) {
-        send(ws, MSG.ERROR, { message: 'You are banned from this room.' });
-        return;
-      }
-      const result = joinRoom(code, ws, name);
-      if (result.error) {
-        send(ws, MSG.ERROR, { message: result.error });
-        return;
-      }
-      send(ws, MSG.WELCOME, {
-        version: PROTOCOL_VERSION,
-        you: result.player.id,
-        room: result.room.id,
-        hp: STARTING_HP,
-      });
-      pushRoom(result.room);
       return;
     }
 
@@ -704,12 +435,13 @@ wss.on('connection', (ws) => {
       const t = now();
       if (!target || target.id === player.id || !target.alive) return;
       /*
-       * `roundStartedAt` is 0 through the whole prep phase, so this one test
-       * covers both "the round has not begun" and "the round is over". A client
-       * that ignored the prep countdown and fired anyway gets its hit dropped
-       * here rather than being trusted to behave.
+       * There is no round to gate on any more — the arena is always live. What
+       * the server *does* still check is the two things a claim can honestly
+       * be wrong about: whether the attacker is alive, and whether this claim
+       * arrived faster than the fastest spell in the kit could physically land.
+       * The client only files a claim when its own simulated projectile
+       * touched a body; the rate limit is the backstop behind that.
        */
-      if (!room.roundStartedAt || room.roundOver) return;
       if (!player.alive) return;
       if (!hitAllowed(player.lastHitAt, t)) return;
 
@@ -730,47 +462,22 @@ wss.on('connection', (ws) => {
         target.anim = 'dead';
         target.respawnAt = t + RESPAWN_DELAY;
         /*
-         * Kills pay in Astral Fragments, and the final kill pays twice.
+         * Kills pay in Astral Fragments — 40 each, and nothing else. There is
+         * no round to win any more, so there is no win bonus to pay on top;
+         * the pace of the unlock economy is simply "every kill is worth 40".
          *
-         * A last-standing win is by definition the kill that ended the round, so
-         * the winner collects `FRAGMENTS_PER_KILL + FRAGMENTS_PER_WIN` — 280 for
-         * a clean sweep. Paying the win bonus separately from the kill would be
-         * wrong here: it would make a win *not* worth the 40 for the mage you
-         * beat, and the announcement of two awards for one blow reads as a bug.
-         *
-         * The payout is announced in the KILL message rather than sent as a
-         * private message, because every client needs it: the victim's HUD has to
-         * show what the killing blow cost them, and the winner's has to show what
-         * it earned. A ward that absorbed the hit never reaches this branch, so
-         * fragments can never be paid for a kill that did not happen.
+         * The payout rides in the KILL broadcast rather than a private message
+         * because every client needs it: the victim's HUD shows what the blow
+         * cost them, the winner's shows what it earned.
          */
-        /*
-         * "Remaining" means *standing*, not merely *connected*.
-         *
-         * This filtered on `p.id !== target.id`, which counted every player who
-         * had already died this round. In a three-mage duel that meant the first
-         * mage to fall never stopped counting: after the second kill there were
-         * still two entries in the list, so `wins` came out false, the round
-         * carried on with a single living player and no way to end — a stalemate
-         * that could only be broken by someone leaving the room.
-         *
-         * Every player who has dropped out of the round is `alive === false`
-         * (that is set for a death, and reset for everyone at the start of a
-         * fight), so filtering on it is the honest reading of the rule.
-         */
-        const remaining = [...room.players.values()].filter((p) => p.alive);
-        const wins = remaining.length === 1;
-        const earnedByKiller = FRAGMENTS_PER_KILL + (wins ? FRAGMENTS_PER_WIN : 0);
         broadcast(room, MSG.KILL, {
           killer: player.id,
           killerName: player.name,
           victim: target.id,
           victimName: target.name,
-          fragments: earnedByKiller,
-          win: wins,
+          fragments: FRAGMENTS_PER_KILL,
         });
         pushRoom(room);
-        if (wins) endRound(room, remaining[0].id, 'last mage standing');
       }
       return;
     }
@@ -779,10 +486,12 @@ wss.on('connection', (ws) => {
       /*
        * Relayed, not simulated. The shooter already drew this spell locally;
        * this tells everyone else to draw it too, from the same origin and along
-       * the same direction, so a duel looks like two people casting rather than
-       * two people whose bolts only exist on their own screen.
+       * the same direction, so the arena looks like a place full of people
+       * casting rather than one where bolts only exist on their own screen.
+       *
+       * No gate: there is no round to be "inside" any more. Casting is always
+       * legal; whether anything it touches *hurts* is the HIT claim's business.
        */
-      if (!room.roundStartedAt || room.roundOver) return;
       const num = (v, lo, hi, f) => {
         const n = Number(v);
         return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : f;
@@ -803,27 +512,6 @@ wss.on('connection', (ws) => {
         dy: num(msg.dy, -1, 1, 0),
         dz: num(msg.dz, -1, 1, 1),
       }, player.id);
-      return;
-    }
-
-    if (msg.t === MSG.READY) {
-      /*
-       * Ready is now a courtesy, not a gate.
-       *
-       * Rounds used to require every player in the room to press Ready before
-       * anything happened. In a public arena that is a deadlock nobody can see:
-       * a player joins, presses Enter the Arena, and waits forever because the
-       * other mage never opens the lobby panel — where the Ready button lives
-       * and is only rendered while the panel is open. With no round there was no
-       * prep phase, no fight and no damage, which is exactly the report: "the
-       * prep phase never happened and I couldn't damage the other player".
-       *
-       * `maybeStartRound` below is what actually starts rounds now, on a timer
-       * and on join. This handler just records the flag the lobby panel shows.
-       */
-      player.ready = true;
-      pushRoom(room);
-      maybeStartRound(room);
       return;
     }
 
@@ -957,58 +645,29 @@ wss.on('connection', (ws) => {
 });
 
 // ---------------------------------------------------------------------------
-// Broadcast + round clock
+// Broadcast + respawn clock
 // ---------------------------------------------------------------------------
 
 setInterval(() => {
   const t = now();
   for (const room of rooms.values()) {
     /*
-     * Prep → fight.
+     * Respawns.
      *
-     * Checked before anything else in the tick so that the fight starts on the
-     * frame the clock crosses, and so that the respawn and damage paths below
-     * already see `roundStartedAt` set. A room that emptied mid-prep clears
-     * `prepEndsAt` on leave, so this simply never fires for it.
-     */
-    if (room.prepEndsAt && !room.roundOver && t >= room.prepEndsAt) {
-      startFight(room);
-    }
-
-    /*
-     * Auto-start, evaluated every tick for every room.
-     *
-     * The arena is a place people are *in*, not a lobby they organise. Whenever
-     * two mages are standing in a room with no round running, a new round counts
-     * itself down and begins. That covers all three ways a room becomes ready:
-     * someone joined, the previous round finished and reset, or a player who was
-     * blocking the countdown left.
-     *
-     * Checked here rather than armed with a `setTimeout` so that a player leaving
-     * mid-countdown cancels it cleanly — a stray timer would fire into a room that
-     * no longer has two mages in it.
-     */
-    if (!room.roundStartedAt && !room.roundOver && room.players.size >= 2) {
-      maybeStartRound(room);
-    }
-
-    /*
-     * No respawns inside a round.
-     *
-     * The rule the round plays by is "until one mage is standing": a death is
-     * final until the round is over. This used to resurrect players in a room of
-     * three or more so the last two did not have to wait, which meant a skirmish
-     * could never actually end — the mage who died came back and the round ran
-     * until the draw timer. With the round now running to a single survivor, a
-     * respawn would contradict the win condition outright.
-     *
-     * `respawnAt` is still cleared here so a stale timestamp cannot resurrect
-     * someone the moment the next round starts.
+     * A death is a two-and-a-half-second pause, not an elimination: the arena is
+     * a place people are *in*, and nobody is ever out of it. When the countdown
+     * stamped at the killing blow comes due, the mage is put back on their feet
+     * with full health and the room list is re-pushed so every client lifts its
+     * own death overlay at the same moment.
      */
     let changed = false;
     for (const p of room.players.values()) {
       if (!p.alive && p.respawnAt && t >= p.respawnAt) {
+        p.alive = true;
+        p.hp = STARTING_HP;
+        p.anim = 'idle';
         p.respawnAt = 0;
+        p.lastHitAt = -Infinity;
         changed = true;
       }
     }
@@ -1027,30 +686,14 @@ setInterval(() => {
         send(p.ws, MSG.SNAPSHOT, {
           players: snapshot,
           serverTime: t,
-          roundStartedAt: room.roundStartedAt,
-          roundTime: ROUND_TIME,
         });
       }
     }
-
-    /*
-     * There is no draw timer any more.
-     *
-     * The round is defined as running until one mage remains, so cutting it off
-     * at ROUND_TIME and calling it a draw is the one outcome the rule forbids.
-     * A stalemate is broken by the players, not the clock: the arena shrinks to
-     * nothing to hide in, and the prep phase's spell selection is what makes an
-     * aggressive opener available.
-     *
-     * `ROUND_TIME` is still exported and still sent in the snapshot as the
-     * *display* clock, so the HUD keeps counting up from zero rather than the
-     * layout changing shape.
-     */
   }
 }, 1000 / 15).unref?.();
 
 http.listen(PORT, HOST, () => {
   const shown = HOST === '0.0.0.0' ? 'localhost' : HOST;
-  console.log(`\n  MAGE ARENA rooms on http://${shown}:${PORT}`);
+  console.log(`\n  MAGE ARENA — one shared arena on http://${shown}:${PORT}`);
   console.log(`  On your network, share http://<your-lan-ip>:${PORT}\n`);
 });

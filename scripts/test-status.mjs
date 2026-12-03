@@ -492,11 +492,15 @@ test('the same wall can be jumped over, because it is only 1.4 m tall', () => {
   assert.equal(airborne, null, 'clearing its top means passing over it');
 });
 
-test('the tall pillars stay solid even at the top of a jump', () => {
-  const pillar = PILLARS.find((p) => !p.broken);
-  const start = { x: pillar.x + 4, z: pillar.z };
-  const hit = circleCastAt(start.x, start.z, -8, 0, 0.42, 1.4, 1.7);
-  assert.ok(hit, 'a 5 m pillar is not something you jump over');
+test('the arena is open ground — the default cast hits no stone at all', () => {
+  // The stone circle came down with the walls. A cast with no explicit table
+  // must sail across the whole field, at foot or jump height, or a mage is
+  // bumping into scenery that is not drawn.
+  const start = { x: 24, z: 0 };
+  assert.equal(circleCastAt(start.x, start.z, -8, 0, 0.42, 0, 1.7), null, 'ground level');
+  assert.equal(circleCastAt(start.x, start.z, -8, 0, 0.42, 1.4, 1.7), null, 'jump height');
+  // And where a pillar used to stand, the field is walkable.
+  assert.equal(PILLARS.length, 0, 'the pillar table is not empty');
 });
 
 test('a jump does not let you through a 2.6 m stub', () => {

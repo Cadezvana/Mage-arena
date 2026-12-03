@@ -960,6 +960,80 @@ export function boltBodyFor(spell) {
 // Spell system
 // ---------------------------------------------------------------------------
 
+/*
+ * Squared distance between the two closest points of segments p1→p2 and
+ * q1→q2 (Ericson, *Real-Time Collision Detection*, §5.1.9), with the contact
+ * point on the first segment returned in `outA` so callers can put an impact
+ * effect exactly where the bolt met the body.
+ */
+const _segD1 = new THREE.Vector3();
+const _segD2 = new THREE.Vector3();
+const _segR = new THREE.Vector3();
+const _capA = new THREE.Vector3();
+const _capB = new THREE.Vector3();
+function segmentSegmentDistSq(p1, p2, q1, q2, outA) {
+  _segD1.subVectors(p2, p1); // d1
+  _segD2.subVectors(q2, q1); // d2
+  _segR.subVectors(p1, q1); // r
+  const a = _segD1.dot(_segD1);
+  const e = _segD2.dot(_segD2);
+  const f = _segD2.dot(_segR);
+  let s = 0;
+  let t = 0;
+  if (a <= 1e-12 && e <= 1e-12) {
+    // Both degenerate: two points.
+    s = 0;
+    t = 0;
+  } else if (a <= 1e-12) {
+    s = 0;
+    t = Math.min(1, Math.max(0, f / e));
+  } else {
+    const c = _segD1.dot(_segR);
+    if (e <= 1e-12) {
+      t = 0;
+      s = Math.min(1, Math.max(0, -c / a));
+    } else {
+      const b = _segD1.dot(_segD2);
+      const denom = a * e - b * b;
+      if (denom > 1e-12) s = Math.min(1, Math.max(0, (b * f - c * e) / denom));
+      else s = 0;
+      t = (b * s + f) / e;
+      if (t < 0) {
+        t = 0;
+        s = Math.min(1, Math.max(0, -c / a));
+      } else if (t > 1) {
+        t = 1;
+        s = Math.min(1, Math.max(0, (b - c) / a));
+      }
+    }
+  }
+  // |(p1 + d1·s) − (q1 + d2·t)|² — the scratch pair keeps this allocation-free.
+  _capA.copy(p1).addScaledVector(_segD1, s);
+  _capB.copy(q1).addScaledVector(_segD2, t);
+  if (outA) outA.copy(_capA);
+  return _capA.distanceToSquared(_capB);
+}
+
+/**
+ * Did the bolt's flight segment `from→to` touch a body?
+ *
+ * The body is a vertical capsule: a circle of `pt.radius` swept from its feet
+ * (`pt.position`) up to `pt.position.y + pt.height`. The bolt is a sphere of
+ * its own radius. The test is the distance between the bolt's swept segment and
+ * the capsule's axis segment against the sum of the two radii, so a graze
+ * counts and a bolt that steps past between frames does not.
+ *
+ * @returns {THREE.Vector3|null} the contact point on the bolt's path, or null
+ */
+function boltTouchesBody(from, to, pt, boltRadius, out) {
+  // Capsule axis: feet → head, at the body's x/z.
+  _capTop.set(pt.position.x, pt.position.y + (pt.height || 1.75), pt.position.z);
+  const distSq = segmentSegmentDistSq(from, to, pt.position, _capTop, out);
+  const reach = boltRadius + (pt.radius || 0.45);
+  return distSq <= reach * reach ? out : null;
+}
+const _capTop = new THREE.Vector3();
+
 /**
  * @param {THREE.Scene} scene
  * @param {object} [opts]
@@ -968,8 +1042,14 @@ export function boltBodyFor(spell) {
  *   care whether the mage is standing in them
  * @param {(amount: number, field: object) => void} [opts.onHeal] called once a
  *   second by a healing field while the caster stands inside it
+ * @param {() => object[]} [opts.getPlayers] the other mages' bodies, for the
+ *   projectile-contact test. Each entry: { id, name, position (feet), radius,
+ *   height, alive, isMe }. Empty in single player.
+ * @param {(player: object, projectile: object) => void} [opts.onPlayerContact]
+ *   called the instant a bolt physically touches a body. The shell decides
+ *   what that means (in multiplayer: a hit claim the server referees).
  */
-export function createSpellSystem(scene, { getTargets, getPlayer, onHeal } = {}) {
+export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPlayers, onPlayerContact } = {}) {
   const projectiles = [];
   const effects = [];
 
@@ -1033,9 +1113,12 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal } = {})
    * @param {THREE.Vector3} opts.direction normalized
    * @param {number} opts.speed
    * @param {string} opts.title
+   * @param {string} [opts.ownerId] which player fired this. Multiplayer uses it
+   *   so a bolt never claims a hit on its own shooter's body, and so the shell
+   *   knows which contact claims are *its* business. `null` in single player.
    * @returns {object} the projectile
    */
-  function cast({ element, elements, delivery, power, damage, origin, direction, speed, title, analysis, spellId }) {
+  function cast({ element, elements, delivery, power, damage, origin, direction, speed, title, analysis, spellId, ownerId = null }) {
     const info = ELEMENT_INFO[element] || ELEMENT_INFO.arcane;
     /*
      * A spell may override its element's visual when its name promises a shape
@@ -1075,6 +1158,18 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal } = {})
       mesh: visual.group,
       visual,
       velocity: direction.clone().multiplyScalar(speed || 34),
+      /*
+       * Where the bolt was at the start of the current frame, and who fired it.
+       *
+       * `prevPos` exists so the player-body test below can be *swept*: a bolt
+       * at 34 m/s covers half a metre per frame at 60 fps and a whole metre at
+       * 30, which is wider than a body. Testing only where the bolt *arrived*
+       * let fast bolts step clean through a mage between frames — the exact
+       * "I hit him but nothing happened" complaint. `ownerId` keeps a bolt from
+       * ever claiming a hit on the body that fired it.
+       */
+      prevPos: origin.clone(),
+      ownerId: ownerId || null,
       // A blade is wider than a bolt is round; the builder decides its own girth.
       radius: visual.hitRadius || radius,
       /*
@@ -2239,8 +2334,27 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal } = {})
     });
   }
 
-  function checkCollisions(p) {
+  const _contactScratch = new THREE.Vector3();
+
+  function checkCollisions(p, players) {
     const pos = p.mesh.position;
+
+    /*
+     * Player bodies are tested *first*, and by contact alone.
+     *
+     * A bolt that physically touches a mage dies on them — that touch is the
+     * only thing that can ever produce damage against a player. It runs before
+     * the ground/cover/targets below so a graze at ankle height still counts,
+     * and it is *swept* (prevPos → pos against the body capsule) so a fast bolt
+     * cannot step through a mage between frames.
+     */
+    for (const pt of players || []) {
+      if (!pt || pt.alive === false) continue;
+      // A bolt never claims a hit on the body that fired it.
+      if (p.ownerId && p.ownerId === pt.id) continue;
+      const contact = boltTouchesBody(p.prevPos, pos, pt, p.radius, _contactScratch);
+      if (contact) return { hit: true, point: contact.clone(), player: pt };
+    }
 
     // Ground
     if (pos.y <= p.radius * 0.5 + 0.05) {
@@ -2248,8 +2362,9 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal } = {})
     }
 
     /*
-     * Cover stops a bolt outright. Checked before targets so a wall between you
-     * and a dummy genuinely protects it.
+     * Stone would stop a bolt outright. The table is empty in this game — the
+     * arena has no walls — but the check stays, because `blockedAtHeight` is
+     * also how any future scenery would protect anyone standing behind it.
      */
     const wall = blockedAtHeight(pos.x, pos.y, pos.z);
     if (wall) return { hit: true, point: pos.clone(), cover: wall };
@@ -2309,6 +2424,10 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal } = {})
     // frame, and the rest of the update should see a world where that happened.
     updateZones(dt);
 
+    // The list of bodies is stable for the whole frame; build it once, not once
+    // per bolt (an ultimate fans thirty of them out at once).
+    const players = getPlayers ? getPlayers() : [];
+
     // Projectiles
     for (let i = projectiles.length - 1; i >= 0; i--) {
       const p = projectiles[i];
@@ -2335,6 +2454,9 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal } = {})
         p.velocity.y -= 7.5 * dt; // heavy arc
       }
 
+      // Remember where the bolt was before this frame's step: the swept
+      // player-body test needs the whole path, not just the arrival point.
+      p.prevPos.copy(p.mesh.position);
       p.mesh.position.addScaledVector(p.velocity, dt);
       p.mesh.updateMatrixWorld();
 
@@ -2369,11 +2491,27 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal } = {})
         spawnTrail(p, dt);
       }
 
-      const hit = checkCollisions(p);
+      const hit = checkCollisions(p, players);
       if (hit) {
         const result = detonate(p, hit.point);
         result.hitTarget = hit.target || null;
         result.screenShake = Math.min(1.2, 0.12 + p.power * 0.075);
+        if (hit.player) {
+          /*
+           * A bolt met a body. The burst above is the visual; the *consequence*
+           * belongs to the shell, which knows the network: `onPlayerContact` is
+           * called the same instant so the shooter's client can file the hit
+           * claim. Nothing here subtracts health — in multiplayer the server is
+           * the only thing that does.
+           */
+          result.playerHit = {
+            id: hit.player.id,
+            name: hit.player.name || 'Mage',
+            damage: p.damage,
+            element: p.element,
+          };
+          if (onPlayerContact) onPlayerContact(hit.player, p);
+        }
         pendingEvents.push(result);
         p.pendingDispose = true;
       } else if (p.life > p.maxLife) {

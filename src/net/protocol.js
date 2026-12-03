@@ -8,12 +8,13 @@
  *
  * ## Why a server and not peer-to-peer
  *
- * A duel needs a single authority for health. If each client decides whether it
- * hit the other, both players "win" on a slow connection. The room server is
- * therefore the referee: it owns each player's health, accepts a *hit claim*
- * from whoever fired, checks it against that player's remaining cooldown, and
- * broadcasts the result. The clients are wrong-but-honest renderers of what the
- * server says.
+ * A shared arena needs a single authority for health. If each client decides
+ * whether it hit the other, both players "win" on a slow connection. The room
+ * server is therefore the referee: it owns each player's health, accepts a *hit
+ * claim* from whoever fired — a claim its own simulation only makes when a
+ * projectile physically touched a body — checks it against that player's
+ * remaining cooldown, and broadcasts the result. The clients are
+ * wrong-but-honest renderers of what the server says.
  *
  * ## What is trusted
  *
@@ -31,20 +32,17 @@
  * round-trip in the way, while health still lives on the server.
  */
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 /** Message types, as sent over the wire. */
 export const MSG = {
   // client → server
   HELLO: 'hello',
-  CREATE: 'create',
-  JOIN: 'join',
   PUBLIC: 'public', // "put me in the one open arena" — no code, no host
   LEAVE: 'leave',
   STATE: 'state', // position + facing, ~15/s
   CAST: 'cast', // "I fired this, draw it" — see NOTE on casts
-  HIT: 'hit', // "my spell reached player X"
-  READY: 'ready',
+  HIT: 'hit', // "my projectile physically touched player X"
   PING: 'ping',
   CHAT: 'chat', // a message, or a /command parsed server-side
   ADMIN: 'admin', // "I claim to be the admin" — the server verifies the name
@@ -55,7 +53,6 @@ export const MSG = {
   SNAPSHOT: 'snapshot', // everyone else's position, ~15/s
   DAMAGE: 'damage', // authoritative damage to you
   KILL: 'kill',
-  ROUND: 'round', // round state machine
   ERROR: 'error',
   PONG: 'pong',
   MESSAGE: 'message', // chat line, broadcast to the room
@@ -105,34 +102,24 @@ export function spawnPoint(slot, count = 2) {
   };
 }
 
-/** Rounds. */
-export const ROUND_TIME = 180; // seconds before the round is a draw
+/**
+ * The arena is a place, not a series of rounds.
+ *
+ * There is no prep phase, no round clock and no "last mage standing": everyone
+ * who enters the same public room is fighting in one shared space, and a death
+ * is a two-and-a-half-second pause, not an elimination.
+ */
 export const RESPAWN_DELAY = 2.5;
 export const STARTING_HP = 220;
-
-/**
- * Seconds of preparation before the fighting starts.
- *
- * The prep phase exists so that a round does not open with two mages already
- * mid-cast. Ten seconds is long enough to pick a spell, read its chant and get
- * your bearings, and short enough that nobody gets bored waiting.
- *
- * It is *not* enforced only by the client: the server refuses casts and hits
- * until the clock has run out, so a modified client cannot start the fight
- * early. See `prepEndsAt` on the round message.
- */
-export const PREP_TIME = 10;
 
 /**
  * Astral Fragment payouts.
  *
  * Fragments are the cosmetic currency, so these numbers are the pace of the
- * unlock economy. A kill is worth 40 and a round win 240 — a win is therefore
- * worth six kills, which is the right ratio for a round that is only ever won
- * by the last mage standing.
+ * unlock economy. With no rounds there is no win bonus to pay — a kill is
+ * simply worth 40, however many mages are in the arena.
  */
 export const FRAGMENTS_PER_KILL = 40;
-export const FRAGMENTS_PER_WIN = 240;
 
 /**
  * Fragments for reaching character level `n`.
@@ -145,22 +132,6 @@ export const FRAGMENTS_PER_WIN = 240;
 export function fragmentsForLevel(n) {
   const level = Math.max(0, Math.floor(Number(n) || 0));
   return 50 + 10 * level;
-}
-
-/** Room codes are short and unambiguous to read aloud. */
-const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no I, O, 0, 1
-
-export function makeRoomCode(random = Math.random) {
-  let out = '';
-  for (let i = 0; i < 5; i++) {
-    out += CODE_ALPHABET[Math.floor(random() * CODE_ALPHABET.length)];
-  }
-  return out;
-}
-
-/** Does this look like a room code at all? */
-export function isRoomCode(s) {
-  return typeof s === 'string' && /^[A-Z2-9]{5}$/.test(s) && !/[IO01]/.test(s);
 }
 
 /**

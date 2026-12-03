@@ -82,14 +82,15 @@ function createRemoteModel(tint) {
     new THREE.SpriteMaterial({ transparent: true, depthWrite: false }),
   );
   /*
-   * The name plate sits above the head of a *full-size* body.
+   * The name plate sits just above the head of a *full-size* body.
    *
-   * It used to be placed for a 0.62-scale doll, so at true scale it would have
-   * floated at chest height — visible, but reading as a badge rather than a
-   * name hanging over the mage.
+   * The model is ~1.75 m tall (head top at HEAD_Y 1.585 + the skull), so the
+   * plate belongs at ~2.1 m. It used to be `2.25 / 0.62` — a leftover of the
+   * 0.62-scale doll arithmetic that hung the name nearly two metres over the
+   * mage's head, reading as a floating badge rather than a name.
    */
   label.scale.set(2.6, 0.65, 1);
-  label.position.y = 2.25 / 0.62;
+  label.position.y = 2.1;
   group.add(label);
 
   return { group, char, ring, label, tint };
@@ -136,13 +137,14 @@ export function createMultiplayer({
   const remotes = new Map(); // id -> { model, buffer[], name, hp, alive }
   let socket = null;
   let state = {
-    status: 'offline', // offline | connecting | lobby | fighting | over | error
+    // offline | connecting | fighting | error — "fighting" simply means *in the
+    // arena*: there is no lobby, no prep and no round-over any more.
+    status: 'offline',
     room: null,
     you: null,
     host: null,
     members: [],
     error: null,
-    round: null,
     ping: null,
     serverUrl: null,
   };
@@ -291,7 +293,7 @@ export function createMultiplayer({
     }
     socket = null;
     clearRemotes();
-    setStatus({ status: 'offline', room: null, members: [], you: null, round: null });
+    setStatus({ status: 'offline', room: null, members: [], you: null });
   }
 
   function send(obj) {
@@ -322,12 +324,17 @@ export function createMultiplayer({
         break;
 
       case MSG.ROOM: {
+        /*
+         * The room *is* the arena: being in it is being in the fight. There is
+         * no round state machine to consult any more — a joiner walks into live
+         * ground immediately, and the status simply says so.
+         */
         setStatus({
           room: msg.id,
           host: msg.host,
           you: msg.you || state.you,
           members: msg.members || [],
-          status: state.round && state.round.phase === 'fight' ? 'fighting' : 'lobby',
+          status: msg.id ? 'fighting' : 'lobby',
         });
         syncRemotes(msg.members || []);
         break;
@@ -335,28 +342,6 @@ export function createMultiplayer({
 
       case MSG.SNAPSHOT:
         applySnapshot(msg);
-        break;
-
-      case MSG.ROUND:
-        setStatus({
-          round: msg,
-          status:
-            msg.phase === 'fight'
-              ? 'fighting'
-              : msg.phase === 'over'
-                ? 'over'
-                : msg.phase === 'prep'
-                  ? 'prep'
-                  : 'lobby',
-        });
-        if (msg.phase === 'fight') {
-          for (const [, r] of remotes) {
-            r.hp = STARTING_HP;
-            r.alive = true;
-            r.model.group.rotation.z = 0;
-          }
-        }
-        onEvent({ t: 'round', msg });
         break;
 
       case MSG.DAMAGE:
@@ -570,21 +555,13 @@ export function createMultiplayer({
 
   // ---- outgoing intents ------------------------------------------------
 
-  /** Ask the room for a duel. */
-  function host(name) {
-    intent = { type: MSG.CREATE, name };
-    connect();
-    const announce = () => send({ t: MSG.CREATE, name: sanitizeName(name) });
-    if (socket && socket.readyState === 1) announce();
-    else if (socket) socket.addEventListener('open', announce, { once: true });
-  }
-
   /**
-   * Enter the single public arena.
+   * Enter the one shared arena.
    *
-   * No code and no host: the server owns the room and always has it open, so the
-   * client only has to say who it is. This is what the title screen's Enter
-   * button calls.
+   * There is nothing to host and nothing to join: the server owns a single
+   * public room, always open, and every player in it is fighting in the same
+   * place. The client only has to say who it is. This is what the title
+   * screen's Enter button calls.
    */
   function enterPublic(name) {
     intent = { type: MSG.PUBLIC, name };
@@ -592,19 +569,6 @@ export function createMultiplayer({
     const announce = () => send({ t: MSG.PUBLIC, name: sanitizeName(name) });
     if (socket && socket.readyState === 1) announce();
     else if (socket) socket.addEventListener('open', announce, { once: true });
-  }
-
-  /** Join by code. */
-  function join(code, name) {
-    intent = { type: MSG.JOIN, name, room: String(code).toUpperCase() };
-    connect();
-    const announce = () => send({ t: MSG.JOIN, room: String(code).toUpperCase(), name: sanitizeName(name) });
-    if (socket && socket.readyState === 1) announce();
-    else if (socket) socket.addEventListener('open', announce, { once: true });
-  }
-
-  function ready() {
-    send({ t: MSG.READY });
   }
 
   /** Tell the room we cast something, so the other client can draw it. */
@@ -661,10 +625,7 @@ export function createMultiplayer({
   return {
     connect,
     disconnect,
-    host,
-    join,
     enterPublic,
-    ready,
     update,
     sendCast,
     sendChat,

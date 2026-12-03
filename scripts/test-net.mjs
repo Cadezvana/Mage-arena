@@ -19,13 +19,12 @@ import {
   sanitizeName,
   sanitizeState,
   hitAllowed,
-  makeRoomCode,
-  isRoomCode,
   spawnPoint,
 } from '../src/net/protocol.js';
 import {
   COVER,
   PILLARS,
+  activeWalls,
   blockedAt,
   blockedAtHeight,
   circleCast,
@@ -52,24 +51,6 @@ function test(name, fn) {
 // ---------------------------------------------------------------------------
 // Protocol
 // ---------------------------------------------------------------------------
-
-test('a room code is five characters and never contains a look-alike', () => {
-  for (let i = 0; i < 500; i++) {
-    const code = makeRoomCode();
-    assert.equal(code.length, 5);
-    assert.ok(isRoomCode(code), `${code} should be a valid code`);
-    assert.ok(!/[IO01]/.test(code), `${code} contains an ambiguous character`);
-  }
-});
-
-test('codes that are the wrong shape are rejected', () => {
-  assert.equal(isRoomCode('ABC'), false, 'too short');
-  assert.equal(isRoomCode('ABCDEF'), false, 'too long');
-  assert.equal(isRoomCode('AB1DE'), false, 'contains a 1');
-  assert.equal(isRoomCode('abcde'), false, 'lower case');
-  assert.equal(isRoomCode(null), false);
-  assert.equal(isRoomCode(42), false);
-});
 
 test('names are stripped of anything that could fake the interface', () => {
   assert.equal(sanitizeName('Bryn'), 'Bryn');
@@ -182,14 +163,17 @@ test('no wall is authored on top of a spawn point', () => {
   }
 });
 
-test('every pillar has a sane collider', () => {
-  assert.equal(PILLARS.length, 12);
-  for (const p of PILLARS) {
-    assert.ok(p.radius > 0.5 && p.radius < 1.6, `pillar radius ${p.radius}`);
-    assert.ok(p.height > 1.5 && p.height < 6, `pillar height ${p.height}`);
-    // The cap only exists on a pillar that is standing.
-    if (p.broken) assert.equal(p.capRadius, 0);
-    else assert.ok(p.capRadius > 0);
+test('the stone circle is gone — no pillars, and no walls by default', () => {
+  // The arena is open ground in every mode: both stone tables export empty,
+  // and the live collision table starts with nothing in it. A regression here
+  // would put invisible (or visible) cover back into a fight that is meant to
+  // happen across clear sight-lines.
+  assert.equal(PILLARS.length, 0, 'the pillar table is not empty');
+  assert.equal(activeWalls().length, 0, 'the active wall table is not empty');
+  // Sample the ground where the old rim of columns used to stand.
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    assert.equal(blockedAt(Math.cos(a) * 28.8, Math.sin(a) * 28.8, 0.42), null);
   }
 });
 

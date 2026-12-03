@@ -1,12 +1,18 @@
 /**
- * Collision guarantees: you cannot pass through cover, and you cannot get stuck.
+ * Collision guarantees: you cannot pass through stone, and you cannot get stuck.
  *
  * Run with: npm run test:collision
  *
  * These two properties are the ones players report as bugs, and they are the two
  * that cannot be checked by looking at the map — the layout can be perfect and
- * the solver still tunnel, or pin. So the solver is walked into the *real*
+ * the solver still tunnel, or pin. So the solver is walked into a rotated-box
  * layout here, from every face of every piece, at every angle, at sprint speed.
+ *
+ * The game itself loads no stone any more — the arena is open ground — so this
+ * suite installs the archived `COVER` layout as a *fixture* (see the
+ * `useWalls` call below). What is under test is the solver, not the map: a
+ * body must never tunnel, wedge or end a frame inside *any* table it is given.
+ * The archived layout is simply the richest real one available.
  *
  * The three failure modes being pinned, in the words they were reported in:
  *
@@ -26,6 +32,7 @@ import {
   resolveMove,
   blockedAt,
   circleCastAt,
+  useWalls,
 } from '../src/cover.js';
 import { groundHeight } from '../src/world.js';
 
@@ -44,6 +51,13 @@ const test = (name, fn) => {
 };
 
 console.log('collision');
+
+/*
+ * Install the fixture. The solver reads the *active* table, and the game ships
+ * with an empty one — without this call every walk below would be into open
+ * air and every "ended inside stone" check would be measuring nothing.
+ */
+useWalls(COVER);
 
 /** The player's own capsule, mirrored from player.js. */
 const R = 0.42;
