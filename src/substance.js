@@ -113,6 +113,66 @@ export const SUBSTANCES = [
   },
 ];
 
+/**
+ * How a substance *breaks*.
+ *
+ * A substance's `glow` and `accent` say what it looks like in flight; they do
+ * not say what it looks like when it lands. An explosion is not a bigger bolt:
+ * it throws a ring, a flash, debris and a body of light, and each of those wants
+ * a different point on the same palette so the burst has depth instead of being
+ * one flat colour at four opacities.
+ *
+ * Before this table every impact drew hardcoded literals — `impactFire` was
+ * `0xff7a20` whatever had hit the ground — so a frost bolt shattered in fire
+ * orange and a void lance detonated in cheerful yellow. The shape of the burst
+ * came from the element and the colour came from nowhere, and the two disagreed.
+ *
+ * `motif` is the second half of the same problem. Substance was only ever given
+ * to the *body in flight*; the burst ignored it. A shard of ice and a lump of
+ * magma both ended in the same generic pop because the impact only knew the
+ * element. The motif tells the burst how this stuff comes apart: ice shatters,
+ * lava spits, void inhales, lightning forks.
+ *
+ *   ring   — the flat ground shockwave; the widest, dimmest layer
+ *   flash  — the point light at the centre; the brightest, shortest layer
+ *   debris — thrown matter; the layer that carries the silhouette
+ *   body   — the standing column of light left behind for a moment
+ *   rim    — an accent used on the *edges* only, which is what stops a burst
+ *            reading as a uniform disc
+ *
+ * Values are read as sRGB hex, matching the rest of the spell renderer.
+ */
+export const IMPACT_PALETTES = {
+  void:     { ring: 0x5a2f9e, flash: 0xb98aff, debris: 0x2a1444, body: 0x6a3fb0, rim: 0xd9bcff, motif: 'inhale' },
+  blood:    { ring: 0xa01428, flash: 0xff6b7a, debris: 0x5a0a14, body: 0xc02030, rim: 0xff9aa6, motif: 'spatter' },
+  frost:    { ring: 0x5db6e8, flash: 0xeafaff, debris: 0x9fdcff, body: 0x3d86b8, rim: 0xffffff, motif: 'shatter' },
+  magma:    { ring: 0xff5a10, flash: 0xffd98a, debris: 0xff8a2a, body: 0xa02a00, rim: 0xfff0b0, motif: 'spit' },
+  lightning:{ ring: 0x6fb8ff, flash: 0xffffff, debris: 0xc9e8ff, body: 0x4a86d8, rim: 0xfff3a8, motif: 'fork' },
+  light:    { ring: 0xffd06a, flash: 0xffffff, debris: 0xfff2c0, body: 0xd8a02a, rim: 0xfffbe8, motif: 'bloom' },
+  nature:   { ring: 0x5aa03a, flash: 0xd8ff9f, debris: 0x8fe05a, body: 0x2f6a20, rim: 0xf0ffd0, motif: 'sprout' },
+  steel:    { ring: 0x8fb4d0, flash: 0xffffff, debris: 0xc8d4de, body: 0x4a6278, rim: 0xeaf4ff, motif: 'shatter' },
+  water:    { ring: 0x2b9fe0, flash: 0xd8f6ff, debris: 0x6fcfff, body: 0x1a5c8a, rim: 0xffffff, motif: 'spatter' },
+  earth:    { ring: 0xb08a5c, flash: 0xf0d2a0, debris: 0x8a6034, body: 0x5a3f1e, rim: 0xe4d798, motif: 'crumble' },
+  fire:     { ring: 0xff6a1e, flash: 0xffd27a, debris: 0xff8a3c, body: 0xb02800, rim: 0xffe9b0, motif: 'lick' },
+  wind:     { ring: 0x9fe4f5, flash: 0xffffff, debris: 0xd8f8ff, body: 0x6aa8c0, rim: 0xffffff, motif: 'gust' },
+};
+
+/**
+ * The burst palette for a spell.
+ *
+ * Falls back to the element's own substance, so a spell that names nothing
+ * still explodes in the colour of the school it belongs to. The returned object
+ * always has every key, because an impact that reads `palette.rim` should not
+ * have to care which branch produced it.
+ */
+export function impactPaletteFor(substance, element) {
+  const sub = substance || SUBSTANCES.find((s) => s.id === ELEMENT_SUBSTANCE[element]);
+  const base = (sub && IMPACT_PALETTES[sub.id]) || IMPACT_PALETTES.fire;
+  // Carry the substance's own accent through as the rim when it has one, so a
+  // hand-authored substance still gets a say in how its burst is edged.
+  return sub ? { ...base, rim: base.rim ?? sub.accent, core: sub.core, glow: sub.glow, accent: sub.accent } : base;
+}
+
 /** Element fallbacks, for a spell whose name names no substance at all. */
 export const ELEMENT_SUBSTANCE = {
   fire: 'fire', water: 'water', air: 'wind', earth: 'earth', light: 'light', dark: 'void',

@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { buildField } from './fieldfx.js';
 import { ELEMENT_INFO } from './magic.js';
 import { blockedAtHeight } from './cover.js';
-import { SUBSTANCES, substanceOf } from './substance.js';
+import { SUBSTANCES, substanceOf, impactPaletteFor } from './substance.js';
 
 // ---------------------------------------------------------------------------
 // Shared resources
@@ -1179,6 +1179,16 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal } = {})
     });
   }
 
+  /**
+   * The burst palette for a projectile.
+   *
+   * Resolved once per detonation rather than per layer, so every ring, spark and
+   * wisp in one explosion is drawn from the same hand.
+   */
+  function paletteFor(p) {
+    return impactPaletteFor(p.analysis && p.analysis.substance, p.element);
+  }
+
   function spawnDebris(position, color, count, { speed = 8, gravity = 16, size = 0.09, life = 1.1, elem = 'earth' } = {}) {
     for (let i = 0; i < count; i++) {
       const geo =
@@ -1241,10 +1251,20 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal } = {})
 
   function impactFire(p, pos) {
     const scale = 0.8 + Math.min(2.2, p.power * 0.3);
-    spawnRing(pos, 0xff7a20, 2.2 * scale, 0.45, { flat: true, thickness: 0.07 });
-    spawnRing(pos.clone().setY(pos.y + 0.03), 0xff3d00, 2.6 * scale, 0.6, { flat: true, thickness: 0.045 });
-    spawnDebris(pos, 0xff8a3c, 16, { speed: 7 * scale, gravity: 10, size: 0.08, elem: 'fire' });
-    spawnFlash(pos, 0xff8a3a, 1.5 * scale);
+    /*
+     * Colour comes from the palette, not from literals.
+     *
+     * This used to be four hardcoded oranges, which meant a magma spell, a fire
+     * spell and a blood spell all burst identically, and a *frost* spell bolted
+     * in pale ice and then exploded in fire orange. The shape still belongs to
+     * the element — fire throws a rising pillar — but the colour belongs to the
+     * substance that actually landed.
+     */
+    const pal = paletteFor(p);
+    spawnRing(pos, pal.ring, 2.2 * scale, 0.45, { flat: true, thickness: 0.07 });
+    spawnRing(pos.clone().setY(pos.y + 0.03), pal.body, 2.6 * scale, 0.6, { flat: true, thickness: 0.045 });
+    spawnDebris(pos, pal.debris, 16, { speed: 7 * scale, gravity: 10, size: 0.08, elem: 'fire' });
+    spawnFlash(pos, pal.flash, 1.5 * scale);
 
     // Rising flame pillar
     const pillar = new THREE.Group();
@@ -1252,7 +1272,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal } = {})
     for (let i = 0; i < count; i++) {
       const c = new THREE.Mesh(
         new THREE.ConeGeometry(0.3 + Math.random() * 0.2, 1.2 + Math.random(), 6),
-        additiveMat({ color: i % 2 ? 0xff9a3a : 0xff4a10, opacity: 0.42 }),
+        additiveMat({ color: i % 2 ? pal.rim : pal.body, opacity: 0.42 }),
       );
       c.position.set((Math.random() - 0.5) * 1.2, 0, (Math.random() - 0.5) * 1.2);
       pillar.add(c);
@@ -1286,9 +1306,10 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal } = {})
 
   function impactWater(p, pos) {
     const scale = 0.8 + Math.min(2.2, p.power * 0.3);
-    spawnRing(pos, 0x3fb8e8, 2.0 * scale, 0.5, { flat: true, thickness: 0.06 });
-    spawnDebris(pos, 0x5fcdf0, 22, { speed: 8 * scale, gravity: 18, size: 0.06, elem: 'fire' });
-    spawnFlash(pos, 0x6fd8ff, 1.3 * scale);
+    const pal = paletteFor(p);
+    spawnRing(pos, pal.ring, 2.0 * scale, 0.5, { flat: true, thickness: 0.06 });
+    spawnDebris(pos, pal.debris, 22, { speed: 8 * scale, gravity: 18, size: 0.06, elem: 'fire' });
+    spawnFlash(pos, pal.flash, 1.3 * scale);
 
     // Splash crown of water droplets
     const splash = new THREE.Group();
@@ -1298,7 +1319,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal } = {})
       const d = new THREE.Mesh(
         new THREE.SphereGeometry(0.08 + Math.random() * 0.05, 5, 4),
         new THREE.MeshStandardMaterial({
-          color: 0x62c8f0,
+          color: pal.core || 0x62c8f0,
           roughness: 0.1,
           metalness: 0.15,
           transparent: true,
@@ -1382,15 +1403,16 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal } = {})
 
   function impactAir(p, pos) {
     const scale = 0.8 + Math.min(2.2, p.power * 0.3);
-    spawnRing(pos, 0x7fdcf5, 2.6 * scale, 0.38, { flat: false, thickness: 0.05 });
-    spawnRing(pos, 0x4fc8e8, 1.8 * scale, 0.55, { flat: true, thickness: 0.04 });
-    spawnFlash(pos, 0xbdf4ff, 1.2 * scale);
-    spawnDebris(pos, 0xc0f4ff, 10, { speed: 10 * scale, gravity: 4, size: 0.05, elem: 'fire' });
+    const pal = paletteFor(p);
+    spawnRing(pos, pal.ring, 2.6 * scale, 0.38, { flat: false, thickness: 0.05 });
+    spawnRing(pos, pal.body, 1.8 * scale, 0.55, { flat: true, thickness: 0.04 });
+    spawnFlash(pos, pal.flash, 1.2 * scale);
+    spawnDebris(pos, pal.debris, 10, { speed: 10 * scale, gravity: 4, size: 0.05, elem: 'fire' });
 
     // Expanding shockwave disc
     const disc = new THREE.Mesh(
       new THREE.CircleGeometry(1, 32),
-      additiveMat({ color: 0x8fe8ff, opacity: 0.28 }),
+      additiveMat({ color: pal.rim, opacity: 0.28 }),
     );
     disc.rotation.x = -Math.PI / 2;
     disc.position.copy(pos);
@@ -1421,7 +1443,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal } = {})
     for (let i = 0; i < 4; i++) {
       const ring = new THREE.Mesh(
         new THREE.TorusGeometry(0.4 + i * 0.12, 0.03, 6, 32),
-        additiveMat({ color: 0x9fe0f5, opacity: 0.4 }),
+        additiveMat({ color: pal.ring, opacity: 0.4 }),
       );
       ring.rotation.x = Math.PI / 2;
       vortex.add(ring);
@@ -1457,14 +1479,23 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal } = {})
 
   function impactEarth(p, pos) {
     const scale = 0.8 + Math.min(2.2, p.power * 0.3);
-    spawnRing(pos, 0xc9a06a, 2.4 * scale, 0.5, { flat: true, thickness: 0.09 });
-    spawnDebris(pos, 0xb08a5c, 24, { speed: 8 * scale, gravity: 22, size: 0.11, elem: 'earth' });
-    spawnFlash(pos, 0xd0b070, 1.1 * scale);
+    const pal = paletteFor(p);
+    spawnRing(pos, pal.ring, 2.4 * scale, 0.5, { flat: true, thickness: 0.09 });
+    spawnDebris(pos, pal.debris, 24, { speed: 8 * scale, gravity: 22, size: 0.11, elem: 'earth' });
+    spawnFlash(pos, pal.flash, 1.1 * scale);
 
     // Rising stone spikes
     const spikeGroup = new THREE.Group();
     const spikeCount = 6 + Math.floor(p.power);
-    const spikeMat = standardMat({ color: 0xa8855a, roughness: 1, flatShading: true });
+    /*
+     * The spikes take the substance's own stone colour.
+     *
+     * They are real geometry with a lit material rather than additive light, so
+     * they read as *matter* thrown up by the impact — which is right for earth,
+     * and also right for an ice or steel spell, whose debris really is solid. The
+     * body colour is the darker half of the palette for exactly that reason.
+     */
+    const spikeMat = standardMat({ color: pal.core || pal.body, roughness: 1, flatShading: true });
     const spikes = [];
     for (let i = 0; i < spikeCount; i++) {
       const h = 0.8 + Math.random() * 1.8 * Math.min(2, 0.6 + p.power * 0.2);
@@ -1510,16 +1541,17 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal } = {})
   /** Light: an expanding halo and a shower of sparks, no fire. */
   function impactRadiant(p, pos) {
     const scale = 0.8 + Math.min(2.2, p.power * 0.3);
-    spawnRing(pos, 0xfff3c4, 2.2 * scale, 0.45, { flat: true, thickness: 0.05 });
-    spawnRing(pos, 0xffe9a8, 1.5 * scale, 0.65, { flat: false, thickness: 0.03 });
-    spawnFlash(pos, 0xfffbe8, 1.6 * scale);
+    const pal = paletteFor(p);
+    spawnRing(pos, pal.rim, 2.2 * scale, 0.45, { flat: true, thickness: 0.05 });
+    spawnRing(pos, pal.ring, 1.5 * scale, 0.65, { flat: false, thickness: 0.03 });
+    spawnFlash(pos, pal.flash, 1.6 * scale);
 
     const sparks = [];
     const sparkGroup = new THREE.Group();
     for (let i = 0; i < 18; i++) {
       const m = new THREE.Mesh(
         new THREE.SphereGeometry(0.035 + Math.random() * 0.03, 5, 4),
-        additiveMat({ color: 0xfff8dc, opacity: 0.95 }),
+        additiveMat({ color: pal.rim, opacity: 0.95 }),
       );
       sparkGroup.add(m);
       const a = Math.random() * Math.PI * 2;
@@ -1559,19 +1591,25 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal } = {})
   /** Dark: the light pulls inward and collapses. */
   function impactDark(p, pos) {
     const scale = 0.8 + Math.min(2.2, p.power * 0.3);
-    spawnRing(pos, 0x8a5cff, 2.0 * scale, 0.55, { flat: true, thickness: 0.06 });
-    spawnFlash(pos, 0x6a3cff, 1.0 * scale);
+    const pal = paletteFor(p);
+    spawnRing(pos, pal.ring, 2.0 * scale, 0.55, { flat: true, thickness: 0.06 });
+    spawnFlash(pos, pal.flash, 1.0 * scale);
 
     // A dark sphere that shrinks to nothing.
     const collapse = new THREE.Mesh(
       new THREE.IcosahedronGeometry(1, 1),
-      new THREE.MeshBasicMaterial({ color: 0x0c0616, transparent: true, opacity: 0.95 }),
+      /*
+       * The void core stays dark on purpose even for a non-void substance: this
+       * form is defined by *swallowing* light, and a bright centre would draw a
+       * hole where a bulge should be. Only the tint moves.
+       */
+      new THREE.MeshBasicMaterial({ color: pal.core || 0x0c0616, transparent: true, opacity: 0.95 }),
     );
     collapse.position.copy(pos);
     scene.add(collapse);
     const rim = new THREE.Mesh(
       new THREE.TorusGeometry(1, 0.02, 4, 40),
-      additiveMat({ color: 0xc9a8ff, opacity: 0.9 }),
+      additiveMat({ color: pal.rim, opacity: 0.9 }),
     );
     rim.position.copy(pos);
     rim.rotation.x = Math.PI / 2;
@@ -1581,7 +1619,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal } = {})
     for (let i = 0; i < 12; i++) {
       const w = new THREE.Mesh(
         new THREE.TetrahedronGeometry(0.05 + Math.random() * 0.04, 0),
-        additiveMat({ color: 0x9a6cff, opacity: 0.85 }),
+        additiveMat({ color: pal.debris, opacity: 0.85 }),
       );
       scene.add(w);
       wisps.push({ mesh: w, a: Math.random() * 6.28, r: 1.2 + Math.random() * 1.6, y: (Math.random() - 0.3) * 1.6 });
@@ -1632,16 +1670,467 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal } = {})
     dark: impactDark,
   };
 
+  /**
+   * A burst motif: what this *substance* does when it comes apart.
+   *
+   * The element impacts above say how a school fights — fire throws a pillar,
+   * earth raises spikes, air rings a shockwave. That is the element's silhouette
+   * and it should not change. But the substance inside is what the player
+   * actually named when they chanted, and until now it only ever affected the
+   * body in flight: a shard of ice and a lump of magma both ended in the same
+   * generic pop.
+   *
+   * Each motif below is deliberately small and cheap — a handful of meshes for
+   * under a second — because it is *added to* an element impact that is already
+   * throwing rings and debris. It is the accent on the burst, not the burst.
+   */
+  function spawnMotif(p, pos, scale) {
+    const pal = paletteFor(p);
+    const motif = pal.motif;
+    if (!motif) return;
+    const group = new THREE.Group();
+    group.position.copy(pos);
+
+    if (motif === 'shatter') {
+      /*
+       * Ice breaks *outward and up*, then hangs for a beat before falling.
+       * Flat panes rather than lumps, so the pieces read as broken sheets.
+       */
+      const mat = additiveMat({ color: pal.rim, opacity: 0.75 });
+      const bits = [];
+      for (let i = 0; i < 12; i++) {
+        const geo = new THREE.PlaneGeometry(0.16 + Math.random() * 0.3, 0.1 + Math.random() * 0.22);
+        const m = new THREE.Mesh(geo, mat.clone());
+        const a = Math.random() * Math.PI * 2;
+        const up = 0.2 + Math.random() * 1.1;
+        bits.push({
+          mesh: m,
+          v: new THREE.Vector3(Math.cos(a) * (1.8 + Math.random() * 2.4), up * 2.4, Math.sin(a) * (1.8 + Math.random() * 2.4)),
+          spin: (Math.random() - 0.5) * 9,
+        });
+        group.add(m);
+      }
+      scene.add(group);
+      effects.push({
+        kind: 'motif',
+        object: group,
+        t: 0,
+        life: 0.9,
+        update(dt) {
+          this.t += dt;
+          const k = this.t / this.life;
+          for (const b of bits) {
+            b.v.y -= 7 * dt;
+            b.mesh.position.addScaledVector(b.v, dt);
+            b.mesh.rotation.z += b.spin * dt;
+            b.mesh.rotation.x += b.spin * 0.4 * dt;
+            b.mesh.material.opacity = 0.75 * (1 - k * k);
+          }
+          return k >= 1;
+        },
+        dispose() {
+          scene.remove(group);
+          group.children.forEach((c) => {
+            c.geometry.dispose();
+            c.material.dispose();
+          });
+        },
+      });
+    } else if (motif === 'inhale') {
+      /*
+       * Void pulls *inward* after the burst, which is the opposite motion to
+       * every other motif and is what makes it read as a hole rather than a hit.
+       * The ring is drawn large and collapses onto the point.
+       */
+      const mat = additiveMat({ color: pal.rim, opacity: 0.7 });
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(1, 0.03, 6, 48), mat);
+      ring.position.y = 0.6;
+      ring.rotation.x = Math.PI / 2;
+      ring.scale.setScalar(3.2 * scale);
+      group.add(ring);
+      const spokes = new THREE.Group();
+      for (let i = 0; i < 10; i++) {
+        const a = (i / 10) * Math.PI * 2;
+        const sp = new THREE.Mesh(new THREE.PlaneGeometry(0.03, 1.5), mat.clone());
+        sp.position.set(Math.cos(a) * 0.8, 0.6, Math.sin(a) * 0.8);
+        sp.rotation.y = -a;
+        sp.rotation.z = Math.PI / 2;
+        spokes.add(sp);
+      }
+      group.add(spokes);
+      scene.add(group);
+      effects.push({
+        kind: 'motif',
+        object: group,
+        t: 0,
+        life: 0.7,
+        update(dt) {
+          this.t += dt;
+          const k = this.t / this.life;
+          // Pull in hard at the end, so the motion accelerates toward the point.
+          const r = 3.2 * scale * (1 - k * k);
+          ring.scale.setScalar(r);
+          ring.rotation.z += dt * 5;
+          spokes.scale.setScalar(Math.max(0.001, 1 - k * 1.1));
+          spokes.rotation.y += dt * 3;
+          mat.opacity = 0.7 * (1 - k);
+          spokes.children.forEach((c) => {
+            c.material.opacity = 0.55 * (1 - k);
+          });
+          return k >= 1;
+        },
+        dispose() {
+          scene.remove(group);
+          group.children.forEach((c) => {
+            c.geometry.dispose();
+            c.material.dispose();
+          });
+        },
+      });
+    } else if (motif === 'fork') {
+      /*
+       * Lightning reaches out and *touches* the ground around the strike.
+       *
+       * These are the arcs that make an electric hit look like it travelled
+       * somewhere rather than simply being bright at one point. Each is a thin
+       * box, cheap, and they snap out and vanish rather than travelling smoothly
+       * — electricity arrives, it does not glide.
+       */
+      const mat = additiveMat({ color: pal.rim, opacity: 0.9 });
+      const arcs = [];
+      for (let i = 0; i < 7; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const len = 1.4 + Math.random() * 2.6 * scale;
+        const m = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.035, len), mat.clone());
+        m.position.set(Math.cos(a) * len * 0.5, 0.15 + Math.random() * 0.5, Math.sin(a) * len * 0.5);
+        m.rotation.y = -a;
+        m.rotation.z = (Math.random() - 0.5) * 0.6;
+        arcs.push({ mesh: m, delay: i * 0.02 });
+        group.add(m);
+      }
+      scene.add(group);
+      effects.push({
+        kind: 'motif',
+        object: group,
+        t: 0,
+        life: 0.32,
+        update(dt) {
+          this.t += dt;
+          const k = this.t / this.life;
+          for (const a of arcs) {
+            // Stutter on and off rather than fading: a flicker is the signal.
+            const on = Math.random() > 0.35;
+            a.mesh.visible = on && this.t > a.delay;
+            a.mesh.material.opacity = (1 - k) * 0.9;
+          }
+          return k >= 1;
+        },
+        dispose() {
+          scene.remove(group);
+          group.children.forEach((c) => {
+            c.geometry.dispose();
+            c.material.dispose();
+          });
+        },
+      });
+    } else if (motif === 'spit') {
+      /*
+       * Lava throws embers *and keeps throwing them* — three staggered waves, so
+       * a magma hit is still spitting after the flash has gone.
+       */
+      const mat = additiveMat({ color: pal.debris, opacity: 0.9 });
+      const blobs = [];
+      for (let i = 0; i < 14; i++) {
+        const m = new THREE.Mesh(new THREE.TetrahedronGeometry(0.06 + Math.random() * 0.07, 0), mat.clone());
+        const a = Math.random() * Math.PI * 2;
+        blobs.push({
+          mesh: m,
+          v: new THREE.Vector3(Math.cos(a) * (2 + Math.random() * 3), 4 + Math.random() * 4, Math.sin(a) * (2 + Math.random() * 3)),
+          wave: Math.floor(Math.random() * 3) * 0.12,
+        });
+        group.add(m);
+      }
+      scene.add(group);
+      effects.push({
+        kind: 'motif',
+        object: group,
+        t: 0,
+        life: 1.05,
+        update(dt) {
+          this.t += dt;
+          const k = this.t / this.life;
+          for (const b of blobs) {
+            if (this.t < b.wave) {
+              b.mesh.visible = false;
+              continue;
+            }
+            b.mesh.visible = true;
+            b.v.y -= 13 * dt;
+            b.mesh.position.addScaledVector(b.v, dt);
+            if (b.mesh.position.y < 0.05) {
+              b.mesh.position.y = 0.05;
+              b.v.y *= -0.28;
+              b.v.x *= 0.5;
+              b.v.z *= 0.5;
+            }
+            b.mesh.material.opacity = 0.9 * (1 - k * k);
+          }
+          return k >= 1;
+        },
+        dispose() {
+          scene.remove(group);
+          group.children.forEach((c) => {
+            c.geometry.dispose();
+            c.material.dispose();
+          });
+        },
+      });
+    } else if (motif === 'gust') {
+      // Wind: a second, wider ring that *overshoots* the impact and dissipates.
+      const mat = additiveMat({ color: pal.rim, opacity: 0.4 });
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(1, 0.02, 6, 64), mat);
+      ring.position.y = 0.35;
+      ring.rotation.x = Math.PI / 2;
+      group.add(ring);
+      scene.add(group);
+      effects.push({
+        kind: 'motif',
+        object: group,
+        t: 0,
+        life: 0.55,
+        update(dt) {
+          this.t += dt;
+          const k = this.t / this.life;
+          const e = 1 - Math.pow(1 - k, 2);
+          ring.scale.setScalar(0.6 + e * 5.5 * scale);
+          mat.opacity = 0.4 * (1 - k) * (1 - k);
+          return k >= 1;
+        },
+        dispose() {
+          scene.remove(group);
+          ring.geometry.dispose();
+          mat.dispose();
+        },
+      });
+    } else if (motif === 'sprout') {
+      // Nature: the burst grows something rather than throwing it.
+      const mat = additiveMat({ color: pal.debris, opacity: 0.6 });
+      const fronds = [];
+      for (let i = 0; i < 9; i++) {
+        const m = new THREE.Mesh(new THREE.PlaneGeometry(0.1, 1.1), mat.clone());
+        const a = (i / 9) * Math.PI * 2 + Math.random() * 0.4;
+        m.position.set(Math.cos(a) * 0.35, 0, Math.sin(a) * 0.35);
+        m.rotation.y = -a;
+        fronds.push({ mesh: m, a, delay: Math.random() * 0.15 });
+        group.add(m);
+      }
+      scene.add(group);
+      effects.push({
+        kind: 'motif',
+        object: group,
+        t: 0,
+        life: 1.1,
+        update(dt) {
+          this.t += dt;
+          const k = this.t / this.life;
+          for (const f of fronds) {
+            const grow = Math.max(0, Math.min(1, (this.t - f.delay) / 0.35));
+            f.mesh.scale.y = grow * (1 - Math.max(0, k - 0.6) * 2.5);
+            f.mesh.position.y = grow * 0.55;
+            // Lean outward as they grow, like something reaching for light.
+            f.mesh.rotation.z = Math.cos(f.a) * grow * 0.5;
+            f.mesh.rotation.x = Math.sin(f.a) * grow * 0.5;
+            f.mesh.material.opacity = 0.6 * (1 - k);
+          }
+          return k >= 1;
+        },
+        dispose() {
+          scene.remove(group);
+          group.children.forEach((c) => {
+            c.geometry.dispose();
+            c.material.dispose();
+          });
+        },
+      });
+    } else if (motif === 'crumble') {
+      // Earth: the ground drops a beat after the hit, then settles.
+      const mat = additiveMat({ color: pal.rim, opacity: 0.5 });
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(1, 0.05, 5, 40), mat);
+      ring.position.y = 0.06;
+      ring.rotation.x = Math.PI / 2;
+      group.add(ring);
+      scene.add(group);
+      effects.push({
+        kind: 'motif',
+        object: group,
+        t: 0,
+        life: 0.8,
+        update(dt) {
+          this.t += dt;
+          const k = this.t / this.life;
+          // Not a smooth ease: a couple of steps, so it reads as settling.
+          const stepped = Math.floor(k * 4) / 4;
+          ring.scale.setScalar(1.2 + stepped * 2.4 * scale);
+          mat.opacity = 0.5 * (1 - k) * (1 - k);
+          ring.position.y = 0.06 - k * 0.04;
+          return k >= 1;
+        },
+        dispose() {
+          scene.remove(group);
+          ring.geometry.dispose();
+          mat.dispose();
+        },
+      });
+    } else if (motif === 'spatter') {
+      // Blood and water: a low, flat spray that hugs the ground.
+      const mat = additiveMat({ color: pal.debris, opacity: 0.7 });
+      const drops = [];
+      for (let i = 0; i < 16; i++) {
+        const m = new THREE.Mesh(new THREE.SphereGeometry(0.05 + Math.random() * 0.05, 5, 4), mat.clone());
+        const a = Math.random() * Math.PI * 2;
+        drops.push({
+          mesh: m,
+          v: new THREE.Vector3(Math.cos(a) * (3 + Math.random() * 4), 1 + Math.random() * 1.6, Math.sin(a) * (3 + Math.random() * 4)),
+        });
+        group.add(m);
+      }
+      scene.add(group);
+      effects.push({
+        kind: 'motif',
+        object: group,
+        t: 0,
+        life: 0.7,
+        update(dt) {
+          this.t += dt;
+          const k = this.t / this.life;
+          for (const d of drops) {
+            d.v.y -= 16 * dt;
+            d.mesh.position.addScaledVector(d.v, dt);
+            if (d.mesh.position.y < 0.04) {
+              d.mesh.position.y = 0.04;
+              d.v.set(d.v.x * 0.4, -d.v.y * 0.15, d.v.z * 0.4);
+            }
+            d.mesh.scale.set(1, Math.max(0.2, 1 - k), 1);
+            d.mesh.material.opacity = 0.7 * (1 - k);
+          }
+          return k >= 1;
+        },
+        dispose() {
+          scene.remove(group);
+          group.children.forEach((c) => {
+            c.geometry.dispose();
+            c.material.dispose();
+          });
+        },
+      });
+    } else if (motif === 'bloom') {
+      /*
+       * Light: a ring of small spokes fanning out flat, like a sunburst seen
+       * from above. Distinct from radiant's halo because it lies *on the floor*
+       * and is gone in a third of a second.
+       */
+      const mat = additiveMat({ color: pal.rim, opacity: 0.8 });
+      const rays = [];
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2;
+        const m = new THREE.Mesh(new THREE.PlaneGeometry(0.06, 1), mat.clone());
+        m.position.set(Math.cos(a) * 0.5, 0.05, Math.sin(a) * 0.5);
+        m.rotation.x = -Math.PI / 2;
+        m.rotation.z = -a;
+        rays.push(m);
+        group.add(m);
+      }
+      scene.add(group);
+      effects.push({
+        kind: 'motif',
+        object: group,
+        t: 0,
+        life: 0.4,
+        update(dt) {
+          this.t += dt;
+          const k = this.t / this.life;
+          const grow = 1 - Math.pow(1 - k, 3);
+          for (const r of rays) {
+            r.scale.y = 0.4 + grow * 2.6 * scale;
+            r.position.x = Math.cos(-r.rotation.z) * (0.5 + grow * 0.6 * scale);
+            r.position.z = Math.sin(-r.rotation.z) * (0.5 + grow * 0.6 * scale);
+            r.material.opacity = 0.8 * (1 - k);
+          }
+          return k >= 1;
+        },
+        dispose() {
+          scene.remove(group);
+          group.children.forEach((c) => {
+            c.geometry.dispose();
+            c.material.dispose();
+          });
+        },
+      });
+    } else if (motif === 'lick') {
+      // Fire: tongues that run up from the ring, offset so they flicker.
+      const mat = additiveMat({ color: pal.rim, opacity: 0.5 });
+      const tongues = [];
+      for (let i = 0; i < 10; i++) {
+        const m = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.7 + Math.random() * 0.7, 5), mat.clone());
+        const a = (i / 10) * Math.PI * 2 + Math.random() * 0.3;
+        const r = 0.5 + Math.random() * 1.2 * scale;
+        m.position.set(Math.cos(a) * r, 0.05, Math.sin(a) * r);
+        tongues.push({ mesh: m, phase: Math.random() * 6.28, base: 0.5 + Math.random() * 0.5 });
+        group.add(m);
+      }
+      scene.add(group);
+      effects.push({
+        kind: 'motif',
+        object: group,
+        t: 0,
+        life: 0.55,
+        update(dt) {
+          this.t += dt;
+          const k = this.t / this.life;
+          for (const tng of tongues) {
+            const flick = 0.6 + 0.4 * Math.sin(this.t * 22 + tng.phase);
+            tng.mesh.scale.set(1, tng.base * flick * (1 - k * 0.7), 1);
+            tng.mesh.position.y = 0.05 + tng.mesh.scale.y * 0.3;
+            tng.mesh.material.opacity = 0.5 * (1 - k);
+          }
+          return k >= 1;
+        },
+        dispose() {
+          scene.remove(group);
+          group.children.forEach((c) => {
+            c.geometry.dispose();
+            c.material.dispose();
+          });
+        },
+      });
+    }
+  }
+
   function detonate(p, point) {
     p.alive = false;
     const pos = point.clone();
     pos.y = Math.max(0.15, pos.y);
     (IMPACTS[p.element] || impactFire)(p, pos);
+    /*
+     * The element gave the burst its shape; the substance gives it its motion.
+     * Both run for one detonation, and the motif is the shorter of the two so it
+     * accents the burst rather than competing with it.
+     */
+    spawnMotif(p, pos, 0.8 + Math.min(2.2, p.power * 0.3));
 
-    impactLight.color.copy(new THREE.Color(p.info.accent));
+    /*
+     * The flash of light thrown onto the world is the *substance's* colour too.
+     *
+     * This is the layer players notice without being able to say why: if a frost
+     * bolt lights the grass orange, the spell looks like a fire spell wearing an
+     * ice costume. `info.accent` is the element's colour, so it only wins when
+     * the spell named no substance at all.
+     */
+    const burstPal = paletteFor(p);
+    impactLight.color.copy(new THREE.Color(burstPal.flash || p.info.accent));
     impactLight.position.copy(pos);
     impactLight.intensity = 8 * Math.min(1.8, 0.5 + p.power * 0.22);
-    lightColor.copy(new THREE.Color(p.info.accent));
+    lightColor.copy(new THREE.Color(burstPal.flash || p.info.accent));
     lightT = 0.4;
 
     // Screen shake is handled by callers via the returned event.

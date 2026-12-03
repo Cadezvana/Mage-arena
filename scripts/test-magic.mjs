@@ -46,7 +46,7 @@ import {
 import { regenStep, REGEN_PER_SECOND, REGEN_DELAY, MAX_HEALTH } from '../src/hud.js';
 import { chantStrength, keywordMultiplier, countLines, powerWordsIn, BARE_CHANT } from '../src/chant-power.js';
 import { spellFromNode, namedSpellIn, boundSpells, recommendSpells, deliveryOf, DELIVERY, spellNameMatches, partialSpellName, schoolsOf } from '../src/spellbook.js';
-import { substanceOf, SUBSTANCES } from '../src/substance.js';
+import { substanceOf, SUBSTANCES, IMPACT_PALETTES, impactPaletteFor } from '../src/substance.js';
 import { blockedAt, blockedAtHeight, segmentHit, COVER } from '../src/cover.js';
 import { TREE } from '../src/skills/index.js';
 import { createProgression } from '../src/skills/engine.js';
@@ -1896,6 +1896,63 @@ test('every substance a spell can resolve to has colours and a surface', () => {
     assert.ok(typeof sub.accent === 'number', `${sub.id} accent colour`);
     assert.ok(typeof sub.roughness === 'number', `${sub.id} roughness`);
   }
+});
+
+test('every substance has a burst palette, distinct from the element it lands in', () => {
+  /*
+   * The bug this guards: impacts drew hardcoded literals, so a frost bolt flew
+   * pale and exploded fire-orange. A substance's burst has to be its own, and it
+   * has to be different from other substances' bursts or the fix is cosmetic.
+   */
+  for (const sub of SUBSTANCES) {
+    const pal = IMPACT_PALETTES[sub.id];
+    assert.ok(pal, `${sub.id} has no impact palette`);
+    for (const key of ['ring', 'flash', 'debris', 'body', 'rim', 'motif']) {
+      assert.ok(pal[key] !== undefined, `${sub.id} palette is missing ${key}`);
+    }
+    // Layers have to be distinguishable, or the burst is one flat colour.
+    const layers = new Set([pal.ring, pal.flash, pal.debris, pal.body]);
+    assert.ok(layers.size >= 3, `${sub.id} burst layers are too similar`);
+  }
+
+  /*
+   * The specific failure: frost and fire must not share a burst colour, and
+   * neither may fall back to fire's.
+   */
+  const frost = impactPaletteFor(substanceOf('Frost Lance', 'water'), 'water');
+  const fire = impactPaletteFor(substanceOf('Fireball', 'fire'), 'fire');
+  const voidPal = impactPaletteFor(substanceOf('Void Bolt', 'dark'), 'dark');
+  assert.notEqual(frost.ring, fire.ring);
+  assert.notEqual(frost.flash, fire.flash);
+  assert.notEqual(voidPal.ring, fire.ring);
+  assert.equal(frost.ring, IMPACT_PALETTES.frost.ring);
+
+  // A spell that names no substance still gets its element's burst, not fire's.
+  const anonymous = impactPaletteFor(null, 'water');
+  assert.equal(anonymous.ring, IMPACT_PALETTES.water.ring);
+  assert.notEqual(anonymous.ring, IMPACT_PALETTES.fire.ring);
+});
+
+test('each substance bursts in its own way, and every motif is distinct', () => {
+  /*
+   * Substance was only applied to the body in flight; two spells made of
+   * different stuff still ended in an identical pop. The motif is what makes the
+   * burst move like the material.
+   */
+  const motifs = new Set();
+  for (const sub of SUBSTANCES) {
+    const motif = IMPACT_PALETTES[sub.id].motif;
+    assert.ok(typeof motif === 'string' && motif.length, `${sub.id} has no motif`);
+    motifs.add(motif);
+  }
+  // Several substances may share a motion (frost and steel both shatter), but
+  // the set has to actually divide up the materials rather than collapse to one.
+  assert.ok(motifs.size >= 6, `only ${motifs.size} distinct motifs for ${SUBSTANCES.length} substances`);
+
+  // The pairs a player would notice must not share a burst.
+  assert.notEqual(IMPACT_PALETTES.frost.motif, IMPACT_PALETTES.magma.motif);
+  assert.notEqual(IMPACT_PALETTES.void.motif, IMPACT_PALETTES.light.motif);
+  assert.notEqual(IMPACT_PALETTES.fire.motif, IMPACT_PALETTES.water.motif);
 });
 
 test('every castable ability in the tree resolves to a substance', () => {
