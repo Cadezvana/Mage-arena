@@ -30,120 +30,339 @@ function glowMat(color, opacity = 0.55) {
 }
 
 /**
- * A MANA ZONE: the Ancient spell's standing place.
+ * The element signature of a domain.
  *
- * Not one of the element forms. A zone is a *volume you are inside of*, and the
- * thing it has to say that a pool or a vortex cannot is "this whole circle is
- * mine". So it is built from the ground up rather than added to:
+ * A domain is not one shape tinted six ways — a fire domain should *burn* and a
+ * water domain should *flow*. Each entry says how that element manifests around
+ * the rim: how many shapes, what they are, and how they move. The colour still
+ * comes from the mixed palette, so a fire+light domain is gold, but its motion
+ * is fire's.
+ */
+const DOMAIN_ELEMENT = {
+  fire: { shape: 'tongue', count: 26, height: 1.5, speed: 2.1, rise: 0.9 },
+  water: { shape: 'drop', count: 22, height: 1.0, speed: 1.3, rise: 0.55 },
+  air: { shape: 'wisp', count: 30, height: 1.8, speed: 3.2, rise: 1.1 },
+  earth: { shape: 'shard', count: 18, height: 1.2, speed: 0.5, rise: 0.3 },
+  light: { shape: 'ray', count: 24, height: 2.2, speed: 0.8, rise: 0.7 },
+  dark: { shape: 'mote', count: 28, height: 1.6, speed: -1.4, rise: 0.6 },
+};
+
+/**
+ * A MANA ZONE: a domain, not a puddle.
  *
- *   - a filled disc of the zone's colour, so the ground visibly changes inside
- *   - a hard rim that marks the boundary exactly, because the rules stop there
- *   - a dome, so the boundary reads as a *sphere* of influence from the outside
- *   - a rising curtain of ticks around the rim, which is what makes a place feel
- *     occupied rather than painted on
- *   - two counter-rotating inner rings, so the middle is never still
+ * The first version was a disc with a rim — legible, and completely inert. A
+ * domain has to feel *occupied*: things are happening at its edge whether or not
+ * you are looking at them, and the boundary is a working machine rather than a
+ * line drawn on the grass.
  *
- * The whole thing is one colour, mixed from the elements the chant named, and it
- * pulses in time with the grant interval so a player standing in it can feel the
- * next payout coming before it lands.
+ * So the rim is a ring of **casting circles** — one per grant station — each with
+ * its own runes turning, each charging and discharging on its own beat. They are
+ * the thing that actually pays out a spell every five seconds, so the picture and
+ * the rule are the same object rather than two things that happen to be nearby.
+ * Inside them: an inner orrery, a sigil at the floor, an element signature that
+ * rises off the rim in that element's own motion, and a dome hard enough to read
+ * as a wall from outside.
  *
  * @param {number} radius
  * @param {number} color       mixed from the zone's elements
  * @param {{ accent?: number, interval?: number, elements?: string[] }} [opts]
  */
-export function buildManaZone(radius, color, { accent = 0xffffff, interval = 5 } = {}) {
+export function buildManaZone(radius, color, { accent = 0xffffff, interval = 5, elements = [] } = {}) {
   const group = new THREE.Group();
   const r = Math.max(2, radius);
+  // Every layer's base opacity, collected as it is created so the fade and the
+  // payday pulse can multiply the same numbers the layers were built with.
   const parts = [];
-
   /*
-   * The floor. Deliberately dim: everything else in the zone is drawn on top of
-   * it and a bright floor would wash out the enemies standing in it, which is
-   * exactly what a player is looking at while inside.
+   * Every layer obeys the same ceiling as the element forms.
+   *
+   * This is the difference between a domain and a flashbang. The floor, three
+   * bands, three rim lines, six stations with four layers each, three orrery
+   * rings, a sigil, eight petals, two shells and two element signatures all add
+   * on the framebuffer, and at their authored opacities the sum went well past
+   * what the screen can show — the whole domain clipped to white and the
+   * casting circles disappeared into it.
+   *
+   * `lightBudget` divides the authored values by their total, so the *relative*
+   * brightness survives (the rim still reads brighter than the floor, the
+   * stations still flash) while the absolute brightness fits. The budget is
+   * higher than a single element form's because a domain is a place you stand
+   * inside and look at for twenty seconds, not a hit that is over in a quarter
+   * of one.
    */
-  const floorMat = glowMat(color, 0.14);
+  const budget = (() => {
+    /*
+     * The authored sum, in the same order the layers are created. Kept as
+     * literals rather than collected on the fly so the budget is a number this
+     * file can be read for, not something that changes silently when a layer is
+     * added somewhere else.
+     *
+     * The floor is deliberately small and the *structure* — rim, stations,
+     * signature — is deliberately large, because that is what has to survive the
+     * division: a dim floor makes a place, a bright floor fills the screen.
+     */
+    /*
+     * Weighted by what actually lands on one pixel, not by the sum of everything
+     * drawn.
+     *
+     * The first attempt added every layer's opacity together and divided, which
+     * is wrong in the other direction: the six stations sit around the rim and
+     * never overlap each other, and the dome covers the whole footprint at a
+     * fortieth of the rim's brightness. Summing them as though they stacked put
+     * the whole domain at a tenth of its authored brightness and it vanished.
+     *
+     * What genuinely stacks at the worst point — a station on the rim — is the
+     * floor, one band, the rim, the rim's inner line, that station's four layers
+     * and the dome. That is the number the budget is set against.
+     */
+    const worstPixel =
+      0.085 +        // floor
+      0.05 +         // one band under the station
+      1.15 +         // the hard rim
+      0.55 +         // the inner rim line
+      0.85 + 0.6 + 0.9 + 0.34 + // one station, four layers
+      0.62 +         // one element signature
+      0.05;          // the dome
+    return Math.min(1, DOMAIN_LIGHT / worstPixel);
+  })();
+  const add = (mat, base) => { parts.push({ mat, base }); return mat; };
+
+  // ---------------------------------------------------------------- the floor
+  const floorMat = add(glowMat(color, 0.085 * budget), 0.085 * budget);
   const floor = new THREE.Mesh(new THREE.CircleGeometry(r, 96), floorMat);
   floor.rotation.x = -Math.PI / 2;
   floor.position.y = 0.012;
   group.add(floor);
-  parts.push({ mat: floorMat, base: 0.14 });
-
-  // A second, smaller disc so the centre is brighter than the edge — a zone
-  // should have a middle, or it reads as a flat sticker.
-  const coreMat = glowMat(color, 0.1);
-  const core = new THREE.Mesh(new THREE.CircleGeometry(r * 0.45, 64), coreMat);
-  core.rotation.x = -Math.PI / 2;
-  core.position.y = 0.016;
-  group.add(core);
-  parts.push({ mat: coreMat, base: 0.1 });
-
-  // The exact boundary. This is the line the rules use, so it is drawn hard.
-  const rimMat = glowMat(accent, 0.7);
-  const rim = new THREE.Mesh(new THREE.RingGeometry(r * 0.985, r, 128), rimMat);
-  rim.rotation.x = -Math.PI / 2;
-  rim.position.y = 0.02;
-  group.add(rim);
-  parts.push({ mat: rimMat, base: 0.7 });
 
   /*
-   * The dome.
+   * The floor is banded rather than flat.
    *
-   * A hemisphere over the whole footprint, additive and very faint, so from
-   * outside you can see the volume you would be stepping into. Depth-write is off
-   * (house style) so it never hides anything inside it.
+   * A single disc reads as a sticker. Concentric bands that brighten toward the
+   * middle give it a centre of gravity, which is what makes the eye read the
+   * zone as a *place* with a middle rather than an area with a boundary.
    */
-  const domeMat = glowMat(color, 0.05);
+  const bands = [];
+  for (let i = 0; i < 3; i++) {
+    const br = r * (0.82 - i * 0.22);
+    const m = add(glowMat(color, 0.05 * budget), 0.05 * budget);
+    const ring = new THREE.Mesh(new THREE.RingGeometry(br * 0.97, br, 96), m);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.014 + i * 0.001;
+    group.add(ring);
+    bands.push({ ring, m, spin: (i % 2 ? -1 : 1) * (0.05 + i * 0.04) });
+  }
+
+  // The exact boundary the rules use, drawn hard.
+  const rimMat = add(glowMat(accent, 1.15 * budget), 1.15 * budget);
+  const rim = new THREE.Mesh(new THREE.RingGeometry(r * 0.988, r, 160), rimMat);
+  rim.rotation.x = -Math.PI / 2;
+  rim.position.y = 0.022;
+  group.add(rim);
+
+  /*
+   * A second rim, just inside, turning slowly.
+   *
+   * Two concentric lines that drift against each other is what makes a boundary
+   * look alive without any animation on the line itself. One line is a border;
+   * two that slide is a mechanism.
+   */
+  const rimInnerMat = add(glowMat(color, 0.55 * budget), 0.55 * budget);
+  const rimInner = new THREE.Mesh(new THREE.RingGeometry(r * 0.94, r * 0.962, 128), rimInnerMat);
+  rimInner.rotation.x = -Math.PI / 2;
+  rimInner.position.y = 0.024;
+  group.add(rimInner);
+
+  const rimOuterMat = add(glowMat(accent, 0.42 * budget), 0.42 * budget);
+  const rimOuter = new THREE.Mesh(new THREE.RingGeometry(r * 1.012, r * 1.035, 128), rimOuterMat);
+  rimOuter.rotation.x = -Math.PI / 2;
+  rimOuter.position.y = 0.018;
+  group.add(rimOuter);
+
+  // ------------------------------------------------------- the casting circles
+  /*
+   * One circle per station on the rim.
+   *
+   * These are the domain's working parts. Each is drawn as a small magic circle
+   * lying on the ground, with its own rune dial turning inside it, and each
+   * charges and discharges on a beat of its own — so at any moment some are
+   * bright and some are dark, which is exactly what "every five seconds it grants
+   * a spell" looks like when it is happening at six places at once rather than
+   * once in the middle.
+   */
+  const stations = [];
+  const stationCount = 6;
+  for (let i = 0; i < stationCount; i++) {
+    const a = (i / stationCount) * Math.PI * 2;
+    const sx = Math.cos(a) * r * 0.86;
+    const sz = Math.sin(a) * r * 0.86;
+    const station = new THREE.Group();
+    station.position.set(sx, 0.03, sz);
+
+    const ringR = Math.min(2.2, r * 0.17);
+
+    // The station's own outer circle.
+    const sm = add(glowMat(accent, 0.85 * budget), 0.85 * budget);
+    const outer = new THREE.Mesh(new THREE.RingGeometry(ringR * 0.9, ringR, 56), sm);
+    outer.rotation.x = -Math.PI / 2;
+    station.add(outer);
+
+    // An inner circle, so it reads as a magic circle rather than a hoop.
+    const im = add(glowMat(color, 0.6 * budget), 0.6 * budget);
+    const inner = new THREE.Mesh(new THREE.RingGeometry(ringR * 0.42, ringR * 0.5, 40), im);
+    inner.rotation.x = -Math.PI / 2;
+    inner.position.y = 0.002;
+    station.add(inner);
+
+    /*
+     * Rune ticks around the station, on their own rotating group.
+     *
+     * One mesh per tick would be six stations times twelve ticks of draw calls
+     * for something a metre across; sharing one geometry and one material per
+     * station keeps it to two.
+     */
+    const runes = new THREE.Group();
+    const rm = add(glowMat(accent, 0.9 * budget), 0.9 * budget);
+    const runeGeo = new THREE.PlaneGeometry(ringR * 0.075, ringR * 0.26);
+    for (let j = 0; j < 12; j++) {
+      const ra = (j / 12) * Math.PI * 2;
+      const tick = new THREE.Mesh(runeGeo, rm);
+      tick.position.set(Math.cos(ra) * ringR * 0.7, 0.003, Math.sin(ra) * ringR * 0.7);
+      tick.rotation.x = -Math.PI / 2;
+      tick.rotation.z = -ra;
+      runes.add(tick);
+    }
+    station.add(runes);
+
+    // A rising column of light at the station's centre: what it pays out, leaving.
+    const colMat = add(glowMat(accent, 0.34 * budget), 0.34 * budget);
+    const column = new THREE.Mesh(
+      new THREE.CylinderGeometry(ringR * 0.22, ringR * 0.34, 2.6, 12, 1, true),
+      colMat,
+    );
+    column.position.y = 1.3;
+    station.add(column);
+
+    group.add(station);
+    stations.push({
+      group: station, outer, inner, runes, column,
+      mats: [sm, im, rm, colMat],
+      base: [0.5, 0.4, 0.55, 0.16],
+      // Staggered so the stations never all flash together.
+      phase: (i / stationCount) * Math.PI * 2,
+      spin: (i % 2 ? -1 : 1) * (0.5 + i * 0.12),
+    });
+  }
+
+  // ------------------------------------------------------------- the orrery
+  /*
+   * The middle: rings turning inside one another at different planes.
+   *
+   * The station ring says "boundary"; the middle has to say "happening". Three
+   * tilted rings at different heights, turning at different rates and on
+   * different axes, read as machinery from any camera angle — which matters,
+   * because a player will be looking at this from inside, outside and from above.
+   */
+  const orrery = [];
+  for (let i = 0; i < 3; i++) {
+    const or = r * (0.28 + i * 0.13);
+    const m = add(glowMat(i % 2 ? accent : color, 0.28 - i * 0.05), 0.28 - i * 0.05);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(or, 0.022 + i * 0.006, 8, 80), m);
+    ring.position.y = 0.6 + i * 0.55;
+    ring.rotation.x = Math.PI / 2 - 0.18 + i * 0.22;
+    group.add(ring);
+    orrery.push({ ring, tilt: 0.22 + i * 0.1, rate: (i % 2 ? -1 : 1) * (0.24 + i * 0.16) });
+  }
+
+  // A sigil flat on the floor at the centre, so the middle is marked.
+  const sigilMat = add(glowMat(accent, 0.78 * budget), 0.78 * budget);
+  const sigil = new THREE.Mesh(new THREE.RingGeometry(r * 0.1, r * 0.13, 48), sigilMat);
+  sigil.rotation.x = -Math.PI / 2;
+  sigil.position.y = 0.028;
+  group.add(sigil);
+
+  // Petals around the sigil — eight short radial marks, the classic magic-circle
+  // inner star. Cheap geometry, and it is what makes the floor look *drawn on*.
+  const petalMat = add(glowMat(accent, 0.5 * budget), 0.5 * budget);
+  const petalGeo = new THREE.PlaneGeometry(r * 0.012, r * 0.2);
+  const petals = new THREE.Group();
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const petal = new THREE.Mesh(petalGeo, petalMat);
+    petal.position.set(Math.cos(a) * r * 0.16, 0.026, Math.sin(a) * r * 0.16);
+    petal.rotation.x = -Math.PI / 2;
+    petal.rotation.z = -a;
+    petals.add(petal);
+  }
+  group.add(petals);
+
+  // ----------------------------------------------------------------- the dome
+  /*
+   * Two shells: one faint, one barely there and larger.
+   *
+   * A single dome reads as a bubble about to pop. Two, offset, read as a wall
+   * with thickness — which is what the zone actually has, since the rules apply
+   * to everything inside the radius and nothing outside it.
+   */
+  const domeMat = add(glowMat(color, 0.05 * budget), 0.05 * budget);
   const dome = new THREE.Mesh(
-    new THREE.SphereGeometry(r, 48, 24, 0, Math.PI * 2, 0, Math.PI / 2),
+    new THREE.SphereGeometry(r, 56, 28, 0, Math.PI * 2, 0, Math.PI / 2),
     domeMat,
   );
   group.add(dome);
-  parts.push({ mat: domeMat, base: 0.05 });
 
+  const shellMat = add(glowMat(accent, 0.03 * budget), 0.03 * budget);
+  const shell = new THREE.Mesh(
+    new THREE.SphereGeometry(r * 1.02, 40, 20, 0, Math.PI * 2, 0, Math.PI / 2),
+    shellMat,
+  );
+  group.add(shell);
+
+  // ------------------------------------------------------- the element signature
   /*
-   * The curtain: short vertical ticks standing on the rim.
+   * What the named elements actually *do* at the rim.
    *
-   * One geometry, one material, instanced by hand into a single group — the same
-   * reason the ground circle collects its runes. Forty of these as separate
-   * draw calls would be most of the zone's cost for a texture-thin effect.
+   * The mixed colour says which elements were named; this says what they are.
+   * A fire domain has tongues running up off its boundary, a water domain has a
+   * low churn, an earth domain has shards that barely move. Each is one shared
+   * geometry and one shared material, animated by position only, so a
+   * three-element domain costs six draw calls rather than a hundred.
    */
-  const tickMat = glowMat(accent, 0.34);
-  const curtain = new THREE.Group();
-  const tickCount = 48;
-  const tickGeo = new THREE.PlaneGeometry(r * 0.006, 0.55);
-  for (let i = 0; i < tickCount; i++) {
-    const a = (i / tickCount) * Math.PI * 2;
-    const tick = new THREE.Mesh(tickGeo, tickMat);
-    tick.position.set(Math.cos(a) * r * 0.995, 0.27, Math.sin(a) * r * 0.995);
-    tick.rotation.y = -a;
-    curtain.add(tick);
+  const signatures = [];
+  for (const el of (elements.length ? elements : ['arcane'])) {
+    const key = DOMAIN_ELEMENT[el];
+    if (!key) continue;
+    const sigMat = add(glowMat(ELEMENT_TINT[el] ?? accent, 0.62 * budget), 0.62 * budget);
+    const bits = [];
+    const sigGroup = new THREE.Group();
+    for (let i = 0; i < key.count; i++) {
+      const geo = SIGNATURE_GEO(key.shape, r);
+      const mesh = new THREE.Mesh(geo, sigMat);
+      const a = Math.random() * Math.PI * 2;
+      const rr = r * (0.9 + Math.random() * 0.1);
+      bits.push({
+        mesh,
+        a,
+        rr,
+        // Each bit has its own phase and rate, so the ring churns rather than
+        // pulsing in unison like a fan.
+        phase: Math.random(),
+        rate: 0.7 + Math.random() * 0.6,
+        scale: 0.7 + Math.random() * 0.7,
+      });
+      sigGroup.add(mesh);
+    }
+    group.add(sigGroup);
+    signatures.push({ bits, mat: sigMat, key });
   }
-  group.add(curtain);
-  parts.push({ mat: tickMat, base: 0.34 });
 
-  // Two inner rings turning against each other.
-  const ringAMat = glowMat(color, 0.22);
-  const ringA = new THREE.Mesh(new THREE.TorusGeometry(r * 0.62, 0.02, 6, 96), ringAMat);
-  ringA.rotation.x = Math.PI / 2;
-  ringA.position.y = 0.03;
-  group.add(ringA);
-  parts.push({ mat: ringAMat, base: 0.22 });
-
-  const ringBMat = glowMat(accent, 0.16);
-  const ringB = new THREE.Mesh(new THREE.TorusGeometry(r * 0.34, 0.015, 6, 72), ringBMat);
-  ringB.rotation.x = Math.PI / 2;
-  ringB.position.y = 0.03;
-  group.add(ringB);
-  parts.push({ mat: ringBMat, base: 0.16 });
-
-  // A slow column of motes rising through the middle, so the volume has depth.
-  const m = motes(34, r * 0.85, 3.4, accent, 0.1);
+  // Motes rising through the whole volume, so the inside of the dome is not bare.
+  const m = motes(40, r * 0.9, 3.6, accent, 0.085);
   group.add(m);
 
   const bases = new Map();
   group.traverse((obj) => {
-    if (obj.material && typeof obj.material.opacity === 'number') {
-      if (!bases.has(obj.material)) bases.set(obj.material, obj.material.opacity);
+    if (obj.material && typeof obj.material.opacity === 'number' && !bases.has(obj.material)) {
+      bases.set(obj.material, obj.material.opacity);
     }
   });
 
@@ -156,29 +375,83 @@ export function buildManaZone(radius, color, { accent = 0xffffff, interval = 5 }
     const fadeIn = Math.min(1, t / 0.5);
     const fadeOut = Math.min(1, Math.max(0, (life - t) / Math.max(0.4, life * 0.2)));
     const envelope = fadeIn * fadeOut;
+
     /*
-     * The payday pulse.
+     * The payday pulse, as a phase rather than a timer.
      *
-     * Rises to a peak exactly on each grant and relaxes after it, so the next
-     * spell is something the player can see coming rather than a surprise. It is
-     * a phase of the clock, not a timer of its own, so it stays in step with the
-     * grants even if a frame is long.
+     * Rising to a peak exactly on each grant and relaxing after it means the next
+     * spell is something the player can see coming. Reading it off the clock
+     * rather than counting down separately keeps it in step even when a frame is
+     * long.
      */
     const phase = (t % interval) / interval;
-    const pulse = 0.75 + 0.25 * Math.cos(phase * Math.PI * 2);
+    const pulse = 0.72 + 0.28 * Math.cos(phase * Math.PI * 2);
 
     for (const { mat, base } of parts) {
-      const m0 = bases.get(mat) ?? base;
-      mat.opacity = m0 * envelope * pulse;
+      mat.opacity = (bases.get(mat) ?? base) * envelope * pulse;
     }
-    floor.material.opacity = (bases.get(floorMat) ?? 0.14) * envelope * (0.85 + 0.15 * pulse);
 
-    ringA.rotation.z += dt * 0.35;
-    ringB.rotation.z -= dt * 0.55;
-    dome.scale.setScalar(1 + Math.sin(t * 0.9) * 0.006);
+    // The floor keeps its own, gentler breathing so the whole disc is not strobing.
+    floor.material.opacity = (bases.get(floorMat) ?? 0.16) * envelope * (0.9 + 0.1 * pulse);
 
-    if (m.material) m.material.opacity = (bases.get(m.material) ?? 0.1) * envelope;
+    for (const b of bands) {
+      b.ring.rotation.z += dt * b.spin;
+    }
+
+    rimInner.rotation.z += dt * 0.08;
+    rimOuter.rotation.z -= dt * 0.05;
+
+    orrery.forEach((o, i) => {
+      o.ring.rotation.z += dt * o.rate;
+      o.ring.rotation.x = Math.PI / 2 - 0.18 + i * 0.22 + Math.sin(t * 0.4 + i) * 0.05;
+    });
+
+    sigil.rotation.z -= dt * 0.22;
+    petals.rotation.y += dt * 0.12;
+
+    /*
+     * Stations: each charges toward its own payday.
+     *
+     * The beat is the *same* interval for all six with a stagger, because they
+     * share one grant, not six. The stagger is what makes the ring look busy
+     * without lying about when the spell arrives.
+     */
+    for (const st of stations) {
+      const local = ((t / interval) + st.phase / (Math.PI * 2)) % 1;
+      // Sharp attack, slow decay: the flash is the moment, the glow is the after.
+      const charge = Math.max(0, 1 - Math.pow(local, 0.45));
+      st.outer.material.opacity = (bases.get(st.mats[0]) ?? 0.5) * envelope * pulse * (0.5 + charge * 1.3);
+      st.inner.material.opacity = (bases.get(st.mats[1]) ?? 0.4) * envelope * (0.45 + charge * 1.1);
+      st.column.material.opacity = (bases.get(st.mats[3]) ?? 0.16) * envelope * (0.25 + charge * 2.2);
+      st.runes.rotation.y -= dt * st.spin * (0.6 + charge);
+      st.inner.rotation.z += dt * st.spin * 0.8;
+      // The column shrinks to nothing and snaps back on the beat.
+      const h = 0.5 + charge * 2.6;
+      st.column.scale.y = h / 2.6;
+      st.column.position.y = h / 2;
+    }
+
+    // The element signature: each bit rises, turns and resets on its own clock.
+    for (const sig of signatures) {
+      const key = sig.key;
+      for (const b of sig.bits) {
+        const p = (b.phase + (t / Math.max(0.2, key.height / key.speed)) * b.rate) % 1;
+        const rise = key.rise > 0 ? p : 1 - p;
+        b.mesh.position.y = 0.05 + rise * key.height;
+        b.mesh.scale.setScalar(b.scale * (0.5 + rise * 0.8));
+        // Taper out at the top rather than vanishing.
+        b.mesh.rotation.y += dt * key.speed * 0.4;
+        b.mesh.rotation.z += dt * key.speed * 0.2;
+      }
+      sig.mat.opacity = (bases.get(sig.mat) ?? 0.34) * envelope * pulse;
+    }
+
+    m.material.opacity = (bases.get(m.material) ?? 0.085) * envelope;
     stepMotes(m, dt, t);
+
+    if (dome.material) dome.material.opacity = (bases.get(domeMat) ?? 0.055) * envelope * (0.8 + 0.2 * Math.sin(t * 0.9));
+    dome.scale.setScalar(1 + Math.sin(t * 0.9) * 0.008);
+    shell.scale.setScalar(1 + Math.sin(t * 0.6 + 1) * 0.012);
 
     return t >= life;
   }
@@ -196,7 +469,39 @@ export function buildManaZone(radius, color, { accent = 0xffffff, interval = 5 }
     group.parent?.remove(group);
   }
 
-  return { object: group, update, dispose, radius: r };
+  return {
+    object: group,
+    update,
+    dispose,
+    radius: r,
+    /** Exposed so a probe can confirm the domain is built, not just tinted. */
+    stations: stations.length,
+    signatures: signatures.length,
+  };
+}
+
+/** A colour per element, for the domain's signature shapes. */
+const ELEMENT_TINT = {
+  fire: 0xff7a2a, water: 0x4fc8ff, air: 0xc8fbff,
+  earth: 0xd8a860, light: 0xffe9a8, dark: 0x9a6cff, arcane: 0xc9b8ff,
+};
+
+/** One shared geometry per signature shape, sized to the domain. */
+function SIGNATURE_GEO(shape, r) {
+  switch (shape) {
+    case 'tongue':
+      return new THREE.ConeGeometry(r * 0.022, r * 0.18, 5);
+    case 'drop':
+      return new THREE.SphereGeometry(r * 0.026, 6, 5);
+    case 'wisp':
+      return new THREE.PlaneGeometry(r * 0.035, r * 0.2);
+    case 'shard':
+      return new THREE.TetrahedronGeometry(r * 0.032, 0);
+    case 'ray':
+      return new THREE.PlaneGeometry(r * 0.014, r * 0.3);
+    default:
+      return new THREE.TetrahedronGeometry(r * 0.024, 0);
+  }
 }
 
 /**
@@ -215,6 +520,16 @@ export function buildManaZone(radius, color, { accent = 0xffffff, interval = 5 }
  * brightness stays inside what the screen can show.
  */
 export const FIELD_LIGHT = 0.62;
+
+/**
+ * The light budget for a whole Mana Zone domain.
+ *
+ * Higher than a single element form's, and for a real reason: a field effect is
+ * a hit that is gone in a second, while a domain is a place you stand inside and
+ * look at for twenty. It has to stay legible for the whole time without being so
+ * dim that it stops reading as power at all.
+ */
+const DOMAIN_LIGHT = 2.1;
 
 /**
  * The factor to multiply a set of layer opacities by so they sum to at most

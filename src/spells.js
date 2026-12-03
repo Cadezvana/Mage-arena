@@ -3084,7 +3084,13 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal } = {})
       .map((el) => (ELEMENT_INFO[el] || ELEMENT_INFO.arcane).color)
       .reduce((best, c) => (c > best ? c : best), 0);
 
-    const visual = buildManaZone(shape.radius, color, { accent, interval: shape.grantInterval });
+    const visual = buildManaZone(shape.radius, color, {
+      accent,
+      interval: shape.grantInterval,
+      // The elements decide the domain's *motion*, not just its colour: a fire
+      // domain burns at the rim, a water domain churns, earth barely moves.
+      elements: shape.elements,
+    });
     visual.object.position.copy(centre);
     scene.add(visual.object);
 

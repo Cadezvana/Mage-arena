@@ -214,6 +214,42 @@ test('a pool with nothing eligible grants nothing rather than crashing', () => {
 });
 
 // ---------------------------------------------------------------------------
+// The domain
+// ---------------------------------------------------------------------------
+
+test('a broader chant raises more element signatures, not a bigger one', () => {
+  /*
+   * The domain's *structure* is fixed; what the chant changes is which elements
+   * manifest at the rim. A three-element domain should have three signatures
+   * running, not one signature three times as strong.
+   */
+  const one = zoneShape(['fire']);
+  const three = zoneShape(['fire', 'water', 'air']);
+  assert.equal(one.passives.length, 1);
+  assert.equal(three.passives.length, 3);
+  // And the signatures are distinct elements, so the visual is not three copies
+  // of the same shape.
+  assert.equal(new Set(three.passives.map((p) => p.element)).size, 3);
+});
+
+test('the zone still pays out on the same beat after becoming a domain', () => {
+  /*
+   * A domain looks like machinery, and machinery that does not do anything is
+   * worse than a plain disc. The grant arithmetic must be untouched by any of
+   * the visual work.
+   */
+  const shape = zoneShape(['fire']);
+  assert.equal(shape.grantInterval, 5);
+  const pool = [{ name: 'Ember', tier: 'basic', schools: ['fire'] }];
+  assert.equal(dueGrants(shape, 5, 0, pool).length, 1);
+  assert.equal(dueGrants(shape, 10, 0, pool).length, 2);
+  // And the rules inside it are the same rules.
+  const fx = zoneEffectAt(shape, 2);
+  assert.equal(fx.damageScale, 0.7);
+  assert.equal(fx.powerScale, 1.2);
+});
+
+// ---------------------------------------------------------------------------
 // Colour
 // ---------------------------------------------------------------------------
 
