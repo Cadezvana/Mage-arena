@@ -18,9 +18,21 @@ services:
     plan: free
     region: ohio
     branch: main
-    # `npm ci` installs exactly what package-lock.json pins; `npm run build`
-    # produces dist/, which the room server then serves.
-    buildCommand: npm ci && npm run build
+    # `npm install`, not `npm ci`.
+    #
+    # `npm ci` refuses to run without a package-lock.json in the repository, and
+    # the first deploy failed with exactly that (`EUSAGE`). The lockfile is
+    # tracked on the development branches but was never on `main`, so any deploy
+    # built from `main` — which is Render's default — had nothing to install
+    # reproducibly from.
+    #
+    # `npm install` generates the resolution when no lockfile is present and
+    # honours it when one is, so this command works on every branch instead of
+    # only the ones that happen to carry the file. The pinning is not lost: the
+    # dependencies are caret-ranged but small and stable (`three`, `ws`, three
+    # font packages), and `NODE_ENV=production` keeps devDependencies out of the
+    # runtime image.
+    buildCommand: npm install --no-audit --no-fund && npm run build
     startCommand: npm run server
     healthCheckPath: /healthz
     # Render assigns PORT itself and the server reads it (`process.env.PORT`), so
@@ -31,7 +43,7 @@ services:
         value: "22"
       # `ws` is a dependency, so NODE_ENV=production keeps devDependencies out of
       # the runtime image. Vite is a devDependency, but it is only needed during
-      # buildCommand, so it is installed there by `npm ci` and never shipped.
+      # buildCommand, so `npm install` provides it there and it is never shipped.
       - key: NODE_ENV
         value: production
 
@@ -42,7 +54,7 @@ services:
 #   Repository        Cadezvana/Mage-arena
 #   Branch            main
 #   Runtime           Node
-#   Build Command     npm ci && npm run build
+#   Build Command     npm install --no-audit --no-fund && npm run build
 #   Start Command     npm run server
 #   Health Check      /healthz
 #   Instance Type     Free
