@@ -5,10 +5,11 @@
  * flight behaviour, trail, and impact so they read differently at a glance.
  */
 import * as THREE from 'three';
-import { buildField } from './fieldfx.js';
+import { buildField, buildManaZone } from './fieldfx.js';
 import { ELEMENT_INFO } from './magic.js';
 import { blockedAtHeight } from './cover.js';
 import { SUBSTANCES, substanceOf, impactPaletteFor } from './substance.js';
+import { zoneShape, zoneEffectAt, dueGrants, zoneColor } from './skills/ancients.js';
 
 // ---------------------------------------------------------------------------
 // Shared resources
@@ -2304,6 +2305,10 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal } = {})
     // Shaped abilities (slashes, fields, beams) resolve on their own clock.
     updateAbilities(dt);
 
+    // Zones tick before everything else: their passive can kill a target this
+    // frame, and the rest of the update should see a world where that happened.
+    updateZones(dt);
+
     // Projectiles
     for (let i = projectiles.length - 1; i >= 0; i--) {
       const p = projectiles[i];
@@ -3047,7 +3052,157 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal } = {})
     }
   }
 
+  // -------------------------------------------------------------------------
+  // Mana Zones
+  // -------------------------------------------------------------------------
+
+  /** Zones currently standing, oldest first. Usually zero or one. */
+  const zones = [];
+
+  /**
+   * Raise a MANA ZONE.
+   *
+   * A zone is not an ability in the `abilities` list: those are things that hit
+   * once and expire. A zone is a *rule that keeps applying* while it stands, and
+   * the things it changes — damage taken, magic power, passive burn, grants —
+   * are read by the combat loop every frame rather than resolved on a hit. So it
+   * lives in its own list with its own update, and the caster asks it questions.
+   *
+   * @param {{elements: string[], position?: THREE.Vector3, tier?: string}} opts
+   * @returns {object|null} the zone
+   */
+  function raiseZone({ elements = [], position = null, rank = 1, pool = [] } = {}) {
+    const shape = zoneShape(elements);
+    if (!shape.elements.length) return null;
+    const centre = (position ? position.clone() : (getPlayer?.()?.position?.clone() || new THREE.Vector3()))
+      .setY(groundHeightAt(position ? position.x : 0, position ? position.z : 0));
+
+    const color = zoneColor(shape.elements);
+    // The accent is the brightest of the elements named, so a multi-element
+    // zone has one crisp rim colour rather than a muddy average of all of them.
+    const accent = shape.elements
+      .map((el) => (ELEMENT_INFO[el] || ELEMENT_INFO.arcane).color)
+      .reduce((best, c) => (c > best ? c : best), 0);
+
+    const visual = buildManaZone(shape.radius, color, { accent, interval: shape.grantInterval });
+    visual.object.position.copy(centre);
+    scene.add(visual.object);
+
+    const zone = {
+      kind: 'mana-zone',
+      shape,
+      centre: centre.clone(),
+      visual,
+      // Ranking up is a real improvement rather than a rename; rank raises the
+      // passive a little and lengthens the stay.
+      rank: Math.max(1, Math.round(rank)),
+      life: 0,
+      maxLife: shape.duration * (1 + (Math.max(1, Math.round(rank)) - 1) * 0.08),
+      granted: 0,
+      // Seeded so the first burn is a moment after the zone lands, not the same
+      // frame — a tick on frame zero reads as "it exploded" rather than "it is
+      // burning".
+      tickAccum: 0,
+      shape0: shape,
+      /*
+       * What the zone is allowed to hand out, snapshotted when it is raised.
+       *
+       * Snapshot rather than live: a zone should pay out the spellbook the mage
+       * had when they raised it, so spending a point mid-zone does not shuffle
+       * the rewards they were already promised.
+       */
+      grantPool: Array.isArray(pool) ? pool.slice() : [],
+    };
+    zones.push(zone);
+    return zone;
+  }
+
+  /**
+   * Advance every standing zone.
+   *
+   * Passive damage is applied here rather than by the caller, because the zone
+   * is the only thing that knows its own radius and its own elements. The
+   * incoming events are shaped like a detonation so the status system treats a
+   * burn from a zone exactly like a burn from a fireball.
+   */
+  function updateZones(dt) {
+    const targetList = getTargets ? getTargets() : [];
+    for (let i = zones.length - 1; i >= 0; i--) {
+      const z = zones[i];
+      z.life += dt;
+      const gone = z.visual.update(dt, z.maxLife);
+      if (gone || z.life >= z.maxLife) {
+        z.visual.dispose();
+        zones.splice(i, 1);
+        drainZoneEvents(z, 'expired');
+        continue;
+      }
+
+      // Passive burn, once per second, on everything standing inside.
+      z.tickAccum += dt;
+      if (z.tickAccum >= 1) {
+        z.tickAccum -= 1;
+        for (const target of targetList) {
+          if (!target || target.alive === false) continue;
+          const d = Math.hypot(target.position.x - z.centre.x, target.position.z - z.centre.z);
+          const fx = zoneEffectAt(z.shape, d);
+          if (!fx.inside || fx.passiveDps <= 0) continue;
+          const dealt = applyHit(target, fx.passiveDps * z.rank, {
+            element: z.shape.elements[0],
+            elements: z.shape.elements,
+            spellId: 'ancient-mana-zone',
+            title: 'Mana Zone',
+            delivery: 'zone',
+            // The status the zone inflicts comes from the element burning them.
+            zoneTick: z.shape.passives[0]?.status || 'wither',
+          });
+          if (dealt > 0) {
+            zoneHits.push({ target, damage: dealt, element: z.shape.elements[0] });
+          }
+        }
+      }
+
+      // The payday: work out whether any grants are due and hand them over.
+      const due = dueGrants(z.shape, z.life, z.granted, z.grantPool || []);
+      for (const spell of due) {
+        z.granted += 1;
+        drainZoneEvents(z, 'grant', spell);
+      }
+    }
+  }
+
+  /** Queued zone events, drained by the combat loop. */
+  const zoneEvents = [];
+  const zoneHits = [];
+  function drainZoneEvents(z, type, spell) {
+    zoneEvents.push({ type, zoneElapsed: z.life, spell: spell || null });
+  }
+
   return {
+    /** Standing Mana Zones — exposed so probes can inspect them. */
+    zones,
+    raiseZone,
+    updateZones,
+    zoneEvents,
+    zoneHits,
+    /** What a point in the world is subject to, from every standing zone. */
+    zoneAt(point) {
+      const fx = { inside: false, damageScale: 1, powerScale: 1, passiveDps: 0, elements: [] };
+      if (!point) return fx;
+      for (const z of zones) {
+        const d = Math.hypot(point.x - z.centre.x, point.z - z.centre.z);
+        const e = zoneEffectAt(z.shape, d);
+        if (!e.inside) continue;
+        fx.inside = true;
+        // The strongest zone wins rather than stacking: two overlapping zones
+        // of armour would make the Ancient a defensive stacking exploit.
+        fx.damageScale = Math.min(fx.damageScale, e.damageScale);
+        fx.powerScale = Math.max(fx.powerScale, e.powerScale);
+        fx.passiveDps = Math.max(fx.passiveDps, e.passiveDps);
+        fx.elements = [...new Set([...fx.elements, ...z.shape.elements])];
+      }
+      return fx;
+    },
     /** Shaped abilities in flight — exposed so probes can read their hitbox. */
     abilities,
     cast,

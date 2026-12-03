@@ -30,6 +30,176 @@ function glowMat(color, opacity = 0.55) {
 }
 
 /**
+ * A MANA ZONE: the Ancient spell's standing place.
+ *
+ * Not one of the element forms. A zone is a *volume you are inside of*, and the
+ * thing it has to say that a pool or a vortex cannot is "this whole circle is
+ * mine". So it is built from the ground up rather than added to:
+ *
+ *   - a filled disc of the zone's colour, so the ground visibly changes inside
+ *   - a hard rim that marks the boundary exactly, because the rules stop there
+ *   - a dome, so the boundary reads as a *sphere* of influence from the outside
+ *   - a rising curtain of ticks around the rim, which is what makes a place feel
+ *     occupied rather than painted on
+ *   - two counter-rotating inner rings, so the middle is never still
+ *
+ * The whole thing is one colour, mixed from the elements the chant named, and it
+ * pulses in time with the grant interval so a player standing in it can feel the
+ * next payout coming before it lands.
+ *
+ * @param {number} radius
+ * @param {number} color       mixed from the zone's elements
+ * @param {{ accent?: number, interval?: number, elements?: string[] }} [opts]
+ */
+export function buildManaZone(radius, color, { accent = 0xffffff, interval = 5 } = {}) {
+  const group = new THREE.Group();
+  const r = Math.max(2, radius);
+  const parts = [];
+
+  /*
+   * The floor. Deliberately dim: everything else in the zone is drawn on top of
+   * it and a bright floor would wash out the enemies standing in it, which is
+   * exactly what a player is looking at while inside.
+   */
+  const floorMat = glowMat(color, 0.14);
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(r, 96), floorMat);
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.y = 0.012;
+  group.add(floor);
+  parts.push({ mat: floorMat, base: 0.14 });
+
+  // A second, smaller disc so the centre is brighter than the edge — a zone
+  // should have a middle, or it reads as a flat sticker.
+  const coreMat = glowMat(color, 0.1);
+  const core = new THREE.Mesh(new THREE.CircleGeometry(r * 0.45, 64), coreMat);
+  core.rotation.x = -Math.PI / 2;
+  core.position.y = 0.016;
+  group.add(core);
+  parts.push({ mat: coreMat, base: 0.1 });
+
+  // The exact boundary. This is the line the rules use, so it is drawn hard.
+  const rimMat = glowMat(accent, 0.7);
+  const rim = new THREE.Mesh(new THREE.RingGeometry(r * 0.985, r, 128), rimMat);
+  rim.rotation.x = -Math.PI / 2;
+  rim.position.y = 0.02;
+  group.add(rim);
+  parts.push({ mat: rimMat, base: 0.7 });
+
+  /*
+   * The dome.
+   *
+   * A hemisphere over the whole footprint, additive and very faint, so from
+   * outside you can see the volume you would be stepping into. Depth-write is off
+   * (house style) so it never hides anything inside it.
+   */
+  const domeMat = glowMat(color, 0.05);
+  const dome = new THREE.Mesh(
+    new THREE.SphereGeometry(r, 48, 24, 0, Math.PI * 2, 0, Math.PI / 2),
+    domeMat,
+  );
+  group.add(dome);
+  parts.push({ mat: domeMat, base: 0.05 });
+
+  /*
+   * The curtain: short vertical ticks standing on the rim.
+   *
+   * One geometry, one material, instanced by hand into a single group — the same
+   * reason the ground circle collects its runes. Forty of these as separate
+   * draw calls would be most of the zone's cost for a texture-thin effect.
+   */
+  const tickMat = glowMat(accent, 0.34);
+  const curtain = new THREE.Group();
+  const tickCount = 48;
+  const tickGeo = new THREE.PlaneGeometry(r * 0.006, 0.55);
+  for (let i = 0; i < tickCount; i++) {
+    const a = (i / tickCount) * Math.PI * 2;
+    const tick = new THREE.Mesh(tickGeo, tickMat);
+    tick.position.set(Math.cos(a) * r * 0.995, 0.27, Math.sin(a) * r * 0.995);
+    tick.rotation.y = -a;
+    curtain.add(tick);
+  }
+  group.add(curtain);
+  parts.push({ mat: tickMat, base: 0.34 });
+
+  // Two inner rings turning against each other.
+  const ringAMat = glowMat(color, 0.22);
+  const ringA = new THREE.Mesh(new THREE.TorusGeometry(r * 0.62, 0.02, 6, 96), ringAMat);
+  ringA.rotation.x = Math.PI / 2;
+  ringA.position.y = 0.03;
+  group.add(ringA);
+  parts.push({ mat: ringAMat, base: 0.22 });
+
+  const ringBMat = glowMat(accent, 0.16);
+  const ringB = new THREE.Mesh(new THREE.TorusGeometry(r * 0.34, 0.015, 6, 72), ringBMat);
+  ringB.rotation.x = Math.PI / 2;
+  ringB.position.y = 0.03;
+  group.add(ringB);
+  parts.push({ mat: ringBMat, base: 0.16 });
+
+  // A slow column of motes rising through the middle, so the volume has depth.
+  const m = motes(34, r * 0.85, 3.4, accent, 0.1);
+  group.add(m);
+
+  const bases = new Map();
+  group.traverse((obj) => {
+    if (obj.material && typeof obj.material.opacity === 'number') {
+      if (!bases.has(obj.material)) bases.set(obj.material, obj.material.opacity);
+    }
+  });
+
+  let t = 0;
+  let disposed = false;
+
+  function update(dt, life) {
+    if (disposed) return true;
+    t += dt;
+    const fadeIn = Math.min(1, t / 0.5);
+    const fadeOut = Math.min(1, Math.max(0, (life - t) / Math.max(0.4, life * 0.2)));
+    const envelope = fadeIn * fadeOut;
+    /*
+     * The payday pulse.
+     *
+     * Rises to a peak exactly on each grant and relaxes after it, so the next
+     * spell is something the player can see coming rather than a surprise. It is
+     * a phase of the clock, not a timer of its own, so it stays in step with the
+     * grants even if a frame is long.
+     */
+    const phase = (t % interval) / interval;
+    const pulse = 0.75 + 0.25 * Math.cos(phase * Math.PI * 2);
+
+    for (const { mat, base } of parts) {
+      const m0 = bases.get(mat) ?? base;
+      mat.opacity = m0 * envelope * pulse;
+    }
+    floor.material.opacity = (bases.get(floorMat) ?? 0.14) * envelope * (0.85 + 0.15 * pulse);
+
+    ringA.rotation.z += dt * 0.35;
+    ringB.rotation.z -= dt * 0.55;
+    dome.scale.setScalar(1 + Math.sin(t * 0.9) * 0.006);
+
+    if (m.material) m.material.opacity = (bases.get(m.material) ?? 0.1) * envelope;
+    stepMotes(m, dt, t);
+
+    return t >= life;
+  }
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    group.traverse((obj) => {
+      if (obj.geometry) obj.geometry.dispose();
+      if (obj.material) {
+        if (Array.isArray(obj.material)) obj.material.forEach((mm) => mm.dispose());
+        else obj.material.dispose();
+      }
+    });
+    group.parent?.remove(group);
+  }
+
+  return { object: group, update, dispose, radius: r };
+}
+
+/**
  * Keep a field's total light under a ceiling.
  *
  * These forms are additive, so their opacities *add* on the framebuffer and not

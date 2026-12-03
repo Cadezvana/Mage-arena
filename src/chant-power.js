@@ -241,7 +241,7 @@ export function lineMultiplier(n) {
  */
 export const BARE_CHANT = 0.62;
 
-export function chantStrength(text, { named = false } = {}) {
+export function chantStrength(text, { named = false, bareIsFull = false } = {}) {
   const lines = countLines(text);
   const words = powerWordsIn(text);
   const wordCount = countWords(text);
@@ -294,7 +294,16 @@ export function chantStrength(text, { named = false } = {}) {
    * verse still beats a bare name) while making the simple chant a real option
    * rather than a tax.
    */
-  const base = bare ? BARE_CHANT : lineMultiplier(lines);
+  /*
+   * Standing in a Mana Zone removes the bare-name tax.
+   *
+   * The zone's promise is "the need to chant full lines or keywords to get base
+   * power" is gone while you are inside it, so a lone name there earns the same
+   * base a written line would. This is passed in rather than looked up here
+   * because `chant-power.js` has no idea where the caster is standing — the
+   * caller decides, and this function stays a pure function of the words.
+   */
+  const base = bare && !bareIsFull ? BARE_CHANT : lineMultiplier(lines);
 
   /*
    * The power of a chant is the base it earns for how it is *spoken* (bare name,
@@ -306,6 +315,8 @@ export function chantStrength(text, { named = false } = {}) {
   return {
     multiplier: Math.round(multiplier * 1000) / 1000,
     bare,
+    // True when a bare name was paid at full base because a zone lifted the tax.
+    bareTaxWaived: bare && bareIsFull,
     // Kept distinct from `bare`: a lone keyword is bare in shape but carries
     // strength, and the HUD says different things about each.
     loneKeyword: bare && words.length > 0,

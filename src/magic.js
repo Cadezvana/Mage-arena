@@ -595,7 +595,7 @@ function tokenize(text) {
  * @param {string} text
  * @returns {object} analysis
  */
-export function analyzeChant(text, { named = false } = {}) {
+export function analyzeChant(text, { named = false, bareIsFull = false } = {}) {
   const raw = String(text || '');
   const analysis = emptyAnalysis();
   const tokens = tokenize(raw);
@@ -780,7 +780,7 @@ export function analyzeChant(text, { named = false } = {}) {
    * themselves scored; `power` is what the arena actually deals.
    */
   const rawPower = 1 + lengthPts + elementPts + offPts + rhymePts;
-  const strength = chantStrength(raw, { named });
+  const strength = chantStrength(raw, { named, bareIsFull });
   // The half-power case scales the scored power rather than replacing it, so a
   // bare name is still a spell — just a weak one.
   let power = rawPower * strength.multiplier;

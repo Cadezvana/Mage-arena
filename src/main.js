@@ -34,6 +34,7 @@ import { createSummonUi } from './summon-ui.js';
 import { createWardrobe, LEVEL_REWARD } from './wardrobe.js';
 import { resolveLook } from './cosmetics.js';
 import { createProgression, TREE } from './skills/index.js';
+import { MANA_ZONE, judgeZoneChant } from './skills/ancients.js';
 import { createSkillTreeUi } from './skills/tree-screen.js';
 import { createAudio } from './audio.js';
 import { createWand } from './wand.js';
@@ -985,6 +986,77 @@ function abilityAnalysis(spell, text) {
  *
  * Returns the card, or null if the words did not make a spell.
  */
+/**
+ * Pay out a Mana Zone's grant.
+ *
+ * The spec says the zone *grants* an advanced-or-lower spell of its elements
+ * every five seconds, and the chosen reading is both halves at once: the card is
+ * filed on the belt so it is still yours to use later, and the spell is also
+ * fired immediately at whatever is nearest inside the zone. A grant that only
+ * appeared on the belt would be a reward you had to stop and look at while
+ * something was hitting you; one that only auto-cast would be a spell you never
+ * chose. Doing both is what makes standing in the zone feel like power rather
+ * than like a timer.
+ *
+ * The cast is free — no mana, no cooldown — because it is the zone paying, not
+ * the mage. It is aimed at the nearest living target inside the zone, and if
+ * there is nothing to aim at it is only filed.
+ */
+function payZoneGrant(spell) {
+  if (!spell) return;
+  const info = ELEMENT_INFO[spell.schools?.[0]] || ELEMENT_INFO[spell.element] || ELEMENT_INFO.arcane;
+  hud.toast(`MANA ZONE grants ${spell.name}`, 'good', 2000);
+  hud.flashScreen(info.css || '#cfd8ff');
+
+  // File the card first, so the player keeps it even if there is nothing to hit.
+  const analysis = abilityAnalysis(spell, spell.name);
+  fileSpell(analysis, `mana zone · ${spell.name}`);
+  refreshBelt();
+
+  // Then spend it on the nearest enemy the zone is actually covering.
+  const zone = spells.zones[0];
+  const origin = zone ? zone.centre : player.position;
+  let best = null;
+  for (const target of dummies.list) {
+    if (!target || target.alive === false) continue;
+    const d = Math.hypot(target.position.x - origin.x, target.position.z - origin.z);
+    if (zone && d > zone.shape.radius) continue;
+    const dist = target.position.distanceTo(player.position);
+    if (!best || dist < best.dist) best = { target, dist };
+  }
+  if (!best) return;
+  const dir = best.target.position.clone()
+    .add(new THREE.Vector3(0, 0.9, 0))
+    .sub(player.position.clone().add(new THREE.Vector3(0, 1.4, 0)))
+    .normalize();
+  spells.cast({
+    element: spell.element,
+    elements: spell.schools,
+    delivery: spell.delivery === 'self' ? 'bolt' : spell.delivery,
+    power: 1.4,
+    damage: spell.damage,
+    origin: player.position.clone().add(new THREE.Vector3(0, 1.4, 0)),
+    direction: dir,
+    speed: spell.speed || 30,
+    title: spell.name,
+    analysis: { substance: spell.substance, delivery: spell.delivery },
+    spellId: spell.id,
+  });
+}
+
+/**
+ * Is the mage standing in a Mana Zone?
+ *
+ * Asked once per chant entry point rather than per word, and asked of the spell
+ * system because that is the only thing that knows where the zones are. It reads
+ * the *player's own* position, so a zone the mage has walked out of stops paying
+ * immediately — which is the whole promise of a zone.
+ */
+function inManaZone() {
+  const fx = spells.zoneAt?.(player.position);
+  return !!(fx && fx.inside && MANA_ZONE.bareNameIsFull);
+}
+
 function submitChant(text) {
   const raw = String(text || '');
   /*
@@ -1052,6 +1124,55 @@ function submitChant(text) {
   }
 
   /*
+   * The Ancient.
+   *
+   * Mana Zone is not cast so much as shaped: the chant supplies its elements and
+   * nothing else, so it is resolved before the normal "is the verse enough for
+   * this spell" check — that check asks the spell to name its own schools, and
+   * the Ancient has none until this chant gives it some.
+   */
+  if (ability && ability.spell?.node?.ancient) {
+    const shaped = analyzeChant(raw);
+    const verdict = judgeZoneChant({
+      keywordCount: shaped.keywordCount,
+      lineCount: shaped.lineCount,
+      elementScores: shaped.elementScores,
+    });
+    if (!verdict.ok) {
+      hud.toast(verdict.reason, 'warn', 3600);
+      audio.deny();
+      return null;
+    }
+    const zone = spells.raiseZone({
+      elements: verdict.elements,
+      position: player.position,
+      rank: ability.spell.rank,
+      /*
+       * The pool the zone may hand out: every spell the mage actually knows.
+       * Filtering it down to the zone's own elements and to advanced-or-lower is
+       * `dueGrants`'s job, not this one's — a zone should not be able to hand out
+       * a spell that was never learned, and this list is the boundary of what it
+       * can reach.
+       */
+      pool: spellbook,
+    });
+    if (!zone) {
+      hud.toast('The zone would not take shape', 'warn');
+      audio.deny();
+      return null;
+    }
+    const names = verdict.elements.map((el) => ELEMENT_INFO[el]?.name || el).join(' + ');
+    const css = ELEMENT_INFO[verdict.elements[0]]?.css || '#cfd8ff';
+    hud.toast(`MANA ZONE · ${names} · ${zone.shape.radius.toFixed(0)}m for ${Math.round(zone.maxLife)}s`, 'good', 3000);
+    hud.flashScreen(css);
+    audio.cast(verdict.elements[0], 0.8);
+    magicCircle.burst(0.9);
+    document.exitPointerLock?.();
+    hud.resetChant();
+    return { zone: true, title: 'Mana Zone', elements: verdict.elements };
+  }
+
+  /*
    * The verse has to be enough for the spell it is reaching for.
    *
    * Advanced and master spells want a line; ultimates want two. A fusion or a
@@ -1076,11 +1197,11 @@ function submitChant(text) {
   const analysis = named
     ? basicAnalysis(named, {
         damageMultiplier: progression.passives().damage,
-        strength: chantStrength(raw, { named: true }),
+        strength: chantStrength(raw, { named: true, bareIsFull: inManaZone() }),
       })
     : ability
       ? abilityAnalysis(ability.spell, raw)
-      : analyzeChant(raw);
+      : analyzeChant(raw, { bareIsFull: inManaZone() });
 
   if (!analysis.wordCount && !named) {
     hud.toast('Your chant is empty — speak words of power', 'warn');
@@ -1487,7 +1608,14 @@ function fireHeldSpell() {
    * under it. Resolving at the moment of firing means the buff covers exactly
    * the seconds it says it does.
    */
-  const damage = Math.round(analysis.damage * bonuses.damage * playerBuffs.powerScale());
+  /*
+   * Magic power is multiplied by the zone you are standing in, on top of any
+   * buff. Applied at the moment of firing for the same reason Focus is: a zone
+   * that captured its bonus when the card was made would keep paying out after
+   * you had walked out of it.
+   */
+  const zonePower = spells.zoneAt?.(player.position)?.powerScale || 1;
+  const damage = Math.round(analysis.damage * bonuses.damage * playerBuffs.powerScale() * zonePower);
 
   // Mana cost scales with how much power the chant actually carried, plus any
   // Shock still ringing in your nerves.
@@ -1645,7 +1773,14 @@ function fireAbility(analysis) {
     return false;
   }
 
-  const damage = Math.round(analysis.damage * bonuses.damage * playerBuffs.powerScale());
+  /*
+   * Magic power is multiplied by the zone you are standing in, on top of any
+   * buff. Applied at the moment of firing for the same reason Focus is: a zone
+   * that captured its bonus when the card was made would keep paying out after
+   * you had walked out of it.
+   */
+  const zonePower = spells.zoneAt?.(player.position)?.powerScale || 1;
+  const damage = Math.round(analysis.damage * bonuses.damage * playerBuffs.powerScale() * zonePower);
   /*
    * Ultimate cost is fixed, not discounted.
    *
@@ -2842,8 +2977,17 @@ function animate() {
    * Incoming swings. Every hit passes through the guard multiplier, so the
    * shield is meaningful without any caller having to know it exists.
    */
+  /*
+   * Standing in a Mana Zone is 30% less damage taken.
+   *
+   * Read from the zone itself rather than carried as a buff, because the rule is
+   * about *where you are standing*: step out and it stops, with no timer to wait
+   * down and nothing to remember. `zoneAt` answers for every zone at once and the
+   * strongest wins, so two overlapping zones do not stack into immunity.
+   */
+  const playerZone = spells.zoneAt?.(player.position) || { damageScale: 1 };
   for (const hit of dummies.drainHits()) {
-    const taken = hit.damage * damageMultiplier(shield.blocking);
+    const taken = hit.damage * damageMultiplier(shield.blocking) * playerZone.damageScale;
     hud.vitals.damage(taken);
     if (shield.blocking) {
       shield.deflect();
@@ -2920,6 +3064,18 @@ function animate() {
 
   // Spells + impacts
   spells.update(dt, state.time);
+  /*
+   * Mana Zone payouts.
+   *
+   * The zone decides *when* a grant is due (that is arithmetic, and it lives in
+   * `skills/ancients.js`); this decides what a grant means in the world — a card
+   * on the belt and a spell in the air. Keeping the split there means the timer
+   * is testable without a scene and the payout can change without touching the
+   * rule.
+   */
+  for (const event of spells.zoneEvents.splice(0)) {
+    if (event.type === 'grant' && event.spell) payZoneGrant(event.spell);
+  }
   for (const event of spells.drainEvents()) {
     player.shakeCamera(event.screenShake || 0);
     audio.impact(event.element, event.power || 1, camera.position.distanceTo(event.point));
