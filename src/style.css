@@ -3173,7 +3173,8 @@ body.typing #chant-advice.show {
   grid-template-columns: auto 1fr;
   grid-template-areas:
     'disc name'
-    'disc meta';
+    'disc meta'
+    'why  why';
   align-items: center;
   column-gap: 10px;
   padding: 5px 0;
@@ -3265,7 +3266,7 @@ body.typing #chant-advice.show {
 @keyframes advice-land {
   0%   { opacity: 0; transform: translateX(calc(var(--arc) * var(--i, 0) - 16px)) scale(0.9); }
   60%  { opacity: 1; }
-  100% { opacity: 0.72; transform: translateX(calc(var(--arc) * var(--i, 0))) scale(1); }
+  100% { opacity: 0.78; transform: translateX(calc(var(--arc) * var(--i, 0))) scale(1); }
 }
 
 .adv-cell.landing {
@@ -3345,17 +3346,36 @@ body.typing #chant-advice.show {
   max-width: 168px;
 }
 
-.advice-item {
-  display: grid;
-  grid-template-columns: 18px 1fr auto;
-  align-items: center;
-  gap: 9px;
-  padding: 8px 10px;
-  border: 1px solid rgba(226, 214, 186, 0.14);
-  border-left: 2px solid var(--adv);
-  border-radius: 1px;
-  background: linear-gradient(90deg, rgba(8, 14, 22, 0.72), rgba(8, 14, 22, 0.44));
-  backdrop-filter: blur(3px);
+/*
+ * The row behind each disc.
+ *
+ * The column floats over the live game, and the arena floor is bright grass —
+ * pale text at 7.5px directly on that was barely legible and got worse the moment
+ * the player looked at a lit surface. A row now carries an opaque-enough plate of
+ * its own, with a hairline in the spell's colour, so the suggestion is read
+ * against the panel rather than against whatever the camera happens to be
+ * pointing at.
+ */
+.adv-cell {
+  position: relative;
+  z-index: 0;
+  padding: 7px 9px 7px 0;
+  border-radius: 2px;
+  background: linear-gradient(
+    90deg,
+    rgba(7, 12, 19, 0.9) 0%,
+    rgba(7, 12, 19, 0.82) 62%,
+    rgba(7, 12, 19, 0.55) 100%
+  );
+  box-shadow: inset 0 0 0 1px rgba(226, 214, 186, 0.08);
+  backdrop-filter: blur(4px);
+}
+
+/* A hairline down the left of the leading row, so the eye lands on it first. */
+.adv-cell:nth-child(2) {
+  box-shadow:
+    inset 2px 0 0 color-mix(in srgb, var(--adv) 70%, transparent),
+    inset 0 0 0 1px rgba(226, 214, 186, 0.1);
 }
 
 .advice-glyph {
@@ -3407,6 +3427,47 @@ body.typing #chant-advice.show {
 }
 
 /*
+ * The panel is wider and the type larger than it was.
+ *
+ * The wheel drew well but read badly: 12px names and 7.5px metadata over a moving
+ * 3D scene is a squint, and the one thing a player needs from this column — which
+ * of these can I actually cast — was the smallest text on the screen. The whole
+ * column is 20px wider and every step of the hierarchy went up.
+ */
+#chant-advice {
+  width: min(316px, 34vw);
+}
+
+.adv-name {
+  font-size: 14px;
+}
+
+.adv-meta {
+  font-size: 9px;
+}
+
+/*
+ * Why this spell was offered.
+ *
+ * The advisor already computed a reason for every suggestion — "names fire",
+ * "matches your rhyme" — and the wheel was throwing it away, leaving a player to
+ * guess why three spells had appeared. It is the most useful line in the row, so
+ * it is present and legible rather than a whisper, and it may wrap to two lines
+ * because truncating the reason defeats the point of showing it.
+ */
+.adv-why {
+  grid-column: 1 / -1;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  line-height: 1.45;
+  letter-spacing: 0.05em;
+  color: rgba(226, 214, 186, 0.72);
+  padding: 3px 0 0 56px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/*
  * On a narrow window the floating column would sit on top of the words, so it is
  * not hidden any more — it is moved into the flow of the composer, under the
  * input, where it still fits. Hiding it entirely meant the one place a player
@@ -3427,14 +3488,15 @@ body.typing #chant-advice.show {
     gap: 5px;
   }
 
-  #chant-advice .advice-item {
+  #chant-advice .adv-cell {
+    grid-template-columns: auto 1fr;
+    padding: 6px 10px;
     flex: 0 1 auto;
-    padding: 6px 9px;
   }
 
-  /* The vertical "shape" strip is unreadable in a row; drop it there. */
-  #chant-advice .advice-shape {
-    display: none;
+  /* The arc is a column gesture; in a row it just makes the cells uneven. */
+  #chant-advice .adv-cell {
+    transform: none;
   }
 }
 

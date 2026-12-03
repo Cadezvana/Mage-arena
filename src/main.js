@@ -1593,6 +1593,40 @@ function fireHeldSpell() {
  * card — behaves exactly like any other cast, so an ability never feels like a
  * special case to use.
  */
+/**
+ * The dummy the player is most likely aiming at, if any.
+ *
+ * Pulled out of the strike path so movement magic can use the same choice. A
+ * spell that teleports behind "the target" needs to agree with the spell that
+ * shoots at "the target", or a backstab lands behind a different enemy from the
+ * one the mage is looking at.
+ *
+ * @param {THREE.Vector3} direction normalised aim
+ * @param {number} maxDist
+ * @returns {object|null}
+ */
+function aimTarget(direction, maxDist = 90) {
+  let bestScore = Infinity;
+  let bestTarget = null;
+  for (const d of dummies.list) {
+    if (!d.alive) continue;
+    const center = d.position.clone().setY(d.position.y + 1.4);
+    const toTarget = center.clone().sub(camera.position);
+    const dist = toTarget.length();
+    if (dist > maxDist) continue;
+    const angle = toTarget.normalize().angleTo(direction);
+    const maxAngle = Math.atan2(1.15, Math.max(3, dist)) + 0.035;
+    if (angle < maxAngle) {
+      const score = angle * 10 + dist * 0.01;
+      if (score < bestScore) {
+        bestScore = score;
+        bestTarget = d;
+      }
+    }
+  }
+  return bestTarget;
+}
+
 function fireAbility(analysis) {
   if (state.paused || !state.started) return false;
   const spell = analysis.spellbookSpell;
@@ -1665,6 +1699,8 @@ function fireAbility(analysis) {
       limit: world.arenaRadius,
       // Head height: a mage blinks past a knee-high crate but not a pillar.
       blocked: (x, z) => Boolean(cover.blockedAtHeight(x, 1.0, z)),
+      // "Behind the target" has to mean the same target the aiming reticle does.
+      target: aimTarget(player.getAimDirection()),
     });
     if (result) {
       /*
@@ -1728,24 +1764,7 @@ function fireAbility(analysis) {
     const direction = player.getAimDirection();
 
     // Gentle aim assist, same feel as every other cast.
-    let bestScore = Infinity;
-    let bestTarget = null;
-    for (const d of dummies.list) {
-      if (!d.alive) continue;
-      const center = d.position.clone().setY(d.position.y + 1.4);
-      const toTarget = center.clone().sub(camera.position);
-      const dist = toTarget.length();
-      if (dist > 90) continue;
-      const angle = toTarget.normalize().angleTo(direction);
-      const maxAngle = Math.atan2(1.15, Math.max(3, dist)) + 0.035;
-      if (angle < maxAngle) {
-        const score = angle * 10 + dist * 0.01;
-        if (score < bestScore) {
-          bestScore = score;
-          bestTarget = d;
-        }
-      }
-    }
+    const bestTarget = aimTarget(direction);
     if (bestTarget) {
       const aimPoint = bestTarget.position.clone().setY(bestTarget.position.y + 1.35);
       direction.copy(aimPoint).sub(origin).normalize();

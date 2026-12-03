@@ -756,8 +756,22 @@ export function recommendSpells(
     if (schoolWeight > 0) {
       score += schoolWeight * 130;
       if (!matchedKeywords.length) {
-        const label = ELEMENT_INFO[bestSchool]?.name || bestSchool;
-        reasons.push(`${label.toLowerCase()} school`);
+        /*
+         * Say what the chant named, not what the spell is.
+         *
+         * This used to read "fire school", which is a fact about the spell that
+         * the player can already see from its colour and its pips. The useful
+         * sentence is the one that connects their words to the suggestion: they
+         * said something fiery, so fiery spells came up. A fusion names both
+         * halves, because that is why it is in the list at all.
+         */
+        const named = (spell.schools || []).filter((el) => elementWeight(el) > 0);
+        const labels = named.map((el) => (ELEMENT_INFO[el]?.name || el).toLowerCase());
+        reasons.push(
+          labels.length > 1
+            ? `your ${labels.slice(0, -1).join(' and ')} words`
+            : `your ${labels[0] || 'element'} words`,
+        );
       }
     }
 
@@ -801,8 +815,19 @@ export function recommendSpells(
     ? scored.filter((r) => r.spell.id !== named.spell.id)
     : scored;
 
+  /*
+   * A spell is relevant when the chant actually reached it.
+   *
+   * This used to test for a reason ending in "school", which coupled the filter
+   * to the exact wording of the reason — so rewording that sentence to "your
+   * fire words" silently emptied the entire column. The filter now asks the
+   * question directly: did any of this spell's schools appear in the chant? The
+   * answer is a fact about the analysis, not about a label.
+   */
   let relevant = candidates.filter(
-    (r) => r.matchedKeywords.length > 0 || r.reasons.some((why) => why.endsWith('school')),
+    (r) =>
+      r.matchedKeywords.length > 0 ||
+      (r.spell.schools || []).some((el) => elementWeight(el) > 0),
   );
 
   /*

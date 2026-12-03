@@ -114,6 +114,70 @@ export const ARCHETYPES = [
     words: ['blade', 'slash', 'cut', 'scythe', 'cleave', 'sweep', 'crescent', 'gash', 'rend'],
   },
   {
+    id: 'aura',
+    form: 'aura',
+    label: 'Aura',
+    /*
+     * Armour, veils and enchantments — the spells that are worn rather than
+     * thrown. Before this existed, "Frozen Shell" and "Stone Skin" were classified
+     * by whatever shape word happened to appear in their sentence, so a defensive
+     * buff could come out as a projectile. Anything that says it encases,
+     * hardens, shields or absorbs is a ring around the caster.
+     */
+    /*
+     * Deliberately does *not* include the bare word "armour".
+     *
+     * Half the attack spells in the tree talk about armour — they pierce it,
+     * strip it, ignore it — so matching the word alone classified "Shadow Bolt"
+     * and "Sandblast" as things the mage wears. These are the phrases that mean
+     * the spell is *made of* protection, not that it is good against it.
+     */
+    words: ['shell', 'skin', 'veil', 'cloak', 'mantle', 'aegis', 'ward', 'shield', 'encase', 'harden', 'absorbs damage', 'enchant', 'barrier', 'bubble', 'immune to'],
+    ground: true,
+    self: true,
+    palette: 'light',
+  },
+  {
+    id: 'cage',
+    form: 'cage',
+    label: 'Cage',
+    /*
+     * A trap that holds something in place. Distinct from a wall, which is a line
+     * you put between yourself and a charge, and from a zone, which is ground
+     * you make dangerous. A cage is bars, and it has to look like bars.
+     */
+    words: ['cage', 'prison', 'snare', 'bind', 'trap', 'shackle', 'fetter', 'jail'],
+    ground: true,
+    palette: 'air',
+  },
+  {
+    id: 'trench',
+    form: 'trench',
+    label: 'Trench',
+    /*
+     * Ground that has been cut open — a fissure, a trench, a sinkhole. It reads
+     * as a channel rather than a disc: a long dark opening in the floor with
+     * something moving in it. Distinct from a wall because it is sunk, and from
+     * a zone because its shape is a *line*.
+     */
+    words: ['trench', 'fissure', 'sinkhole', 'chasm', 'rift', 'crack', 'pit', 'ravine'],
+    ground: true,
+    palette: 'earth',
+  },
+  {
+    id: 'tempest',
+    form: 'vortex',
+    label: 'Tempest',
+    /*
+     * Anything that spins: a tornado, a storm, a blizzard, a sandstorm. The
+     * vortex form already existed for it but the word list did not reach the
+     * weather, so "Blizzard" and "Sandstorm" were coming out as generic fields.
+     */
+    words: ['tempest', 'tornado', 'cyclone', 'whirlwind', 'storm', 'blizzard', 'sandstorm', 'gale', 'maelstrom', 'hurricane'],
+    ground: true,
+    palette: 'air',
+  },
+  {
     id: 'beam',
     form: 'beam',
     label: 'Beam',

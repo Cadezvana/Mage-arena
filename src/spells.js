@@ -2000,12 +2000,52 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal } = {})
      */
     const fieldCentre = (() => {
       if (!archetype || !archetype.form || archetype.form === 'bolt') return null;
-      if (delivery === 'self' || archetype.form === 'orbit') {
-        // Something that circles the caster belongs on the caster.
+      /*
+       * Things you wear belong on you.
+       *
+       * An armour spell is cast at yourself, so its shell has to sit at your
+       * feet — placing it at the aim point put "Frozen Shell" twelve metres away
+       * in the grass, which is the opposite of what a defensive buff means. The
+       * archetype's own `self` flag is checked as well as the delivery, because a
+       * buff can be authored with a range while still being about the caster.
+       */
+      if (delivery === 'self' || archetype.form === 'orbit' || archetype.self) {
         return origin.clone().setY(groundHeightAt(origin.x, origin.z));
       }
-      const reach = Math.min(range || 16, 16);
-      return origin2.clone().addScaledVector(aim, reach * 0.75).setY(0);
+      /*
+       * A field goes where the mage is *looking*, within its own reach.
+       *
+       * This used to be a flat 75% of the spell's maximum range, which for a
+       * 26m zone meant the effect always appeared 12m away no matter what the
+       * player was aiming at — and because that point was capped at 16m while the
+       * aim ray runs to the horizon, every field spell in the game landed in the
+       * middle distance, several metres short of the reticle. The placements were
+       * correct and invisible: the spell was being cast at a patch of grass the
+       * player had not chosen.
+       *
+       * Now the aim ray is intersected with the ground the player is actually
+       * pointing at, that point is clamped to the spell's range, and a little
+       * fraction of the range is allowed for a spell that can clearly reach
+       * further. The effect lands where the crosshair is.
+       */
+      const cap = Math.min(range || 16, 22);
+      const flatAim = new THREE.Vector2(aim.x, aim.z);
+      if (flatAim.lengthSq() < 1e-6) flatAim.set(0, -1);
+      flatAim.normalize();
+      // Walk out along the aim and take the first point that is at ground level,
+      // which is what the crosshair is resting on when it is not pointing at sky.
+      let dist = cap;
+      const maxLook = Math.max(cap * 2.2, 30);
+      for (let d = 1.5; d <= maxLook; d += 0.5) {
+        const px = origin2.x + flatAim.x * d;
+        const pz = origin2.z + flatAim.y * d;
+        const planeY = origin2.y + aim.y * d;
+        if (planeY <= groundHeightAt(px, pz) + 0.4) {
+          dist = Math.min(cap, d);
+          break;
+        }
+      }
+      return origin2.clone().addScaledVector(aim, dist).setY(0);
     })();
     const placed = fieldCentre
       ? buildField(archetype, {

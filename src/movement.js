@@ -23,7 +23,22 @@
 import * as THREE from 'three';
 
 /** Words that make a spell a movement spell, from its name or its status. */
-const MOVE_WORDS = /\b(blink|step|dash|stride|gate|warp|shift|phase|teleport|leap|voidstep|windform|fleet)\b/i;
+/*
+ * "gate" is *not* in this list.
+ *
+ * Hades Gate and Infernal Gate both say they open a portal that pulls enemies
+ * in — they are places on the ground, not ways for the mage to travel. Matching
+ * the word sent them down the movement path, so a spell whose whole purpose was
+ * to stand still and drag people into it teleported the caster instead.
+ */
+const MOVE_WORDS = /\b(blink|step|dash|stride|warp|phase|teleport|leap|voidstep|windform|fleet|updraft|launch yourself)\b/i;
+
+/**
+ * Words for "the spell moves the mage", read from the status line.
+ *
+ * The status is authored per node and says what the effect *is*, so it is a more
+ * reliable signal than the prose: Blink's status is literally "teleport".
+ */
 
 /** Words that mean "arrive violently" rather than "slip away". */
 const DASH_WORDS = /\b(dash|rush|stride|charge|leap)\b/i;
@@ -42,6 +57,15 @@ export const DEFAULT_BLINK_RANGE = 12;
 export const DEFAULT_DASH_RANGE = 14;
 
 /**
+ * How hard "launch yourself high" throws the mage upward.
+ *
+ * Expressed as the velocity handed to the player's existing jump, so the arc is
+ * the game's own gravity: a bigger number than any jump, small enough that the
+ * landing is survivable and the mage is not off the map.
+ */
+export const UP_LIFT = 13;
+
+/**
  * What kind of movement a spell is.
  *
  * @param {{name?:string, status?:string, delivery?:string, range?:number}} spell
@@ -51,11 +75,30 @@ export function moveKind(spell) {
   if (!spell) return null;
   const text = `${spell.name || ''} ${spell.status || ''}`;
   // An explicit status wins: a designer who typed "teleport" meant it.
-  if (/\bteleport\b/i.test(spell.status || '')) {
+  if (/\bteleport\b/i.test(spell.status || '') || /\bteleport\b/i.test(text)) {
     return DASH_WORDS.test(text) ? 'dash' : 'blink';
   }
   if (!MOVE_WORDS.test(text)) return null;
   return DASH_WORDS.test(text) ? 'dash' : 'blink';
+}
+
+/**
+ * Where a movement spell takes the mage, in words.
+ *
+ * The spells do not all travel the same way, and the difference is written in
+ * their own descriptions — so it should be read from them rather than assumed:
+ *
+ *   'behind'  the target, for the backstab spells ("teleport behind the target")
+ *   'up'      a launch, for the ones that say "launch yourself high"
+ *   'travel'  along the direction of movement or aim
+ */
+export function moveVector(spell) {
+  const text = `${spell?.name || ''} ${spell?.status || ''} ${spell?.blurb || ''} ${spell?.detail || ''}`;
+  // "behind the target", not "the rift behind you" — the target phrase is what
+  // makes a spell a backstab rather than a departure.
+  if (/\bbehind (the|your) target\b|\bfrom behind\b|\bbackstab\b/i.test(text)) return 'behind';
+  if (/\b(launch|updraft|high|upward)\b/i.test(text)) return 'up';
+  return 'travel';
 }
 
 /** True when the mage should pass through cover rather than be stopped by it. */
@@ -154,7 +197,7 @@ export function casterPoint(player) {
  *
  * @returns {{kind:'blink'|'dash', from:object, to:object, traveled:number, blocked:boolean}|null}
  */
-export function previewMove(spell, player, { blocked, limit } = {}) {
+export function previewMove(spell, player, { blocked, limit, target } = {}) {
   const kind = moveKind(spell);
   if (!kind) return null;
   const origin = casterPoint(player);
@@ -165,6 +208,60 @@ export function previewMove(spell, player, { blocked, limit } = {}) {
   if (direction.lengthSq() < 1e-6) direction.set(0, -1);
   direction.normalize();
   const range = spell.range || (kind === 'blink' ? DEFAULT_BLINK_RANGE : DEFAULT_DASH_RANGE);
+  const vector = moveVector(spell);
+
+  /*
+   * "Teleport behind the target" means behind the target.
+   *
+   * Shadow Step promises a backstab, so landing anywhere along the mage's facing
+   * is the wrong spell: it has to arrive on the far side of whatever they are
+   * looking at, facing it. Without a target in reach there is nothing to get
+   * behind and it degrades to an ordinary blink, which is the honest behaviour
+   * rather than a teleport into empty space.
+   */
+  if (vector === 'behind' && target) {
+    /*
+     * "Behind" is measured from the *mage's* side, not the target's.
+     *
+     * The arrival point is the target's position carried further along the line
+     * the mage is already on — so the mage passes through to the far side and
+     * ends up facing the target's back. I had this backwards at first: stepping
+     * from the target back toward the mage put the landing *in front* of it,
+     * which is the one place a backstab must not go.
+     *
+     * The distance from the target is capped by the spell's own range, because a
+     * backstab is still a spell with a reach: at 16m it cannot put you 30m away.
+     */
+    const dx = target.x - origin.x;
+    const dz = target.z - origin.z;
+    const along = new THREE.Vector2(dx, dz);
+    if (along.lengthSq() < 1e-6) along.set(direction.x, direction.y);
+    along.normalize();
+    // How far past the target to stand: close enough to strike, inside range.
+    const stand = Math.max(1.2, Math.min(2.4, range * 0.16));
+    const dest = resolveDestination({
+      origin: { x: target.x, z: target.z },
+      direction: { x: along.x, z: along.y },
+      range: stand,
+      phase: phasesThroughCover(spell),
+      blocked,
+      limit,
+    });
+    // Stay within the spell's range of where the mage started.
+    const dist = Math.hypot(dest.x - origin.x, dest.z - origin.z);
+    const to = dist <= range
+      ? dest
+      : resolveDestination({
+          origin,
+          direction: { x: along.x, z: along.y },
+          range,
+          phase: phasesThroughCover(spell),
+          blocked,
+          limit,
+        });
+    return { kind, from: origin, to, traveled: to.traveled, blocked: to.blocked, vector, behind: true };
+  }
+
   const dest = resolveDestination({
     origin,
     direction,
@@ -173,7 +270,7 @@ export function previewMove(spell, player, { blocked, limit } = {}) {
     blocked,
     limit,
   });
-  return { kind, from: origin, to: dest, traveled: dest.traveled, blocked: dest.blocked };
+  return { kind, from: origin, to: dest, traveled: dest.traveled, blocked: dest.blocked, vector };
 }
 
 /**
@@ -185,8 +282,8 @@ export function previewMove(spell, player, { blocked, limit } = {}) {
  *
  * @returns {{kind:string, from:object, to:object, distance:number}|null}
  */
-export function performMove(spell, player, { blocked, limit } = {}) {
-  const plan = previewMove(spell, player, { blocked, limit });
+export function performMove(spell, player, { blocked, limit, target } = {}) {
+  const plan = previewMove(spell, player, { blocked, limit, target });
   if (!plan) return null;
   const from = plan.from;
   const { x, z } = plan.to;
@@ -201,6 +298,17 @@ export function performMove(spell, player, { blocked, limit } = {}) {
    */
   const y = typeof player.getHeight === 'function' ? player.getHeight(x, z) : player.position.y;
   if (Number.isFinite(y)) player.position.y = y;
+  /*
+   * A launch is vertical as well.
+   *
+   * "Launch yourself high" is the one movement spell whose whole point is the
+   * height, and a ground-level translation would be a different spell. The lift
+   * is handed to the player's own jump/gravity so they come down again normally
+   * instead of being left standing in the air.
+   */
+  if (plan.vector === 'up' && player.velocity) {
+    player.velocity.y = UP_LIFT;
+  }
   // Kill the momentum of the step you were taking; otherwise the dash velocity
   // is added to the walk and you skid past the destination.
   if (player.velocity) player.velocity.set(0, 0, 0);

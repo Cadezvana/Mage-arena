@@ -229,7 +229,7 @@ function stepMotes(points, dt, t) {
 export function buildField(archetype, { position, radius = 5, color = 0xffffff, life = 4, circle = null } = {}) {
   if (!archetype) return null;
   const form = archetype.form;
-  const forms = ['pool', 'pillar', 'rain', 'bloom', 'implode', 'orbit', 'wall', 'vortex', 'miasma', 'prism', 'nova'];
+  const forms = ['pool', 'pillar', 'rain', 'bloom', 'implode', 'orbit', 'wall', 'vortex', 'miasma', 'prism', 'nova', 'aura', 'cage', 'trench'];
   if (!forms.includes(form)) return null;
 
   const group = new THREE.Group();
@@ -239,10 +239,21 @@ export function buildField(archetype, { position, radius = 5, color = 0xffffff, 
 
   // Every field owns a circle on the ground, so its footprint is legible.
   const circleTier = circle || { rings: 2, runes: 24 };
-  const circleObj = groundCircle(radius2 * 0.98, color, {
+  /*
+   * An aura's circle is about a body, not about the spell's reach.
+   *
+   * The footprint marker is sized from the area of effect, which is right for a
+   * zone you place on the ground — but an armour spell is centred on the wearer,
+   * a metre from the camera, so a 5m ring around the mage becomes a pale wash
+   * filling the lower half of the screen. It also dims the whole frame, because
+   * the marker sits between the eye and the ground. A self form gets a small
+   * footprint, because what it is marking is a person.
+   */
+  const markerRadius = form === 'aura' ? 1.5 : radius2 * 0.98;
+  const circleObj = groundCircle(markerRadius, color, {
     runes: circleTier.runes || 24,
     spin: (circleTier.spin || 0.35) * 0.6,
-    opacity: 0.45,
+    opacity: form === 'aura' ? 0.28 : 0.45,
   });
   group.add(circleObj);
   parts.push(circleObj);
@@ -364,22 +375,145 @@ export function buildField(archetype, { position, radius = 5, color = 0xffffff, 
     // A funnel: stacked rings of decreasing radius, each turning faster.
     const funnel = new THREE.Group();
     const bank = [];
+    /*
+     * The funnel's height is its own, not a multiple of its footprint.
+     *
+     * Scaling the stack off the spell's radius meant a 7m blizzard grew a
+     * seventeen-metre tornado that started above the mage's head and climbed out
+     * of the top of the screen — the weather was floating in the sky instead of
+     * standing on the ground. A whirlwind is about three metres tall whatever
+     * area it covers; the radius still sets how wide its base is.
+     */
+    const funnelH = Math.min(3.2, 2.0 + radius2 * 0.18);
     for (let i = 0; i < 7; i++) {
       const k = i / 6;
       const r = radius2 * (0.95 - k * 0.7);
       const mat = glowMat(color, 0.4 - k * 0.03);
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(r, radius2 * 0.025, 6, 48), mat);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(r, Math.min(radius2 * 0.025, 0.06), 6, 48), mat);
       ring.rotation.x = Math.PI / 2;
-      ring.position.y = k * radius2 * 2.4;
+      ring.position.y = k * funnelH;
       funnel.add(ring);
       bank.push({ ring, spin: 0.6 + k * 2.6 });
     }
     group.add(funnel);
     parts.push(funnel);
-    const m = motes(30, radius2 * 0.7, radius2 * 2.4, color, 0.11);
+    const m = motes(30, radius2 * 0.7, funnelH, color, 0.11);
     group.add(m);
     parts.push(m);
     group.userData = { bank, m };
+  } else if (form === 'aura') {
+    /*
+     * A shell worn by the caster.
+     *
+     * Three rings at increasing height around the mage, plus a dome that grows
+     * out from the feet on the first frames. A defensive buff is otherwise
+     * invisible — the player casts it and nothing happens, so they cast it
+     * again. The dome is the "it is on you" signal and the rings are what keep
+     * it readable once the dome has settled.
+     */
+    const shell = new THREE.Mesh(
+      new THREE.SphereGeometry(1.15, 24, 16, 0, Math.PI * 2, 0, Math.PI / 2),
+      glowMat(color, 0.22),
+    );
+    shell.position.y = 0.02;
+    group.add(shell);
+    parts.push(shell);
+
+    const bands = new THREE.Group();
+    const bandBank = [];
+    for (let i = 0; i < 3; i++) {
+      // Bands sized to a body, not to the spell's area of effect: an armour
+      // spell is worn, so its rings are about the wearer.
+      const r = 1.0 + i * 0.09;
+      const mat = glowMat(color, 0.34 - i * 0.06);
+      const band = new THREE.Mesh(new THREE.TorusGeometry(r, 0.018, 6, 40), mat);
+      band.rotation.x = Math.PI / 2;
+      band.position.y = 0.3 + i * 0.5;
+      bands.add(band);
+      bandBank.push({ band, dir: i % 2 ? -1 : 1, rate: 0.5 + i * 0.3 });
+    }
+    group.add(bands);
+    parts.push(bands);
+    group.userData = { shell, bandBank };
+  } else if (form === 'cage') {
+    /*
+     * Bars around a place.
+     *
+     * Vertical struts on a circle, each with a small arc at the top so the cage
+     * has a lid rather than standing open like a fence. It has to read as
+     * *containing* something, which is the one thing a ring on the ground could
+     * never say.
+     */
+    const bars = new THREE.Group();
+    const count = 14;
+    /*
+     * Bars two body-lengths tall, not two *radii*.
+     *
+     * Sizing the cage off its radius made a 3m zone into a set of five-metre
+     * fenceposts that towered over the mage and read as scaffolding rather than a
+     * trap. A cage is about the height of the thing it holds: about 2.2m, and the
+     * ring of bars is sized so the whole thing still fits inside the zone.
+     */
+    const cageH = 2.2;
+    const cageR = Math.min(radius2 * 0.78, 2.4);
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2;
+      const bar = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.022, 0.022, cageH, 4),
+        glowMat(color, 0.34),
+      );
+      bar.position.set(Math.cos(a) * cageR, cageH / 2, Math.sin(a) * cageR);
+      bars.add(bar);
+    }
+    const lid = new THREE.Mesh(
+      new THREE.TorusGeometry(cageR, 0.026, 4, 40),
+      glowMat(color, 0.3),
+    );
+    lid.rotation.x = Math.PI / 2;
+    lid.position.y = cageH;
+    bars.add(lid);
+    group.add(bars);
+    parts.push(bars);
+    group.userData = { bars };
+  } else if (form === 'trench') {
+    /*
+     * A cut in the ground.
+     *
+     * A long dark channel down the aim line with the cut edges glowing and
+     * something rising out of it. Deliberately narrow and long rather than round:
+     * the shape is the claim the spell makes, and "a fissure" drawn as a disc
+     * would be a lie about its footprint.
+     */
+    /*
+     * The channel is contained by the zone, not a multiple of it.
+     *
+     * Sizing off the radius made a 3m zone into a thirteen-metre scar across the
+     * arena, which promised a footprint the damage rules do not honour. The
+     * length is capped so the drawn channel sits inside the area it damages.
+     */
+    const width = Math.max(1.0, Math.min(radius2 * 0.42, 2.0));
+    const len = Math.min(radius2 * 1.7, 7);
+    const bed = new THREE.Mesh(new THREE.PlaneGeometry(width, len), glowMat(color, 0.18));
+    bed.rotation.x = -Math.PI / 2;
+    bed.position.y = 0.03;
+    group.add(bed);
+    parts.push(bed);
+
+    const lips = new THREE.Group();
+    for (const side of [-1, 1]) {
+      const lip = new THREE.Mesh(new THREE.PlaneGeometry(width * 0.16, len), glowMat(color, 0.42));
+      lip.rotation.x = -Math.PI / 2;
+      lip.position.set(side * width * 0.5, 0.05, 0);
+      lips.add(lip);
+    }
+    group.add(lips);
+    parts.push(lips);
+
+    // Something moving in the dark: a few upward wisps along the channel.
+    const wisps = motes(18, width * 0.5, radius2 * 0.9, color, 0.12);
+    group.add(wisps);
+    parts.push(wisps);
+    group.userData = { bed, lips, wisps };
   } else if (form === 'miasma') {
     // A creeping fog: a low, slow-turning disc of layered haze.
     const haze = new THREE.Group();
@@ -519,6 +653,28 @@ export function buildField(archetype, { position, radius = 5, color = 0xffffff, 
       u.panes.children.forEach((pn, i) => {
         fade(pn.material, 0.22 + Math.sin(t * 2 + i) * 0.1);
       });
+    }
+    if (u.bandBank) {
+      // The worn bands counter-rotate; the dome holds steady so the silhouette
+      // does not wobble while the player is trying to read the fight.
+      for (const { band, dir, rate } of u.bandBank) {
+        band.rotation.z += dt * rate * dir;
+        fade(band.material);
+      }
+      if (u.shell) fade(u.shell.material, 0.75 + Math.sin(t * 2.4) * 0.25);
+    }
+    if (u.bars) {
+      // The cage pulses in one piece, so it reads as a single object tightening.
+      const pulse = 0.8 + Math.sin(t * 3.1) * 0.2;
+      u.bars.children.forEach((bar) => fade(bar.material, pulse));
+      u.bars.rotation.y += dt * 0.25;
+    }
+    if (u.bed) {
+      // The channel breathes: the lips brighten and dim along its length.
+      const breathe = 0.7 + Math.sin(t * 1.8) * 0.3;
+      fade(u.bed.material, breathe);
+      u.lips.children.forEach((lip) => fade(lip.material, breathe));
+      if (u.wisps) stepMotes(u.wisps, dt, t);
     }
     if (u.shell) {
       const k = Math.min(1, t / Math.max(0.3, life * 0.55));

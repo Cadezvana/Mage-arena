@@ -543,6 +543,7 @@ export function createHud() {
           </button>
           <span class="adv-name">${it.name}</span>
           <span class="adv-meta">${(it.tier || 'basic')}${it.linesNeeded ? ` · ${it.linesNeeded} line${it.linesNeeded > 1 ? 's' : ''}` : ''}</span>
+          ${it.why ? `<span class="adv-why">${it.why}</span>` : ''}
         </li>`,
       )
       .join('');

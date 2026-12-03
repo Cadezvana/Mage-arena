@@ -94,7 +94,8 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
      * measured size and the fit is computed from real numbers.
      */
     requestAnimationFrame(() => {
-      map.setFilter(filterFor(tier));
+      // Open on the middle: the hub and the first ring, close enough to read.
+      map.setFilter(filterFor(tier), { focus: 'centre' });
       paintMap();
     });
     const def = TIERS.find((t) => t.id === tier);
@@ -282,15 +283,14 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
          * six empty cores, scrolled far off screen.
          */
         /*
-         * Apply the filter first, then frame what survives it.
+         * Switching register re-centres.
          *
-         * The order used to be the other way round, framing the whole plane and
-         * then filtering — which on the register that only shows six cores left
-         * the camera fitted to two hundred invisible nodes and the register
-         * opened showing nothing but empty space. `setFilter` re-frames on the
-         * visible set itself, so one call does both and they cannot disagree.
+         * It is a new map to look at, not a new filter on the map you were
+         * studying, so it opens on its own middle rather than inheriting a zoom
+         * chosen for a different register — a scale that framed the six-core
+         * school wheel shows a single pair in the corner of the two-element one.
          */
-        map.setFilter(filterFor(tier));
+        map.setFilter(filterFor(tier), { focus: 'centre' });
         paintMap();
       });
     } else {

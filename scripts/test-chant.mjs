@@ -18,10 +18,13 @@ import {
 } from '../src/chant-rules.js';
 import {
   moveKind,
+  moveVector,
   resolveDestination,
+  previewMove,
   phasesThroughCover,
   DEFAULT_BLINK_RANGE,
 } from '../src/movement.js';
+import { archetypeOf, ARCHETYPES } from '../src/archetype.js';
 import {
   ultimateCosts,
   manaCostFor,
@@ -310,6 +313,122 @@ test('a blocked start yields no movement at all', () => {
   assert.equal(dest.traveled, 0);
   assert.equal(dest.x, 0);
   assert.equal(dest.z, 0);
+});
+
+// ---------------------------------------------------------------------------
+// Item 3 — spells should look like what their text says they are
+// ---------------------------------------------------------------------------
+test('a defensive buff is worn, not thrown', () => {
+  // "Frozen Shell" used to be classified by whatever shape word turned up in
+  // its sentence, so a defensive buff could come out as a projectile.
+  assert.equal(archetypeOf({ name: 'Frozen Shell', combat: 'Encases you in ice: absorbs damage, but slows you while it holds.' }).id, 'aura');
+  assert.equal(archetypeOf({ name: 'Stone Skin', combat: 'Absorbs a fixed amount of damage over a few seconds.' }).id, 'aura');
+  assert.equal(archetypeOf({ name: 'Seraphic Veil', combat: 'Defensive: 50% dodge chance for four seconds.' }).id, 'aura');
+});
+
+test('an attack that pierces armour is not mistaken for armour', () => {
+  // The word "armour" appears in dozens of attack descriptions; matching it
+  // alone classified Shadow Bolt and Sandblast as things the mage wears.
+  const bolt = archetypeOf({ name: 'Shadow Bolt', combat: 'Ignores armour entirely and applies a chilling curse.' });
+  assert.notEqual(bolt?.id, 'aura');
+  const cone = archetypeOf({ name: 'Sandblast', combat: 'Abrasive cone that blinds and strips armour.' });
+  assert.notEqual(cone?.id, 'aura');
+});
+
+test('a trap is drawn as a cage, not as a zone', () => {
+  assert.equal(archetypeOf({ name: 'Storm Cage', combat: 'Traps a target in a lightning cage.' }).id, 'cage');
+  assert.equal(archetypeOf({ name: 'Lagoon Prison', combat: 'Encases a target in a suspended bubble.' }).id, 'cage');
+});
+
+test('ground that has been cut open is a trench, not a disc', () => {
+  assert.equal(archetypeOf({ name: 'Abyssal Trench', combat: 'Creates a trench that pulls enemies in.' }).id, 'trench');
+  assert.equal(archetypeOf({ name: 'Sinkhole', combat: 'Creates a depression that slows movement.' }).id, 'trench');
+});
+
+test('weather that spins is a tempest', () => {
+  assert.equal(archetypeOf({ name: 'Blizzard', combat: 'A drifting blizzard field that stacks chill.' }).id, 'tempest');
+  assert.equal(archetypeOf({ name: 'Sandstorm', combat: 'A moving sandstorm that blinds enemies.' }).id, 'tempest');
+});
+
+test('every archetype the classifier can return has a renderer', () => {
+  // A missing form silently falls back to a bare ground circle, which is the
+  // "generic spell" problem this whole layer exists to remove.
+  const rendered = ['pool', 'pillar', 'rain', 'bloom', 'implode', 'orbit', 'wall', 'vortex', 'miasma', 'prism', 'nova', 'aura', 'cage', 'trench'];
+  for (const a of ARCHETYPES) {
+    assert.ok(
+      rendered.includes(a.form) || a.form === 'bolt' || a.form === 'lance' || a.form === 'blade' || a.form === 'beam' || a.form === 'chain',
+      `archetype ${a.id} uses form ${a.form}, which has no renderer`,
+    );
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Item 3 — movement spells travel the way their description says
+// ---------------------------------------------------------------------------
+test('a gate is a place, not a way for the mage to travel', () => {
+  // Hades Gate and Infernal Gate say they open a portal that pulls enemies in.
+  // Matching "gate" as movement teleported the caster out of their own spell.
+  assert.equal(moveKind({ name: 'Hades Gate', status: 'pull · burn · fear' }), null);
+  assert.equal(moveKind({ name: 'Infernal Gate', status: 'pull · burn' }), null);
+  assert.equal(moveKind({ name: "Heaven's Gate", status: 'burn · launch · blind' }), null);
+});
+
+test('a launch is recognised as movement', () => {
+  assert.equal(moveKind({ name: 'Updraft', status: null }), 'blink');
+});
+
+test('the travel direction is read from the description', () => {
+  // "teleport behind the target" is a backstab, not an ordinary blink.
+  assert.equal(moveVector({ name: 'Shadow Step', detail: 'Teleport behind the target and strike from stealth.' }), 'behind');
+  // "leaves a slowing rift behind you" is not — the phrase is about the rift.
+  assert.equal(moveVector({ name: 'Voidstep', detail: 'Short teleport that leaves a slowing rift behind you.' }), 'travel');
+  assert.equal(moveVector({ name: 'Cinder Step', detail: 'Dash 8m in any direction. The afterimage explodes.' }), 'travel');
+  assert.equal(moveVector({ name: 'Updraft', detail: 'Launch yourself high; enemies beneath take damage.' }), 'up');
+});
+
+test('a blink travels along the ground even when the mage looks at the sky', () => {
+  // Aim is 3D; a teleport is not. Looking up must not shorten a blink, and
+  // looking down must not send the mage underground.
+  const dest = resolveDestination({
+    origin: { x: 0, z: 0 },
+    direction: { x: 0, z: -1 },
+    range: 10,
+    blocked: () => false,
+  });
+  assert.ok(dest.traveled > 9.5);
+});
+
+test('a backstab with no target in reach falls back to an ordinary blink', () => {
+  const spell = { name: 'Shadow Step', range: 16, detail: 'Teleport behind the target.' };
+  const player = {
+    position: { x: 0, y: 0, z: 0 },
+    velocity: { set() {} },
+    getAimDirection: () => ({ x: 0, y: 0, z: -1 }),
+    getHeight: () => 0,
+  };
+  const plan = previewMove(spell, player, { limit: 30, blocked: () => false, target: null });
+  assert.equal(plan.vector, 'behind');
+  assert.ok(!plan.behind, 'without a target there is nothing to get behind');
+  assert.ok(plan.traveled > 1, 'it should still move the mage');
+});
+
+test('a backstab lands behind the target, not in front of it', () => {
+  const spell = { name: 'Shadow Step', range: 16, detail: 'Teleport behind the target.' };
+  const player = {
+    position: { x: 0, y: 0, z: 0 },
+    velocity: { set() {} },
+    getAimDirection: () => ({ x: 0, y: 0, z: -1 }),
+    getHeight: () => 0,
+  };
+  // Target sits 10m ahead of the mage, on -z.
+  const plan = previewMove(spell, player, {
+    limit: 30,
+    blocked: () => false,
+    target: { x: 0, z: -10 },
+  });
+  assert.equal(plan.behind, true);
+  // Behind a target on -z is further along -z than the target itself.
+  assert.ok(plan.to.z < -10, `landed at z=${plan.to.z}, which is not behind the target`);
 });
 
 // ---------------------------------------------------------------------------

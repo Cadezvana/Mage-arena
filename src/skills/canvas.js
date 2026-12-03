@@ -671,10 +671,70 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
    * `focusVisible` reframes to the visible nodes' bounding box; without it the
    * camera keeps its position and the tab switch only changes what is drawn.
    */
-  function setFilter(fn, { focusVisible = true } = {}) {
+  /**
+   * Set which nodes this map is showing.
+   *
+   * `focus` decides where the camera lands, and the two choices are genuinely
+   * different jobs:
+   *
+   *   'visible' — fit everything the filter keeps. Correct when the player asks
+   *               for it (the Fit button, a resize after they have been
+   *               exploring), because it honours where they were.
+   *   'centre'  — open on the hub and the first ring, close enough to read.
+   *               Correct on *entering* a register: fitting the whole visible set
+   *               there meant the map opened with a hundred circles and the
+   *               handful the player could actually afford were tiny.
+   *
+   * 'none' leaves the camera exactly where it is, which is what a filter change
+   * triggered by something the player did should do.
+   */
+  function setFilter(fn, { focus = 'visible' } = {}) {
     filter = typeof fn === 'function' ? fn : null;
     applyFilter();
-    if (focusVisible) frameVisible();
+    if (focus === 'centre') frameCentre();
+    else if (focus === 'visible') frameVisible();
+  }
+
+  /**
+   * Open on the middle of the map.
+   *
+   * The hub is the anchor and the six school cores sit on the first ring around
+   * it; this frames that ring plus the first circle of abilities hanging off it,
+   * so a player who has just opened the tree sees what they can spend on rather
+   * than the whole catalogue. Everything beyond is reached by zooming out or
+   * dragging, which is the gesture the map already supports.
+   *
+   * Derived from the actual core nodes rather than a stored radius, because the
+   * radius differs per register and a hard-coded one silently frames the wrong
+   * amount the moment a profile changes.
+   */
+  function frameCentre() {
+    const rect = viewportRect();
+    if (!rect.width || !rect.height) return;
+    let coreR = 0;
+    for (const n of world.nodes) {
+      if (n.kind !== 'core') continue;
+      coreR = Math.max(coreR, Math.hypot(n.x - world.cx, n.y - world.cy) + n.r);
+    }
+    if (!(coreR > 0)) {
+      // A world with no cores at all: fall back to fitting what is visible.
+      frameVisible();
+      return;
+    }
+    /*
+     * 2.1 core radii reaches the cores plus their own diameter again — enough to
+     * see the first ring of abilities without the second. The 1.18 is air, so the
+     * outermost circle in view is not clipped by the edge of the viewport.
+     */
+    const radius = coreR * 2.1;
+    fitScale = Math.min(rect.width, rect.height) / (radius * 2 * 1.18);
+    scale = clampScale(fitScale);
+    // Dead centre on the hub: the map has a middle and it should be in the middle.
+    tx = rect.width / 2 - world.cx * scale;
+    ty = rect.height / 2 - world.cy * scale;
+    hasFit = true;
+    refScale = scale;
+    applyTransform();
   }
 
   /** Fit the camera to whatever survives the filter, with a little air. */
@@ -747,6 +807,7 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
     root,
     viewport,
     frameElements,
+    frameCentre,
     /** Register a camera listener, used to keep the zoom readout honest. */
     onCamera: (fn) => {
       onCamera = fn;
