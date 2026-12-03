@@ -13,6 +13,9 @@
  *   - they exist, hidden, built once at construction;
  *   - `openVolley` makes them appear beside the hero circle, in its base
  *     colour — `setAnalysis` recolouring the hero drags them with it;
+ *   - a *rest* analysis that lands while the volley lives never washes the
+ *     palette out — the fireball stays red through the whole stream, and a
+ *     fresh chant always wins the palette back;
  *   - `volleyMuzzle(side)` is a real place in front of the camera, one sigil
  *     left and one right — where a bolt's origin is read from;
  *   - `volleyWindow(seconds)` streams for that long and folds away by itself;
@@ -172,6 +175,94 @@ test('recolouring the hero circle drags the sigils with it', () => {
     for (const hex of colors) {
       assert.equal(hex, 0xff3b00, `one hue, live — no layer left behind (got ${hex})`);
     }
+  }
+});
+
+test('the rest analysis at fire time never washes the volley colour out', () => {
+  // The exact game flow: the word opens the sigils, the chant names fire,
+  // the spell fires — and firing clears the composer, which lands in
+  // setAnalysis as an empty rest analysis in the same tick. The stream is
+  // still in the air, the hero circle is held alight, and the palette must
+  // not snap to the resting violet mid-flight.
+  const { api, sides } = rig();
+  api.openVolley();
+  api.setAnalysis({
+    element: 'fire', elementInfo: { id: 'fire' },
+    wordCount: 4, charge: 0.8, power: 2,
+  });
+  api.volleyWindow(3);
+  step(api, 30);
+  api.setAnalysis({
+    element: 'arcane', elementInfo: { id: 'arcane' },
+    wordCount: 0, charge: 0, power: 1,
+  });
+  step(api, 10);
+  for (const side of sides) {
+    const colors = [];
+    side.traverse((obj) => {
+      if (obj.material?.color) colors.push(obj.material.color.getHex());
+    });
+    assert.ok(colors.length > 0, 'the sigil has painted parts');
+    for (const hex of colors) {
+      assert.equal(hex, 0xff3b00, `still the fire base after the rest (got ${hex})`);
+    }
+  }
+});
+
+test('a fresh chant mid-volley wins the palette back', () => {
+  const { api, sides } = rig();
+  api.openVolley();
+  api.setAnalysis({
+    element: 'fire', elementInfo: { id: 'fire' },
+    wordCount: 4, charge: 0.8, power: 2,
+  });
+  api.volleyWindow(3);
+  step(api, 20);
+  // The player is already typing the next spell: words, an element — this
+  // always beats the hold, because the player has moved on.
+  api.setAnalysis({
+    element: 'water', elementInfo: { id: 'water' },
+    wordCount: 3, charge: 0.5, power: 1,
+  });
+  step(api, 10);
+  for (const side of sides) {
+    const colors = [];
+    side.traverse((obj) => {
+      if (obj.material?.color) colors.push(obj.material.color.getHex());
+    });
+    for (const hex of colors) {
+      assert.equal(hex, 0x0088ff, `the new chant recolours the sigils (got ${hex})`);
+    }
+  }
+});
+
+test('once the volley has folded, the rest analysis recolors again', () => {
+  const { api } = rig();
+  api.openVolley();
+  api.setAnalysis({
+    element: 'fire', elementInfo: { id: 'fire' },
+    wordCount: 4, charge: 0.8, power: 2,
+  });
+  api.volleyWindow(0.3);
+  step(api, 90); // the window, the hold and the fold all expire
+  api.setAnalysis({
+    element: 'arcane', elementInfo: { id: 'arcane' },
+    wordCount: 0, charge: 0, power: 1,
+  });
+  step(api, 10);
+  // The gate is lifted: a new volley opens in the resting colour, because
+  // the cosmetic resting base is back in charge.
+  api.openVolley();
+  step(api, 40);
+  const side = api.group.children.find(
+    (c) => c.isGroup && Math.abs(Math.abs(c.position.x) - CONSECUTIVE_SIGIL_X) < 1e-9,
+  );
+  const colors = [];
+  side.traverse((obj) => {
+    if (obj.material?.color) colors.push(obj.material.color.getHex());
+  });
+  for (const hex of colors) {
+    assert.equal(hex, 0x9a7cff, `back to the resting base (got ${hex})`);
   }
 });
 

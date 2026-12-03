@@ -816,9 +816,30 @@ export function createMagicCircle(camera) {
       sizeRank >= 6 ? 1.42 : sizeRank === 5 ? 1.32 : sizeRank === 4 ? 1.24 : sizeRank === 3 ? 1.1 : 1;
     const el = analysis.element || 'arcane';
     const palette = CIRCLE_COLORS[el] || CIRCLE_COLORS.arcane;
-    // Only the arcane resting state takes the cosmetic colour.
-    circleColor.set(el === 'arcane' ? arcaneBase : palette.base);
-    circleAccent.set(palette.accent);
+    /*
+     * The volley owns the palette while it lives.
+     *
+     * Firing a chant clears the composer, and that clear lands here as an
+     * empty rest analysis — arcane, no words — in the same tick the spell
+     * leaves the wand. With no volley that is exactly right: the circle rests
+     * at its cosmetic colour. But a consecutive volley is still in the air
+     * through that rest state — the hero circle is held alight for the length
+     * of the window, and the sigils stand at its sides wearing this very
+     * palette — and an empty analysis must not strip the colour off magic
+     * that is still flying. A fireball that fires red and washes to violet
+     * mid-stream reads as a bug, because it is one.
+     *
+     * So: a *rest* analysis (no words) that lands while the volley lives
+     * leaves the palette alone. A real new chant — words, an element — always
+     * wins, because the player has moved on to the next spell and the hold
+     * lifts the moment a chant owns the circle again.
+     */
+    const volleyLives = volleyOpen || volleyHoldT > 0 || volleyFade > 0.001;
+    if (!(!analysis.wordCount && volleyLives)) {
+      // Only the arcane resting state takes the cosmetic colour.
+      circleColor.set(el === 'arcane' ? arcaneBase : palette.base);
+      circleAccent.set(palette.accent);
+    }
     analysisState.active = !!analysis.wordCount;
     analysisState.element = analysis.element;
     analysisState.power = analysis.power;
