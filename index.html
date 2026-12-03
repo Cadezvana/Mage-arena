@@ -3,48 +3,778 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Mage Arena</title>
+    <title>Mage Arena — Chant. Circle. Cast.</title>
+    <meta
+      name="description"
+      content="A first-person spellcasting game. Press Shift and chant your spell, then left-click to cast."
+    />
+    <!-- Fonts are bundled from npm, not fetched from a CDN: the game must look
+         the same offline, and a failed font request silently degrades the whole
+         interface to generic serifs. -->
+    <link rel="stylesheet" href="/src/fonts.css" />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
-    <div id="app"></div>
+    <div id="app">
+      <canvas id="game"></canvas>
 
-    <div id="crosshair"></div>
+      <div id="ui">
+        <div class="vignette"></div>
 
-    <div id="help">
-      <h1>Mage Arena</h1>
-      <ul>
-        <li><b>Click</b> to look around (WASD to move)</li>
-        <li><b>Shift</b> to open your chant</li>
-        <li><b>Enter</b> new line · <b>Esc</b> cancel</li>
-        <li>Type <i>"I cast fireball"</i> to cast (also <i>water</i>, <i>air</i>, <i>earth</i>)</li>
-        <li><b>Left click</b> to fire the held spell</li>
-      </ul>
-    </div>
+        <div id="vitals">
+          <div class="vit-row vit-health">
+            <span class="vit-icon">❤</span>
+            <div class="vit-body">
+              <div class="vit-head">
+                <span class="vit-name">Health</span>
+                <span class="vit-val" id="health-text">100 / 100</span>
+              </div>
+              <div class="vit-track"><div class="vit-fill" id="health-fill"></div></div>
+            </div>
+          </div>
+          <div class="vit-row vit-mana">
+            <span class="vit-icon">✦</span>
+            <div class="vit-body">
+              <div class="vit-head">
+                <span class="vit-name">Mana</span>
+                <span class="vit-val" id="mana-text">100 / 100</span>
+              </div>
+              <div class="vit-track"><div class="vit-fill" id="mana-fill"></div></div>
+              <!-- An ultimate stops regeneration; without this the bar simply
+                   looks stuck, which reads as a bug rather than a rule. -->
+              <span class="vit-lockout" id="mana-lockout" hidden>sealed · 0.0s</span>
+            </div>
+          </div>
+        </div>
 
-    <div id="status">
-      <div id="held"></div>
-      <div id="score"></div>
-    </div>
+        <!--
+          Status effects and self-buffs.
 
-    <div id="msg"></div>
+          Two rows rather than one because they read differently: a debuff is a
+          warning that fades, a buff is a countdown you are spending. Both show
+          the remaining fraction as a bar, because "how long have I got" is the
+          only question a timer can answer.
+        -->
+        <div id="effect-strip" aria-hidden="true" aria-label="Active effects">
+          <div id="effect-debuffs" class="fx-row"></div>
+          <div id="effect-buffs" class="fx-row"></div>
+        </div>
 
-    <div id="start">Click to play</div>
+        <!-- ============================== HUD ============================== -->
+        <!--
+          The duel strip: the other mage's health, the round clock and the
+          current round-trip time. Hidden unless a duel is actually running, so
+          a training session is untouched by any of it.
+        -->
+        <div id="duel-hud" aria-live="polite">
+          <span class="dh-vs">duel</span>
+          <span class="dh-name" id="dh-name">—</span>
+          <span class="dh-bar"><i id="dh-bar"></i></span>
+          <span class="dh-clock" id="dh-clock">3:00</span>
+          <span class="dh-ping" id="dh-ping"></span>
+        </div>
 
-    <div id="chant-panel" hidden>
-      <div class="title">Chant</div>
-      <textarea
-        id="chant"
-        rows="5"
-        spellcheck="false"
-        autocomplete="off"
-        placeholder='Chant your spell, e.g. "Ember bright and flame so high / the dragon wakes, I cast fireball"'
-      ></textarea>
-      <div id="preview"></div>
-      <div class="hint">
-        Enter: new line · Auto-casts when you finish "cast fireball / water / air / earth" ·
-        Ctrl+Enter: cast now · Esc: cancel
+        <div id="hud">
+          <div id="crosshair">
+            <span class="ch-dot"></span>
+            <span class="ch-ring"></span>
+          </div>
+
+          <!--
+            The cast bar. A spell above basic takes time to build, and this is
+            the only thing that says so while it happens: without it, "the spell
+            did not fire" and "the spell is still gathering" look identical.
+          -->
+          <div id="cast-progress" aria-live="polite">
+            <span class="cast-track"><span class="cast-fill"></span></span>
+            <span class="cast-label">Gathering…</span>
+          </div>
+
+          <div id="top-left" class="panel-glass">
+            <div class="brand">MAGE ARENA</div>
+            <div class="sub">Chant · Circle · Cast</div>
+          </div>
+
+          <div id="held-chip">
+            <span class="chip-glyph" id="chip-glyph">✧</span>
+            <div class="chip-body">
+              <div class="chip-title" id="chip-title">No spell held</div>
+              <div class="chip-meta" id="chip-meta">Hold Shift to chant</div>
+            </div>
+            <span class="chip-power" id="chip-power">—</span>
+          </div>
+
+          <!--
+            The spell belt: the last three chants you bound, kept as cards.
+            Filling happens automatically when a chant resolves, so a good chant
+            is never lost by letting go of Shift or by firing it.
+          -->
+          <!--
+            Belt and hint bar share one column so they can never overlap: the
+            cards sit directly above the key hints at every window size.
+          -->
+          <div id="bottom-stack">
+            <!--
+              The starting kit, shown as a reminder of what can be spoken rather
+              than as buttons. There are no hotkeys for these — each one is cast
+              by naming it in a chant. The cards still carry the spell names,
+              because reading the words is how you learn them. Guard is the one
+              exception and keeps its F key, so it is the only card with a key.
+            -->
+            <!--
+              The starting kit used to sit here as a row of six cards.
+
+              It is gone deliberately: a strip of named spells on screen turns a
+              game about *naming* things into one about reading a menu, and it
+              made the composer's suggestions feel redundant. The five basics are
+              still castable exactly as before — by saying them (see
+              `basicForChant` in src/basics.js) — and the composer now offers
+              them while you type. Nothing about them was on the bar that the
+              chant path needs.
+
+              Guard keeps its own readout, because it is the one control that is
+              *held* rather than spoken. See #guard-chip.
+            -->
+
+            <div id="spell-belt" aria-label="Spell slots">
+              <div class="slot" data-slot="0">
+                <span class="slot-key">1</span>
+                <span class="slot-glyph">✧</span>
+                <span class="slot-body">
+                  <span class="slot-name">Empty</span>
+                  <span class="slot-meta">—</span>
+                </span>
+              </div>
+              <div class="slot" data-slot="1">
+                <span class="slot-key">2</span>
+                <span class="slot-glyph">✧</span>
+                <span class="slot-body">
+                  <span class="slot-name">Empty</span>
+                  <span class="slot-meta">—</span>
+                </span>
+              </div>
+              <div class="slot" data-slot="2">
+                <span class="slot-key">3</span>
+                <span class="slot-glyph">✧</span>
+                <span class="slot-body">
+                  <span class="slot-name">Empty</span>
+                  <span class="slot-meta">—</span>
+                </span>
+              </div>
+            </div>
+
+          </div>
+
+          <!-- Progression at a glance: unspent points and the path you are on. -->
+          <div id="path-chip" title="Open the skill tree from the pause menu">
+            <span class="pc-glyph">✷</span>
+            <span class="pc-body">
+              <span class="pc-points" id="pc-points">6</span>
+              <span class="pc-label">skill points</span>
+            </span>
+            <span class="pc-build" id="pc-build">Seeker</span>
+          </div>
+
+          <!-- Live guard readout: only present while F is held. -->
+          <div id="guard-chip">
+            <span class="gc-glyph">⬡</span>
+            <span class="gc-body">
+              <span class="gc-label">Guard</span>
+              <span class="gc-value">−50% damage</span>
+            </span>
+          </div>
+
+          <div id="fps">60</div>
+        </div>
+
+        <!-- ========================= CHANT COMPOSER ======================== -->
+        <!-- Deliberately minimal: a thin rule, a caret and your words. The
+             analysis (elements, rhyme, power) is surfaced through the sigil and
+             the hairline meter underneath, never as a wall of bars. -->
+        <div id="chant-overlay">
+          <div class="chant-shell">
+            <div class="chant-rail">
+              <span class="chant-glyph" id="sigil">✧</span>
+              <span class="chant-hint" id="chant-status">Name a spell — release Shift to bind, click to cast</span>
+              <span id="rhyme-flash" class="rhyme-chip">rhyme</span>
+            </div>
+
+            <div class="chant-compose">
+              <div id="chant-mirror" class="chant-mirror" aria-hidden="true">
+                <span class="w w-stop"></span>
+              </div>
+              <textarea
+                id="chant-input"
+                spellcheck="false"
+                autocomplete="off"
+                autocapitalize="off"
+                rows="2"
+                placeholder="I call the ancient flame… or simply: fireball"
+              ></textarea>
+            </div>
+
+            <div class="chant-meter"><span id="meter-fill"></span></div>
+
+            <div id="breakdown" class="chant-breakdown"></div>
+          </div>
+
+          <!--
+            While you chant, the arena suggests three spells you already own.
+            The column reads what you have typed so far and what you are good at,
+            so it teaches the vocabulary rather than listing everything.
+          -->
+          <aside id="chant-advice" aria-label="Spell suggestions" aria-live="polite">
+            <p class="advice-head">Cast instead</p>
+            <ul id="advice-list" class="advice-list"></ul>
+          </aside>
+        </div>
+
+        <!--
+          The training ledger: what your own spells actually did. Shown only in
+          the training yard, because in a real match reading your own numbers is
+          the last thing you have time for.
+        -->
+        <aside id="training-panel" aria-hidden="true" aria-label="Training readout">
+          <header class="tr-head">
+            <span class="tr-title">Training yard</span>
+            <span id="training-verdict" class="tr-verdict">Cast something to begin.</span>
+          </header>
+          <ul id="training-ledger" class="tr-list">
+            <li class="tr-empty">Nothing landed yet — chant and cast at a dummy.</li>
+          </ul>
+          <footer class="tr-foot">
+            <span>Total <b id="training-total">0</b></span>
+            <span>Best cast <b id="training-best">0</b></span>
+          </footer>
+        </aside>
+
+        <!-- ======================= NOTIFICATIONS ===========================
+          One thin column, bottom-right, above the guard chip.
+
+          The old stack lived at top-centre and grew downward, which is the one
+          part of the screen a player is always looking through: every cooldown,
+          every mastery level, every "node bound" landed across the crosshair
+          and the thing it was describing. It also grew without limit — ten
+          spell casts in a row filled a third of the screen.
+
+          These are deliberately not toasts. A toast is a sentence; what the game
+          actually has to say is two or three short facts with a number in them
+          (what, and how long). So each line is a compact row: a glyph in the
+          spell's colour, a short title, at most one detail, and a hairline that
+          drains as its own duration runs out. Old lines expire quickly, repeats
+          of the same subject *replace* their predecessor instead of stacking,
+          and the whole column is capped at four.
+        -->
+        <div id="toasts" aria-live="polite"></div>
+
+        <!--
+          Public chat. Opens with "/" and sits bottom-left, where a chat log
+          belongs: out of the way of the crosshair and the spell belt, but in the
+          place your eye already goes when you are not aiming.
+        -->
+        <aside id="chat-panel" aria-hidden="true" aria-label="Chat">
+          <ul id="chat-log"></ul>
+          <div id="chat-compose" class="hidden">
+            <span class="chat-prompt">/</span>
+            <input
+              id="chat-input"
+              type="text"
+              maxlength="200"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="say something, or /help"
+              aria-label="Chat message"
+            />
+          </div>
+          <p id="chat-hint" class="chat-hint">press / to talk</p>
+        </aside>
+        <div id="damage-layer"></div>
+
+
+        <div id="lock-hint">
+          <span class="lock-icon">⛶</span>
+          <span class="lock-text">Click to look around</span>
+        </div>
       </div>
+
+      <!--
+        The overlay screens are siblings of #ui, not children of it. #ui is a
+        pointer-events:none layer so the HUD never eats a click meant for the
+        world, and that value is inherited and cannot be undone by a descendant —
+        nesting the menus inside it made them inert to the mouse. Out here they
+        sit above the canvas and take the pointer normally.
+      -->
+              <!-- =========================== START SCREEN ======================== -->
+              <div id="start-screen" class="overlay-screen">
+                <div class="title-page">
+                  <!-- Left: the wordmark and the way in. -->
+                  <div class="tp-main">
+                    <p class="tp-eyebrow">A game of spoken magic</p>
+                    <h1 class="tp-title">Mage<span>Arena</span></h1>
+                    <p class="tp-lede">
+                      Your words are your weapon. Hold <b>Shift</b> and name a spell. Let go
+                      and it is bound to your belt and put straight into your hand, ready to
+                      fire on the next click. Name nothing real and the words are lost.
+                    </p>
+
+                    <!--
+                      The account gate. Saves are per-profile and bound to this
+                      device, so the name has to be given before anything is
+                      loaded or written — otherwise the first save lands in a
+                      shared key and every later profile inherits it.
+                    -->
+                    <div id="account-gate" class="account-gate">
+                      <label class="acct-label" for="account-name">Who is playing?</label>
+                      <div class="acct-row">
+                        <input
+                          id="account-name"
+                          class="acct-input"
+                          type="text"
+                          maxlength="24"
+                          autocomplete="off"
+                          spellcheck="false"
+                          placeholder="your name"
+                          aria-label="Account name"
+                        />
+                        <button id="account-go" class="acct-button">Continue</button>
+                      </div>
+                      <p id="account-note" class="acct-note">
+                        Your progress is saved on this device under your name.
+                      </p>
+                    </div>
+
+                    <p id="account-current" class="acct-current hidden"></p>
+
+                    <!--
+                      Reset account.
+
+                      Hidden until a profile is active, because there is nothing
+                      to reset before then. It deletes the profile and every save
+                      under it, so it asks first — a destructive button that
+                      cannot be undone should never be one stray click away.
+                    -->
+                    <div id="account-reset-row" class="acct-reset-row hidden">
+                      <button id="account-reset" class="link-button acct-reset">
+                        Reset account
+                      </button>
+                      <p id="account-reset-note" class="acct-note"></p>
+                    </div>
+
+                    <!--
+                      The owner code.
+
+                      A separate line from the name on purpose: the name is who
+                      you are and is saved, this is a key you type to unlock
+                      commands on the profile you already have. Typing it here
+                      grants /kick, /ban and the full cosmetic and spell set on
+                      the current account without renaming anyone.
+                    -->
+                    <div id="owner-gate" class="owner-gate">
+                      <label class="acct-label" for="owner-code">Owner code</label>
+                      <div class="acct-row">
+                        <input
+                          id="owner-code"
+                          class="acct-input"
+                          type="password"
+                          maxlength="32"
+                          autocomplete="off"
+                          spellcheck="false"
+                          placeholder="optional"
+                          aria-label="Owner code"
+                        />
+                        <button id="owner-go" class="acct-button">Unlock</button>
+                      </div>
+                      <p id="owner-note" class="acct-note">
+                        Only the arena owner needs this.
+                      </p>
+                    </div>
+
+                    <div class="tp-actions">
+                      <button id="start-button" class="cast-button">ENTER THE ARENA</button>
+                      <button id="train-button" class="quiet-button">Training Yard</button>
+                      <button id="open-tree-button" class="quiet-button">Skill Tree</button>
+                      <button id="open-cosmetics-button" class="quiet-button" data-cosmetics-open>Cosmetics</button>
+                    </div>
+
+                    <dl class="tp-keys">
+                      <div><dt>Shift</dt><dd>chant</dd></div>
+                      <div><dt>Enter</dt><dd>new line</dd></div>
+                      <div><dt>LMB</dt><dd>cast</dd></div>
+                      <div><dt>WASD</dt><dd>move</dd></div>
+                      <div><dt>Esc</dt><dd>pause</dd></div>
+                    </dl>
+                  </div>
+
+                  <!-- Right: settings, always visible, no modal needed. -->
+                  <aside class="tp-settings" aria-label="Settings">
+                    <h2>Settings</h2>
+
+                    <div class="setting">
+                      <label for="set-sensitivity">
+                        Mouse sensitivity
+                        <output id="out-sensitivity">2.1</output>
+                      </label>
+                      <input id="set-sensitivity" type="range" min="4" max="80" step="1" value="21" />
+                    </div>
+
+                    <div class="setting">
+                      <label for="set-volume">
+                        Volume
+                        <output id="out-volume">50%</output>
+                      </label>
+                      <input id="set-volume" type="range" min="0" max="100" step="1" value="50" />
+                    </div>
+
+                    <div class="setting">
+                      <span class="setting-label">Graphics</span>
+                      <div class="segmented" id="set-quality" role="radiogroup" aria-label="Graphics">
+                        <button type="button" data-q="high" role="radio">High</button>
+                        <button type="button" data-q="balanced" role="radio">Balanced</button>
+                        <button type="button" data-q="performance" role="radio">Fast</button>
+                      </div>
+                      <p class="setting-note" id="quality-note">Full detail</p>
+                    </div>
+
+                    <div class="setting setting-row">
+                      <span class="setting-label">Invert look</span>
+                      <button type="button" id="set-invert" class="toggle" role="switch" aria-checked="false">
+                        <span class="toggle-knob"></span>
+                      </button>
+                    </div>
+
+                    <button type="button" id="set-reset" class="link-button">Restore defaults</button>
+
+                    <p class="tp-foot">Progress saves automatically · <b>Esc</b> to pause</p>
+                  </aside>
+                </div>
+              </div>
+
+              <!-- ============================ PAUSE MENU ========================= -->
+              <div id="menu-screen" class="overlay-screen hidden">
+                <div class="screen-card small">
+                  <h1>PAUSED</h1>
+                  <div class="stats-row">
+                    <div><span id="casts-count">0</span><small>spells cast</small></div>
+                    <div><span id="best-cast">0.00×</span><small>strongest chant</small></div>
+                  </div>
+                  <div class="pause-actions">
+                    <button id="resume-button" class="cast-button">RETURN TO THE ARENA</button>
+                    <button id="pause-tree-button" class="quiet-button">Skill Tree · <b id="pause-points">0</b> pts · Lv <b id="pause-level">1</b></button>
+                    <button id="pause-cosmetics-button" class="quiet-button" data-cosmetics-open>Cosmetics</button>
+                    <button id="pause-settings-button" class="quiet-button" data-settings-open>Settings</button>
+                    <button id="pause-duel-button" class="quiet-button" data-duel-open>Multiplayer · duel</button>
+                  </div>
+                </div>
+              </div>
+
+
+              <!-- ============================= SUMMON =========================== -->
+              <!--
+                The reveal. A rift, a column of light, a rarity, a card. Every
+                beat is a class on this one overlay, so the sequence can be
+                skipped at any point without leaving a half-drawn state behind.
+              -->
+              <div id="summon-overlay" aria-hidden="true" data-rarity="common">
+                <div class="summon-sky"></div>
+                <div class="summon-sky summon-sky-far"></div>
+
+                <!-- The gathering: fragments pulled from the dark into the hand. -->
+                <div class="summon-gather">
+                  <div class="summon-motes"></div>
+                  <div class="summon-motes summon-motes-b"></div>
+                </div>
+
+                <div class="summon-rift">
+                  <div class="summon-rift-core"></div>
+                  <div class="summon-rift-ring summon-rift-ring-a"></div>
+                  <div class="summon-rift-ring summon-rift-ring-b"></div>
+                  <div class="summon-rift-ring summon-rift-ring-c"></div>
+                  <div class="summon-rift-crack summon-rift-crack-a"></div>
+                  <div class="summon-rift-crack summon-rift-crack-b"></div>
+                </div>
+
+                <div class="summon-column"></div>
+                <div class="summon-burst"></div>
+                <div class="summon-rings">
+                  <span></span><span></span><span></span>
+                </div>
+
+                <div class="summon-stage">
+                  <p class="sum-slot"></p>
+                  <p class="sum-stars"></p>
+                  <h2 class="sum-name"></h2>
+                  <p class="sum-rarity"></p>
+                  <p class="sum-dup"></p>
+                </div>
+
+                <div class="summon-flash"></div>
+                <div class="summon-vignette"></div>
+                <button type="button" class="summon-skip">Click to skip</button>
+              </div>
+
+              <!-- ============================ COSMETICS ========================= -->
+              <!--
+                A drawer rather than a screen: it slides in over whatever menu is
+                already open, so picking a robe never costs you the pause menu. It
+                is a sibling of the overlay screens for the same reason they are
+                siblings of #ui — nothing inside a pointer-events:none layer can
+                get the mouse back.
+              -->
+              <!-- ============================ SETTINGS ========================== -->
+              <!--
+                A drawer in the same idiom as the wardrobe: it slides over
+                whatever menu is open rather than replacing it, so changing the
+                volume mid-arena never costs you the pause menu. It exists
+                because the settings used to live only in the title page's right
+                column, which meant a player who was already in the arena had to
+                quit to change their mouse sensitivity.
+              -->
+              <div id="settings-panel" aria-hidden="true" aria-label="Settings">
+                <div class="set-shell">
+                  <header class="cos-top">
+                    <div>
+                      <p class="cos-eyebrow">Options</p>
+                      <h2>Settings</h2>
+                    </div>
+                    <button type="button" id="settings-close" class="cos-close" aria-label="Close settings">×</button>
+                  </header>
+
+                  <div class="set-body">
+                    <section class="set-group">
+                      <h3>Look and feel</h3>
+
+                      <div class="setting">
+                        <label for="m-set-sensitivity">
+                          Mouse sensitivity
+                          <output id="m-out-sensitivity">2.1</output>
+                        </label>
+                        <input id="m-set-sensitivity" type="range" min="4" max="80" step="1" value="21" />
+                        <p class="setting-note">How far the view turns per pixel of mouse movement.</p>
+                      </div>
+
+                      <div class="setting setting-row">
+                        <span class="setting-label">Invert vertical look</span>
+                        <button type="button" id="m-set-invert" class="toggle" role="switch" aria-checked="false">
+                          <span class="toggle-knob"></span>
+                        </button>
+                      </div>
+                    </section>
+
+                    <section class="set-group">
+                      <h3>Sound</h3>
+                      <div class="setting">
+                        <label for="m-set-volume">
+                          Master volume
+                          <output id="m-out-volume">50%</output>
+                        </label>
+                        <input id="m-set-volume" type="range" min="0" max="100" step="1" value="50" />
+                        <p class="setting-note">Silences everything, including the chant; 0% is a mute, not a pause.</p>
+                      </div>
+                    </section>
+
+                    <section class="set-group">
+                      <h3>Graphics</h3>
+                      <div class="setting">
+                        <span class="setting-label">Quality</span>
+                        <div class="segmented" id="m-set-quality" role="radiogroup" aria-label="Graphics quality">
+                          <button type="button" data-q="high" role="radio">High</button>
+                          <button type="button" data-q="balanced" role="radio">Balanced</button>
+                          <button type="button" data-q="performance" role="radio">Fast</button>
+                        </div>
+                        <p class="setting-note" id="m-quality-note">Full detail</p>
+                      </div>
+                    </section>
+
+                    <section class="set-group">
+                      <h3>Progress</h3>
+                      <p class="setting-note">
+                        Your level, skill points and bound nodes save automatically after every
+                        change. Cosmetics and settings are stored on this device.
+                      </p>
+                      <button type="button" id="m-set-reset" class="link-button">Restore defaults</button>
+                    </section>
+                  </div>
+
+                  <footer class="set-foot">
+                    <span><b>Esc</b> closes this panel</span>
+                  </footer>
+                </div>
+              </div>
+
+              <!-- ========================= multipayer_placeholder ============ -->
+              <!--
+                The duel lobby.
+
+                A duel needs two things from this screen and nothing else: a code
+                to read out, and a button that says everyone is ready. Everything
+                here is driven by the room server's own messages, so what this
+                shows is the server's view, not a local guess.
+              -->
+              <div id="duel-panel" aria-hidden="true" aria-label="Multiplayer duel">
+                <div class="set-shell duel-shell">
+                  <header class="cos-top">
+                    <div>
+                      <p class="cos-eyebrow">Two mages</p>
+                      <h2>Duel</h2>
+                    </div>
+                    <button type="button" id="duel-close" class="cos-close" aria-label="Close duel">×</button>
+                  </header>
+
+                  <div class="set-body">
+                    <section class="set-group">
+                      <h3>Your name</h3>
+                      <label class="duel-field">
+                        <span>Seen by the other mage</span>
+                        <input id="duel-name" type="text" maxlength="24" autocomplete="off" spellcheck="false" placeholder="Mage" />
+                      </label>
+                    </section>
+
+                    <section class="set-group" id="duel-connect-group">
+                      <h3>The arena</h3>
+                      <p class="setting-note" id="duel-status">Not connected.</p>
+                      <div class="duel-row">
+                        <button type="button" id="duel-host" class="cast-button">Enter the arena</button>
+                        <button type="button" id="duel-refresh" class="quiet-button">Reconnect</button>
+                      </div>
+                      <p class="setting-note">
+                        There is one arena and it is always open. Pressing
+                        <b>Enter the arena</b> on the title screen puts you in it —
+                        everyone connected to this server shares it.
+                      </p>
+                    </section>
+
+                    <!-- Kept hidden: the code box and Join button are gone, but the
+                         elements the duel UI reads must still exist. -->
+                    <section class="set-group" id="duel-join-group" hidden>
+                      <input id="duel-code" type="text" maxlength="5" value="ARENA" class="duel-code" />
+                      <button type="button" id="duel-join" class="cast-button">Join</button>
+                    </section>
+
+                    <section class="set-group" id="duel-room-group" hidden>
+                      <h3>Room <b id="duel-room-code">—</b></h3>
+                      <ul class="duel-members" id="duel-members"></ul>
+                      <p class="setting-note" id="duel-hint">Waiting for a second mage.</p>
+                      <button type="button" id="duel-ready" class="cast-button" disabled>Ready</button>
+                      <button type="button" id="duel-leave" class="quiet-button">Leave</button>
+                    </section>
+
+                    <section class="set-group" id="duel-error-group" hidden>
+                      <h3>Connection</h3>
+                      <p class="setting-note duel-error" id="duel-error"></p>
+                    </section>
+                  </div>
+                </div>
+              </div>
+
+              <div id="cosmetics-panel" aria-hidden="true" aria-label="Cosmetics">
+                <div class="cos-shell">
+                  <header class="cos-top">
+                    <div>
+                      <p class="cos-eyebrow">Wardrobe</p>
+                      <h2>Cosmetics</h2>
+                    </div>
+                    <div class="cos-purse" title="Earned by gaining levels">
+                      <span class="cos-purse-glyph">✧</span>
+                      <span class="cos-purse-count" id="fragments-count">0</span>
+                      <span class="cos-purse-label">Astral Fragments</span>
+                    </div>
+                    <button type="button" id="cosmetics-close" class="cos-close" aria-label="Close cosmetics">×</button>
+                  </header>
+
+                  <!-- Three tabs: the gamble, what it has won, and the mage wearing it. -->
+                  <div class="cos-tabs" role="tablist" aria-label="Wardrobe sections">
+                    <button type="button" class="cos-tab active" data-cos-tab="summon" role="tab" aria-selected="true">Summon</button>
+                    <button type="button" class="cos-tab" data-cos-tab="inventory" role="tab" aria-selected="false">Inventory</button>
+                    <button type="button" class="cos-tab" data-cos-tab="character" role="tab" aria-selected="false">Character</button>
+                  </div>
+
+                  <div id="cosmetics-body" class="cos-body"></div>
+
+                  <footer class="cos-foot">
+                    <p>Cosmetics change how you look and <b>nothing else</b>. No damage, mana, health or cooldown is affected, ever.</p>
+                    <button type="button" id="cosmetics-reset" class="link-button">Reset wardrobe</button>
+                  </footer>
+                </div>
+              </div>
+
+              <!-- ============================ SKILL TREE ========================= -->
+              <div id="skill-screen" class="overlay-screen hidden" aria-hidden="true">
+                <div class="tree-shell">
+                  <header class="tree-head">
+                    <div class="th-left">
+                      <p class="th-eyebrow">Elemental Magic</p>
+                      <h1>The Tree</h1>
+                    </div>
+
+                    <div class="th-stats">
+                      <div class="th-stat">
+                        <span class="th-num" id="tree-points">0</span>
+                        <span class="th-label">skill points</span>
+                      </div>
+                      <div class="th-stat">
+                        <span class="th-num" id="tree-bound">0<span class="th-of">/250</span></span>
+                        <span class="th-label">nodes bound</span>
+                      </div>
+                      <div class="th-stat th-level">
+                        <span class="th-num">Level <b id="tree-level">1</b></span>
+                        <span class="th-label"><span id="tree-xp-into">0</span> / <span id="tree-xp-need">90</span> xp</span>
+                        <span class="th-meter" aria-hidden="true"><i id="tree-xp-bar"></i></span>
+                      </div>
+                    </div>
+
+                    <div class="th-actions">
+                      <button id="tree-close" class="icon-button" aria-label="Close skill tree">✕</button>
+                    </div>
+                  </header>
+
+                  <!--
+                    The three complexities. Each tab shows only its own register:
+                    single-element paths, then every two-school pairing, then
+                    every three-school combination.
+                  -->
+                  <nav class="tier-tabs" role="tablist" aria-label="Spell complexity">
+                    <button type="button" class="tier-tab" role="tab" data-tier="1" aria-selected="true">
+                      <span class="tier-numeral">I</span>
+                      <span class="tier-name">Single Element</span>
+                      <span class="tier-detail">6 schools</span>
+                    </button>
+                    <button type="button" class="tier-tab" role="tab" data-tier="2" aria-selected="false">
+                      <span class="tier-numeral">II</span>
+                      <span class="tier-name">Two Elements</span>
+                      <span class="tier-detail">all 15 pairings</span>
+                    </button>
+                    <button type="button" class="tier-tab" role="tab" data-tier="3" aria-selected="false">
+                      <span class="tier-numeral">III</span>
+                      <span class="tier-name">Three Elements</span>
+                      <span class="tier-detail">20 combinations</span>
+                    </button>
+                  </nav>
+
+                  <nav class="tree-tabs map-toolbar" aria-label="Skill tree view">
+                    <div class="tabs-row">
+                      <div class="map-legend" id="map-legend"></div>
+                      <div class="map-actions">
+                        <button type="button" class="map-btn wide" id="map-elements">Elements</button>
+                        <button type="button" class="map-btn wide" id="map-fit">Everything</button>
+                        <button type="button" class="map-btn" id="map-zoom-out" aria-label="Zoom out">−</button>
+                        <span class="map-zoom" id="map-zoom">100%</span>
+                        <button type="button" class="map-btn" id="map-zoom-in" aria-label="Zoom in">+</button>
+                      </div>
+                    </div>
+                  </nav>
+
+                  <div class="tree-body map-body">
+                    <section class="tree-map" id="tree-canvas" aria-label="The elemental skill tree"></section>
+                  </div>
+
+                  <footer class="tree-foot">
+                    <span class="tf-hint" id="tree-hint">Drag to pan · scroll to zoom · click a circle to inspect</span>
+                    <span class="tf-progress" id="tree-stage"></span>
+                  </footer>
+                </div>
+              </div>
+
+
     </div>
 
     <script type="module" src="/src/main.js"></script>
