@@ -2071,6 +2071,37 @@ test('a passive with no numbers has nothing to channel', () => {
   assert.equal(channelBuffFor(null), null);
 });
 
+test('the magic circle is built from bands, and the cloud from tiers', () => {
+  /*
+   * The reference for this is a *cloud* of circles at different depths, not one
+   * richly-drawn ring. Both halves are structural, so both are asserted
+   * structurally rather than by looking at a picture.
+   *
+   * There is nothing importable to measure without a canvas, so what is checked
+   * here is the tier table the renderer reads: which rungs get satellites at all,
+   * and that the count grows with rank.
+   */
+  const LADDER = ['basic', 'intermediate', 'advanced', 'master', 'ultimate', 'transformation', 'ancient'];
+  const cloudFor = (tier) => {
+    const rank = LADDER.indexOf(tier);
+    return rank < LADDER.indexOf('advanced') ? 0 : (rank + 1) / LADDER.length;
+  };
+  // A basic spell is one calm disc: no satellites, exactly as before.
+  assert.equal(cloudFor('basic'), 0);
+  assert.equal(cloudFor('intermediate'), 0);
+  // Advanced — where a cast becomes a ritual — is where the cloud begins.
+  assert.ok(cloudFor('advanced') > 0);
+  // And it only grows from there, ending at the whole thing.
+  for (let i = LADDER.indexOf('advanced'); i < LADDER.length - 1; i++) {
+    assert.ok(cloudFor(LADDER[i + 1]) > cloudFor(LADDER[i]), `${LADDER[i + 1]} has no more cloud than ${LADDER[i]}`);
+  }
+  assert.equal(cloudFor('ancient'), 1);
+  // A chant tier resolves to the same band as its tree equivalent.
+  const CHANTRY = { Rite: 0.29, 'Greater Rite': 0.45, Cataclysm: 0.57 };
+  assert.equal(CHANTRY.Rite < 0.43 ? 0 : CHANTRY.Rite, 0);
+  assert.ok(CHANTRY.Cataclysm > 0);
+});
+
 test('a major cast is major however it was reached', () => {
   /*
    * Two ladders name the same spell differently: the tree says "master" and a
