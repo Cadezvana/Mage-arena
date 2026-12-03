@@ -10,6 +10,7 @@
  */
 import { ELEMENT_INFO, analyzeChant } from './magic.js';
 import { spellNameMatches, partialSpellName } from './spellbook.js';
+import { lineRefusal, checkComposition, isImmediateRepeat, lastWordOf } from './chant-shape.js';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -983,6 +984,27 @@ export function createHud() {
     },
 
     /**
+     * Say why a piece of chant composition was refused.
+     *
+     * The composer is the only place a player can see the reason: a toast fires
+     * behind the overlay, and a newline that simply does not appear reads as a
+     * broken keyboard. So the refusal goes in the line that already tells the
+     * player what the composer does, and it fades back to that hint on its own.
+     */
+    rejectChant(reason, ms = 2200) {
+      if (!el.chantStatus) return;
+      el.chantStatus.textContent = reason;
+      el.chantStatus.classList.add('is-refusal');
+      clearTimeout(api._refusalTimer);
+      api._refusalTimer = setTimeout(() => {
+        el.chantStatus.classList.remove('is-refusal');
+        if (typing) {
+          el.chantStatus.textContent = 'Name a spell — release Shift to bind, click to cast';
+        }
+      }, ms);
+    },
+
+    /**
      * Draw the running status effects and self-buffs.
      *
      * Called every frame with the same lists the simulation ticks, so what is on
@@ -1143,9 +1165,62 @@ export function createHud() {
   };
 
   // Events
+  /*
+   * The back-to-back repeat guard.
+   *
+   * Applied on `beforeinput` rather than on `input` so the offending word never
+   * appears at all: catching it afterwards means deleting it, which is a visible
+   * flicker and leaves the caret in the wrong place. `beforeinput` fires before
+   * the text is inserted, and `preventDefault` cancels exactly that insertion.
+   *
+   * Only the space (or newline) that *completes* a repeated word is refused, so
+   * typing "firef" after "fire" is untouched — the guard is about words, not
+   * about the prefix of one.
+   */
+  el.chantInput.addEventListener('beforeinput', (e) => {
+    const isBreak = e.inputType === 'insertText' && /^\s$/.test(e.data || '');
+    const isLineBreak = e.inputType === 'insertLineBreak';
+    if (!isBreak && !isLineBreak) return;
+    const value = el.chantInput.value;
+    const caret = el.chantInput.selectionStart ?? value.length;
+    const typedBefore = value.slice(0, caret);
+    // What the text would look like once this character lands.
+    const typedAfter = isBreak ? `${typedBefore}${e.data}` : typedBefore;
+    if (isImmediateRepeat(typedBefore, typedAfter)) {
+      e.preventDefault();
+      const word = lastWordOf(typedBefore);
+      api.rejectChant(`You cannot repeat “${word}” back to back.`);
+      return;
+    }
+    /*
+     * A newline inside the composer is the same rule as Enter in `keydown`.
+     * Both paths exist — Enter produces `insertLineBreak`, a paste of text with
+     * newlines produces `insertLineBreak` per break too — and both have to
+     * refuse a line that is too short to be one.
+     */
+    if (isLineBreak) {
+      const lineStart = value.lastIndexOf('\n', Math.max(0, caret - 1)) + 1;
+      const refusal = lineRefusal(value.slice(lineStart, caret));
+      if (refusal) {
+        e.preventDefault();
+        api.rejectChant(refusal);
+      }
+    }
+  });
+
   el.chantInput.addEventListener('input', () => {
     updatePlaceholder();
     refresh();
+    /*
+     * A paste or a programmatic edit can introduce a repeat that `beforeinput`
+     * never saw. This catches that case and trims the chant back to its last
+     * legal word, so the text in the box and the text that may be cast always
+     * agree.
+     */
+    const verdict = checkComposition(el.chantInput.value);
+    if (!verdict.ok) {
+      api.rejectChant(verdict.reason);
+    }
   });
 
   el.chantInput.addEventListener('scroll', () => {
@@ -1153,8 +1228,27 @@ export function createHud() {
   });
 
   el.chantInput.addEventListener('keydown', (e) => {
-    // Enter inserts a newline (default behaviour) — we explicitly do NOT submit.
+    /*
+     * Enter starts a new line — but only from a line that is worth calling one.
+     *
+     * A line is the unit that carries a rhyme and counts toward an advanced
+     * spell's requirements, and a one-word line carries neither: "fire\nwater"
+     * satisfied "two lines of verse" while saying nothing. So the newline is
+     * refused here, before the browser inserts it, and the refusal is spoken in
+     * the composer rather than silently swallowed.
+     */
     if (e.key === 'Enter') {
+      const value = el.chantInput.value;
+      const caret = el.chantInput.selectionStart ?? value.length;
+      // The line the caret is on: everything back to the previous newline.
+      const lineStart = value.lastIndexOf('\n', Math.max(0, caret - 1)) + 1;
+      const currentLine = value.slice(lineStart, caret);
+      const refusal = lineRefusal(currentLine);
+      if (refusal) {
+        e.preventDefault();
+        api.rejectChant?.(refusal);
+        return;
+      }
       // Let the browser insert the newline, then refresh.
       setTimeout(() => {
         el.chantInput.scrollTop = el.chantInput.scrollHeight;

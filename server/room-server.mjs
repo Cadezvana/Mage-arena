@@ -490,10 +490,48 @@ function endRound(room, winnerId, reason) {
 
 const wss = new WebSocketServer({ server: http, path: '/ws' });
 
+/*
+ * Heartbeat.
+ *
+ * A phone that sleeps, a laptop that loses Wi-Fi and a load balancer that drops
+ * an idle connection all produce the same thing: a socket that looks open to the
+ * server and is gone to the client. Without a heartbeat the server keeps the
+ * ghost in the room, sends it snapshots, and counts it toward the round — so a
+ * three-mage duel never reaches one survivor because one of the mages is a
+ * corpse the server cannot see.
+ *
+ * Ping every connection on the usual interval and reap anything that missed the
+ * previous round of pings. `isAlive` is a ws convention, not a protocol message:
+ * the browser answers ping frames natively.
+ */
+const HEARTBEAT_MS = 30000;
+setInterval(() => {
+  for (const ws of wss.clients) {
+    if (ws.isAlive === false) {
+      try {
+        ws.terminate();
+      } catch {
+        /* already gone */
+      }
+      continue;
+    }
+    ws.isAlive = false;
+    try {
+      ws.ping();
+    } catch {
+      /* a socket that cannot be pinged is reaped next tick */
+    }
+  }
+}, HEARTBEAT_MS).unref?.();
+
 wss.on('connection', (ws) => {
   ws.roomId = null;
   ws.playerId = null;
   ws.lastPingAt = 0;
+  ws.isAlive = true;
+  ws.on('pong', () => {
+    ws.isAlive = true;
+  });
 
   send(ws, MSG.WELCOME, { version: PROTOCOL_VERSION, hp: STARTING_HP });
 

@@ -168,6 +168,37 @@ export function createMultiplayer({
 
   }
 
+  /*
+   * How to get back in after a drop, and whether we should be trying at all.
+   *
+   * `intent` records *why* the socket is open: the player asked to be in the
+   * arena, by name. That is enough to rebuild the connection without the player
+   * doing anything, which matters because the most common failure is not a crash
+   * — it is a phone locking its screen for ten seconds, or a Wi-Fi handover, and
+   * "reconnect by hand" is not something anyone works out mid-duel.
+   *
+   * `retry` is the pending reconnect timer; `manualClose` distinguishes a
+   * deliberate disconnect from a dropped one. A socket closed by the player must
+   * stay closed.
+   */
+  let intent = null;
+  let retry = null;
+  let retryAttempt = 0;
+  let manualClose = false;
+
+  function scheduleReconnect() {
+    if (retry || !intent) return;
+    // Backoff capped at 5 s: fast enough that a screen-unlock resumes at once,
+    // slow enough that a server that is genuinely down is not hammered.
+    const delay = Math.min(5000, 400 * 2 ** retryAttempt);
+    retryAttempt += 1;
+    retry = setTimeout(() => {
+      retry = null;
+      if (!intent) return;
+      connect();
+    }, delay);
+  }
+
   function connect() {
     if (socket && (socket.readyState === 0 || socket.readyState === 1)) return;
     const url = socketUrl();
@@ -177,12 +208,27 @@ export function createMultiplayer({
       ws = new WebSocket(url);
     } catch (err) {
       setStatus({ status: 'error', error: `Cannot open a socket: ${err.message}` });
+      scheduleReconnect();
       return;
     }
     socket = ws;
+    manualClose = false;
 
     ws.onopen = () => {
+      retryAttempt = 0;
       setStatus({ status: 'lobby' });
+      /*
+       * Re-announce ourselves the moment the socket is back.
+       *
+       * The server has no memory of us: a new socket is a new player, and the
+       * old record was dropped when the previous socket closed. Replaying the
+       * last intent puts us straight back in the same arena under the same
+       * name, which — because the arena is a single public room — means back
+       * with the people we were mid-duel with.
+       */
+      if (intent) {
+        send({ t: intent.type, name: sanitizeName(intent.name), room: intent.room });
+      }
     };
     ws.onerror = () => {
       setStatus({
@@ -195,6 +241,7 @@ export function createMultiplayer({
       socket = null;
       clearRemotes();
       if (state.status !== 'error') setStatus({ status: 'offline', room: null });
+      if (!manualClose) scheduleReconnect();
     };
     ws.onmessage = (ev) => {
       let msg;
@@ -207,7 +254,19 @@ export function createMultiplayer({
     };
   }
 
+
   function disconnect() {
+    /*
+     * Leaving is deliberate: forget the intent and cancel any pending retry, or
+     * the reconnect timer will drag the player back into the arena they just
+     * walked out of.
+     */
+    intent = null;
+    manualClose = true;
+    if (retry) {
+      clearTimeout(retry);
+      retry = null;
+    }
     if (!socket) return;
     try {
       send({ t: MSG.LEAVE });
@@ -498,6 +557,7 @@ export function createMultiplayer({
 
   /** Ask the room for a duel. */
   function host(name) {
+    intent = { type: MSG.CREATE, name };
     connect();
     const announce = () => send({ t: MSG.CREATE, name: sanitizeName(name) });
     if (socket && socket.readyState === 1) announce();
@@ -512,6 +572,7 @@ export function createMultiplayer({
    * button calls.
    */
   function enterPublic(name) {
+    intent = { type: MSG.PUBLIC, name };
     connect();
     const announce = () => send({ t: MSG.PUBLIC, name: sanitizeName(name) });
     if (socket && socket.readyState === 1) announce();
@@ -520,6 +581,7 @@ export function createMultiplayer({
 
   /** Join by code. */
   function join(code, name) {
+    intent = { type: MSG.JOIN, name, room: String(code).toUpperCase() };
     connect();
     const announce = () => send({ t: MSG.JOIN, room: String(code).toUpperCase(), name: sanitizeName(name) });
     if (socket && socket.readyState === 1) announce();

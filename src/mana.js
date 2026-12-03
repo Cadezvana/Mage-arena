@@ -16,8 +16,14 @@
  *                those seconds the mage has no way to answer with another one.
  */
 
-/** Mana returned per second under normal circumstances. */
-export const BASE_REGEN = 7;
+/**
+ * Mana returned per second under normal circumstances.
+ *
+ * Halved once more, from 7 to 3.5. The history above is the reason this is a
+ * named export rather than a literal in the loop: the rate has now been asked
+ * down at every step, and each halving is deliberate.
+ */
+export const BASE_REGEN = 3.5;
 
 /**
  * The original rate, kept next to the current one.
@@ -36,6 +42,20 @@ export const LEGACY_REGEN = 14;
  * has to live on the remainder.
  */
 export const ULTIMATE_COST = 99;
+
+/**
+ * Seconds of no regeneration after *any* spell is cast.
+ *
+ * Casting is a commitment even when the spell is cheap: for these seconds the
+ * bar does not move at all. This is what makes a spell a decision about *when*
+ * rather than only about what — a mage who spends their pool in a burst has to
+ * live on the empty bar until it comes back.
+ *
+ * Applied on the frame the cast is committed (mana already spent), and it is
+ * independent of the ultimates below, whose longer lockouts still win when they
+ * overlap.
+ */
+export const CAST_SILENCE = 2;
 
 /**
  * Seconds of *no* regeneration after an ultimate is cast, by how many schools
@@ -104,17 +124,25 @@ export function manaCostFor(cost, tier, schoolCount = 1) {
  */
 export function manaRegenStep(state, dt, { rate = BASE_REGEN, max = Infinity, current = 0 } = {}) {
   if (!(dt > 0)) return 0;
+  /*
+   * The lockout is consumed exactly, and whatever is left of the frame is paid.
+   *
+   * This used to return zero for the whole frame that ended a lockout, on the
+   * reasoning that partial credit would make the lockout depend on frame rate.
+   * It does — but that error is at most one frame, and the alternative is worse:
+   * a mage who casts every couple of seconds (every cast now silences
+   * regeneration for two) would spend most of the game in frames that "end a
+   * lockout" and would never regenerate at all. Walking the remaining time
+   * instead removes the frame-rate dependence entirely rather than papering over
+   * it with a whole discarded frame.
+   */
   if (state.lockout > 0) {
-    state.lockout = Math.max(0, state.lockout - dt);
-    /*
-     * The frame that *ends* the lockout returns nothing.
-     *
-     * Partially crediting it would make the lockout depend on the frame rate:
-     * a 144Hz player would resume a few milliseconds earlier than a 30Hz one,
-     * and "four seconds" would quietly mean "about four". Ending on a clean
-     * boundary is worth one frame of mana.
-     */
-    return 0;
+    if (dt < state.lockout) {
+      state.lockout -= dt;
+      return 0;
+    }
+    dt -= state.lockout;
+    state.lockout = 0;
   }
   return Math.max(0, Math.min(rate * dt, max - current));
 }

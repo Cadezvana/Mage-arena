@@ -47,8 +47,21 @@ import { analyzeChant, ELEMENT_INFO } from './magic.js';
 import { chantStrength, countLines } from './chant-power.js';
 import { createSlots, slotForKey } from './slots.js';
 import { boundSpells, namedSpellIn, passiveNamedIn, recommendSpells, DELIVERY_LABEL } from './spellbook.js';
-import { manaCostFor, manaRegenStep, beginLockout, ultimateCosts, BASE_REGEN } from './mana.js';
+import {
+  manaCostFor,
+  manaRegenStep,
+  beginLockout,
+  ultimateCosts,
+  BASE_REGEN,
+  CAST_SILENCE,
+} from './mana.js';
 import { checkChant, schoolsRequired, linesRequired } from './chant-rules.js';
+import {
+  wantsConsecutive,
+  consecutivePlan,
+  echoDirection,
+  CONSECUTIVE_POWER,
+} from './consecutive.js';
 import { moveKind, performMove, buildRift, previewMove } from './movement.js';
 import { substanceOf } from './substance.js';
 import { createShield, damageMultiplier } from './shield.js';
@@ -1955,7 +1968,27 @@ function fireHeldSpell() {
        * card's text alone, because a heal named on two lines carries more.
        */
       const carried = analysis.strength != null ? { multiplier: analysis.strength, bare: analysis.bare, lines: 1, words: 0, lineMultiplier: analysis.strength, keywordMultiplier: 1, keywords: [] } : null;
-      const fired = castBasic(spell, { strength: carried });
+      const fired = castBasic(spell, {
+        strength: carried,
+        /*
+         * Read from the chant's own words, because a basic spell never reaches
+         * the chant path that would otherwise have decided this. The card keeps
+         * `words` from when it was spoken, so a stored "consecutive fireball"
+         * echoes when recalled as well as when freshly chanted.
+         */
+        /*
+         * The word is read from the *chant*, not from the analysis.
+         *
+         * A basic spell's analysis is rebuilt from the spell's own table and
+         * carries no `words` at all, so asking it would always answer no. The
+         * card does remember the verse that earned it, and a recall rebuilds the
+         * same card — so a stored "consecutive fireball" echoes when it is
+         * recalled as well as when it was first spoken.
+         */
+        consecutive: wantsConsecutive(
+          [analysis.words?.join(' '), state.lastSubmittedText, spell.name].filter(Boolean).join(' '),
+        ),
+      });
       if (!fired) return;
       if (activeSlot >= 0) {
         slots.take(activeSlot);
@@ -2010,12 +2043,37 @@ function fireHeldSpell() {
     1,
     Math.round((8 + power * 7) * bonuses.manaCost * (1 + playerStatus.manaTax())),
   );
-  if (!hud.vitals.spendMana(manaCost)) {
-    hud.toast('Not enough mana', 'warn', 900, 'mana');
+  /*
+   * The *consecutive* chant costs its twenty up front, with the spell.
+   *
+   * Charging per echo would be worse in every way: the second echo would fail
+   * silently if the mage ran dry between them, so a spell the player could
+   * afford would half-happen. Charged once, the whole volley is either paid for
+   * and delivered or refused before the wind-up starts.
+   */
+  const consecutive = wantsConsecutive(analysis.words?.join(' ') || '');
+  const plan = consecutive ? consecutivePlan({ power, manaCost }) : null;
+  const charge = plan ? plan.totalCost : manaCost;
+  if (!hud.vitals.spendMana(charge)) {
+    hud.toast(
+      consecutive ? `Not enough mana — ${plan.totalCost} for a consecutive cast` : 'Not enough mana',
+      'warn',
+      900,
+      'mana',
+    );
     audio.deny();
     state.castCooldown = 0.3;
     return;
   }
+  /*
+   * Casting stops regeneration for two seconds.
+   *
+   * Applied here — after the mana is spent and before anything is drawn — so the
+   * silence starts when the spell is committed, not when the projectile leaves
+   * the staff. A long wind-up therefore eats into the silence rather than
+   * postponing it, which is what makes a slow spell cost more than its bar.
+   */
+  beginLockout(manaState, CAST_SILENCE);
 
   /*
    * Everything from here on is the *payload*: it runs when the wind-up finishes,
@@ -2093,6 +2151,60 @@ function fireHeldSpell() {
   player.shakeCamera(Math.min(0.55, 0.12 + power * 0.05));
   magicCircle.burst(power);
   hud.flashScreen(info.css);
+
+  /*
+   * Consecutive: two more castings, left then right, a second apart.
+   *
+   * Each echo is a real `spells.cast` from the caster's own origin along a
+   * direction fanned out from the aim, at the plan's reduced power. Resolving
+   * direction and damage *now* rather than at fire time is the same rule the
+   * wind-up follows: the volley is committed where the mage aimed, and does not
+   * follow them round as they turn.
+   *
+   * The echoes are ordinary casts as far as everything downstream is
+   * concerned — same substance, same visuals, same collision — which is why this
+   * is a small block rather than a parallel spell system.
+   */
+  if (plan) {
+    for (const echo of plan.echoes) {
+      setTimeout(() => {
+        // A mage who died or left in the meantime does not keep firing.
+        if (!state.started || state.paused) return;
+        const dir = echoDirection(player.yaw, echo.side);
+        const echoOrigin = player.getCastOrigin();
+        /*
+         * Fan out *around* the aim rather than replacing it.
+         *
+         * A flat horizontal direction would ignore where the mage was pointing
+         * up or down, so an echo fired at a target on a slope would sail level.
+         * Keeping the main shot's vertical component and re-normalising gives a
+         * fan that stays in the plane the player was actually aiming in.
+         */
+        const echoDir = new THREE.Vector3(dir.x, 0, dir.z);
+        echoDir.y = echoDir.length() * Math.tan(player.pitch || 0);
+        spells.cast({
+          element,
+          power: echo.power,
+          damage: Math.round(damage * CONSECUTIVE_POWER),
+          origin: echoOrigin,
+          direction: echoDir.normalize(),
+          speed: element === 'earth' ? 27 : element === 'air' ? 40 : 33,
+          title: `${analysis.title} · echo`,
+          analysis,
+        });
+        magicCircle.burst(echo.power);
+        hud.flashScreen(info.css);
+        audio.cast(element, echo.power);
+        wand.kick(0.35);
+        player.shakeCamera(0.1);
+      }, echo.delay * 1000);
+    }
+    hud.toast(
+      `Consecutive · ${plan.echoes.length} echoes at ${Math.round(CONSECUTIVE_POWER * 100)}%`,
+      element,
+      1800,
+    );
+  }
 
   // A cast spends the card it came from — the slot empties and can be refilled
   // by the next chant. A spell bound but never fired stays on the belt.
@@ -2207,7 +2319,14 @@ function fireAbility(analysis) {
     state.castCooldown = 0.3;
     return false;
   }
-  // An ultimate costs the mage the next few seconds of mana as well as the bar.
+  /*
+   * Every cast silences regeneration for two seconds; an ultimate silences it for
+   * longer. `beginLockout` keeps the *larger* of the two, so an ultimate's four
+   * seconds are not shortened to two by the general rule — and an ordinary spell
+   * cast during an ultimate's lockout cannot extend it either, because it asks
+   * for less.
+   */
+  beginLockout(manaState, CAST_SILENCE);
   if (isUltimate) {
     beginLockout(manaState, ult.lockout);
     hud.toast(`Ultimate · no mana recovery for ${ult.lockout}s`, 'warn', 2000);
@@ -2422,7 +2541,7 @@ function fireAbility(analysis) {
  * are the floor the skill tree is built on, so they must always work, and they
  * must never be lost by spending a card or cancelling a chant.
  */
-function castBasic(spell, { quiet = false, strength = null } = {}) {
+function castBasic(spell, { quiet = false, strength = null, consecutive = false } = {}) {
   if (!spell || state.paused || !state.started) return false;
   const carriedStrength = strength;
 
@@ -2446,12 +2565,26 @@ function castBasic(spell, { quiet = false, strength = null } = {}) {
   });
   const info = analysis.elementInfo;
   const manaCost = Math.max(1, Math.round(spell.mana * bonuses.manaCost));
+  /*
+   * A basic spell said with "consecutive" pays the surcharge exactly like any
+   * other: the echoes are the same spell thrown twice more, and a mage should not
+   * get them free by saying a cheap spell's name.
+   */
+  const plan = consecutive ? consecutivePlan({ power: analysis.power, manaCost }) : null;
+  const charge = plan ? plan.totalCost : manaCost;
 
-  if (!hud.vitals.spendMana(manaCost)) {
-    hud.toast('Not enough mana', 'warn', 900, 'mana');
+  if (!hud.vitals.spendMana(charge)) {
+    hud.toast(
+      consecutive ? `Not enough mana — ${plan.totalCost} for a consecutive cast` : 'Not enough mana',
+      'warn',
+      900,
+      'mana',
+    );
     audio.deny();
     return false;
   }
+  // A basic spell is cheap, not free: it silences regeneration like any other.
+  beginLockout(manaState, CAST_SILENCE);
 
   state.basicCooldowns[spell.id] = now + spell.cooldown;
 
@@ -2522,6 +2655,47 @@ function castBasic(spell, { quiet = false, strength = null } = {}) {
    * of the spell that is actually in the air, and the other client needs to be
    * told to draw it.
    */
+  /*
+   * Consecutive echoes, from the basic path.
+   *
+   * The same shape as the chant path's: fan out around the aim, a second apart,
+   * at 65% power. Deliberately sharing `consecutivePlan` and `echoDirection` with
+   * it rather than re-deriving the numbers, so a cheap spell and an expensive one
+   * echo identically apart from their power.
+   */
+  if (plan) {
+    for (const echo of plan.echoes) {
+      setTimeout(() => {
+        if (!state.started || state.paused) return;
+        const d = echoDirection(player.yaw, echo.side);
+        const echoDir = new THREE.Vector3(d.x, 0, d.z);
+        echoDir.y = echoDir.length() * Math.tan(player.pitch || 0);
+        spells.cast({
+          element: spell.element,
+          elements: spell.tiers || spell.elements || (spell.element ? [spell.element] : []),
+          delivery: spell.delivery,
+          power: spell.power * CONSECUTIVE_POWER,
+          damage: Math.round(analysis.damage * CONSECUTIVE_POWER),
+          origin: player.getCastOrigin(),
+          direction: echoDir.normalize(),
+          speed: spell.speed,
+          title: `${spell.name} · echo`,
+          spellId: spell.id,
+          analysis,
+        });
+        magicCircle.burst(0.5);
+        audio.cast(spell.element, 0.6);
+        wand.kick(0.35);
+        player.shakeCamera(0.08);
+      }, echo.delay * 1000);
+    }
+    hud.toast(
+      `Consecutive · ${plan.echoes.length} echoes at ${Math.round(CONSECUTIVE_POWER * 100)}%`,
+      spell.element,
+      1800,
+    );
+  }
+
   state.lastCastAt = state.time;
   state.lastCastDamage = analysis.damage;
   state.lastCastElement = spell.element;
@@ -2977,12 +3151,40 @@ function commitChant() {
 // Pointer lock & mouse
 // ---------------------------------------------------------------------------
 
+/*
+ * Pointer lock, and the rule about losing it.
+ *
+ * The mouse must stay captured for the whole session. It is released in exactly
+ * two situations, and both are deliberate:
+ *
+ *   1. **The player pressed Escape.** That is how you pause; the pause menu
+ *      releases the pointer because a captured pointer cannot click a button.
+ *   2. **The composer is open.** A textarea cannot receive keystrokes while the
+ *      pointer is captured, so typing a chant has to release it.
+ *
+ * Everywhere else — clicking, casting, the browser's own Esc-to-exit-lock — the
+ * lock must come straight back. The browser's exit is the awkward one: pressing
+ * Esc *always* unlocks, and the page cannot prevent it. What the page can do is
+ * notice and re-acquire, which is safe because Escape also pauses — so the
+ * pause flag is already set by the time the unlock lands, and the re-acquire is
+ * skipped. A lock lost any other way is restored on the next click and, for the
+ * unlocked gap, the hint tells the player what to do.
+ */
+let lockLostWhilePlaying = false;
+
 function requestLock() {
   if (!state.started || state.paused) return;
   if (hud.typing) return;
+  if (document.pointerLockElement === canvas) return;
   const promise = canvas.requestPointerLock?.({ unadjustedMovement: true });
   if (promise && promise.catch) {
     promise.catch(() => {
+      /*
+       * `unadjustedMovement` is refused on some platforms and in some browsers
+       * when the pointer is already locked or the gesture is stale. Falling back
+       * to a plain request is what keeps the mouse captured on those, rather
+       * than leaving the player unlooked and blaming the game.
+       */
       canvas.requestPointerLock?.();
     });
   }
@@ -2991,12 +3193,49 @@ function requestLock() {
 document.addEventListener('pointerlockchange', () => {
   const locked = document.pointerLockElement === canvas;
   document.body.classList.toggle('locked', locked);
-  if (state.started && !state.paused && !hud.typing) {
-    hud.setLockHint(!locked);
-  } else {
+
+  if (locked) {
+    lockLostWhilePlaying = false;
     hud.setLockHint(false);
+    return;
   }
-  if (locked) hud.setLockHint(false);
+
+  /*
+   * The lock has gone. Decide whether that was allowed.
+   *
+   * Paused, or composing: allowed, and the hint stays off because the player is
+   * looking at a panel they opened on purpose. Anything else — including the
+   * browser's Esc exit arriving a frame before the pause handler runs — is an
+   * unwanted release, and it is repaired on the next chance the browser gives us.
+   */
+  const allowed = state.paused || hud.typing || !state.started;
+  if (allowed) {
+    hud.setLockHint(false);
+    return;
+  }
+
+  lockLostWhilePlaying = true;
+  hud.setLockHint(true, 'Click to look around');
+
+  /*
+   * Try to take it straight back.
+   *
+   * A request issued without a user gesture is refused by every browser, so this
+   * succeeds only when the unlock happened during one (a click, a key). When it
+   * is refused, the click handler on the canvas requests it instead — which is
+   * why the hint is shown rather than an error.
+   */
+  requestLock();
+});
+
+/*
+ * The composer closing is a gesture, so it is the one non-click moment the lock
+ * can be taken back immediately. Without this the player finishes a chant and
+ * stands there unable to turn until they click.
+ */
+document.getElementById('chant-overlay')?.addEventListener('transitionend', () => {
+  if (!state.started || state.paused || hud.typing) return;
+  if (document.pointerLockElement !== canvas) requestLock();
 });
 
 /*
@@ -3025,7 +3264,19 @@ canvas.addEventListener('click', () => {
     commitChant();
     return;
   }
-  if (document.pointerLockElement !== canvas) requestLock();
+  /*
+   * A click always restores look, and only fires if look was already restored.
+   *
+   * The two used to be unconditional, which meant a click that recovered the
+   * pointer also threw a spell at whatever the crosshair happened to be on. The
+   * player meant one of the two, and the harmless one is the safe guess: recover
+   * the mouse, do not cast. The next click casts.
+   */
+  if (document.pointerLockElement !== canvas) {
+    lockLostWhilePlaying = false;
+    requestLock();
+    return;
+  }
   fireHeldSpell();
 });
 

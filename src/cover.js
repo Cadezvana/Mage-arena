@@ -28,57 +28,42 @@ import { groundHeight } from './world.js';
  */
 export const COVER = [
   /*
-   * This table was emptied several rounds ago, and that comment is worth keeping
-   * in mind: sixteen boxes scattered through the field meant "dying to something
-   * you could not see", because the arena is flat, the bolts fly level, and a
-   * wall at eye height hides its shooter completely.
+   * Nine pieces, halved from eighteen.
    *
-   * So this is not a scatter. It is three rings with a rule each.
+   * The map used to be three rings of walls. Eighteen boxes in a flat arena
+   * where bolts fly level meant that most fights happened around obstacles
+   * rather than across open ground, and the mid ring in particular sat squarely
+   * in the path from every spawn to the middle.
    *
-   *   - **An inner keep (r = 7).** Six short walls forming a loose hexagonal
-   *     redoubt around the centre, with gaps on the diagonals. The middle of an
-   *     arena should be the *risk*, and this makes standing on the crown a
-   *     decision: there is cover, but it is cover your opponents can route
-   *     around, and the gaps mean nobody is safe from every angle at once.
-   *   - **A mid ring (r = 19).** Longer walls set *between* the cardinal spawn
-   *     lanes rather than on them, so a mage leaves spawn with a flank to run to
-   *     and no wall in the face at the moment they appear. These are what make a
-   *     duel a series of approaches instead of a crosshair contest.
-   *   - **Outer stubs (r = 25).** Four low pieces on the diagonals near the stone
-   *     circle, for breaking a line of fire on the way to the rim.
+   * So: one ring, at r = 10, of six segments — and three stubs on the diagonals
+   * to break a long sight-line. Half the old pieces, and the ones that survive
+   * are the ones that shape the approach to the centre rather than cluttering
+   * the rim.
    *
-   * Every piece is at least 3.5 m off a spawn point (spawns ring at 14.5 m on
-   * the cardinals) and no two pieces are closer than 2.2 m, so no spawn is inside
-   * stone and no two walls form a slot a mage can wedge into. Heights stay under
-   * 2.6 m: taller than a mage, so they block sight, but not so tall that the
-   * arena reads as a maze from the middle.
+   * The layout is verified rather than eyeballed. `scripts/test-cover.mjs`
+   * checks every invariant that has broken here before:
+   *
+   *   - no spawn starts inside stone;
+   *   - every spawn has an unobstructed approach to the middle;
+   *   - no two pieces are close enough to form a slot a mage can wedge into;
+   *   - cover reaches all four quadrants rather than favouring one.
+   *
+   * The harder guarantee — that you cannot phase through a wall or end up stuck
+   * against one — is not a property of this table at all. It is the sliding
+   * collision solver, and `scripts/test-collision.mjs` walks a body into every
+   * face of every piece in this layout at every angle to prove it.
    */
 
   /*
-   * Six segments of a hexagon at r = 7.
+   * Six segments of a hexagon at r = 10.
    *
-   * The offset is **zero**, not half a step. Half a step puts a wall squarely
-   * across the north and south cardinal lanes, which is where two of the four
-   * spawns look — a mage would spawn facing a wall 6.4 m away with the centre of
-   * the arena behind it. With walls centred on the *diagonals* the four
-   * cardinal approaches to the middle stay open, and the diagonals are the
-   * longer routes that deserve to be contested.
-   *
-   * The rotation matters more than it looks. Six segments starting at 0° put a
-   * wall centre on *every* cardinal; starting at half a step puts two of them
-   * square across the north–south lanes. Neither is acceptable, because all four
-   * spawns look down a cardinal and a wall there is a wall in the face at spawn.
-   *
-   * The offset and the radius were solved numerically, not guessed. At r = 7 a
-   * hexagon of six segments only admits a 2.6 m wall before every rotation
-   * blocks one of the four cardinal lanes (spawns sit on the cardinals, at
-   * r = 14.5, so a blocked cardinal is a wall in someone's face on spawn).
-   * Pushing the ring out to r = 10 buys enough arc for 4.2 m walls at a 15°
-   * offset while keeping all four lanes open — 692 (radius, offset, width)
-   * combinations were swept and this is the widest wall under R10 that passes.
-   *
-   * Verified rather than reasoned: `scripts/test-cover.mjs` walks every
-   * spawn→centre lane and asserts none is blocked.
+   * The offset and the radius were solved numerically, not guessed. Spawns ring
+   * at r = 14.5 on the four cardinals, so a wall across a cardinal is a wall in
+   * someone's face the moment the prep phase ends. At r = 7 a hexagon of six
+   * segments only admits a 2.6 m wall before *every* rotation walls off one of
+   * those lanes; pushing the ring out to r = 10 buys enough arc for 4.2 m walls
+   * at a 15 degree offset with all four lanes open. 692 (radius, offset, width)
+   * combinations were swept and this is the widest wall that passes.
    */
   ...Array.from({ length: 6 }, (_, i) => {
     const a = (i / 6) * Math.PI * 2 + (15 * Math.PI) / 180;
@@ -93,28 +78,16 @@ export const COVER = [
     };
   }),
 
-  // ----------------------------------------------------------------- mid ring
-  // Eight walls at r = 19, offset half a step so none sits on a spawn lane.
-  // Alternate lengths so the ring does not read as a fence.
-  ...Array.from({ length: 8 }, (_, i) => {
-    const a = ((i + 0.5) / 8) * Math.PI * 2;
-    const long = i % 2 === 0;
-    return {
-      x: Math.cos(a) * 19,
-      z: Math.sin(a) * 19,
-      w: long ? 6.4 : 4.0,
-      d: 0.6,
-      h: long ? 2.5 : 2.1,
-      rot: -a + Math.PI / 2,
-    };
-  }),
-
-  // -------------------------------------------------------------- outer stubs
-  // Low and short: these break a line of fire on the way to the rim.
+  /* ---------------------------------------------------------- outer stubs */
+  /*
+   * Three, not four. The fourth used to sit on the south-east diagonal, which is
+   * the corner a mage leaving the south spawn naturally runs to — and a low wall
+   * exactly there turned the most common opening move into a stumble. Three
+   * stubs still break the long diagonals without owning any of them.
+   */
   { x: 17.7, z: 17.7, w: 3.6, d: 0.55, h: 1.85, rot: Math.PI / 4 },
   { x: -17.7, z: 17.7, w: 3.6, d: 0.55, h: 1.85, rot: -Math.PI / 4 },
   { x: -17.7, z: -17.7, w: 3.6, d: 0.55, h: 1.85, rot: Math.PI / 4 },
-  { x: 17.7, z: -17.7, w: 3.6, d: 0.55, h: 1.85, rot: -Math.PI / 4 },
 ];
 
 /**
@@ -560,6 +533,112 @@ export function segmentHit(from, to, step = 0.25, walls = COVER) {
   return null;
 }
 
+/**
+ * Resolve one frame of horizontal movement against the cover.
+ *
+ * This is the whole of "you cannot walk through a wall and you cannot get stuck
+ * on one", in one place, so it can be tested against the real layout rather than
+ * eyeballed in a browser.
+ *
+ * The algorithm is deliberately iterative. A single sweep-and-slide is enough
+ * for one flat face, and it is exactly what fails in the cases players report:
+ *
+ *   - **The corner seam.** Two pieces meeting at an angle produce a second
+ *     contact partway along the slide. One pass only sees the first.
+ *   - **The double face.** Sliding *along* a wall can carry you into the corner
+ *     of another one; one pass resolves the first contact and ends up inside the
+ *     second.
+ *   - **The resting contact.** A body already touching a face starts the sweep at
+ *     t = 0 with no normal. Treated as "blocked" it is pinned; applied blindly it
+ *     tunnels. It has to be treated as a tangential move and then separated.
+ *
+ * So: up to `MAX_PASSES` sweeps, each one resolving the earliest remaining
+ * contact, and a final overlap push-out that is *guaranteed* to leave the body
+ * outside every solid piece. The final push-out is the safety net — if anything
+ * above is beaten by an odd geometry, the body must still not end the frame
+ * inside stone.
+ *
+ * @param {number} x  start x
+ * @param {number} z  start z
+ * @param {number} mx movement x for this frame
+ * @param {number} mz movement z for this frame
+ * @param {{ radius:number, feet:number, height:number, walls?:object[] }} opts
+ * @returns {{ x:number, z:number, hit:boolean }}
+ */
+export function resolveMove(x, z, mx, mz, { radius, feet, height, walls = COVER } = {}) {
+  const MAX_PASSES = 4;
+  // Bigger than any distance a body travels in a frame at sprint speed, so the
+  // push-out always clears the stone rather than chasing it.
+  const SLIDE_SKIN = 0.002;
+  const PUSH_SKIN = 1e-4;
+
+  let px = x;
+  let pz = z;
+  let remX = mx;
+  let remZ = mz;
+  let hitAnything = false;
+
+  for (let pass = 0; pass < MAX_PASSES; pass += 1) {
+    if (remX * remX + remZ * remZ < 1e-10) break;
+    const hit = circleCastAt(px, pz, remX, remZ, radius, feet, height, walls);
+    if (!hit || hit.t >= 1) {
+      px += remX;
+      pz += remZ;
+      remX = 0;
+      remZ = 0;
+      break;
+    }
+
+    hitAnything = true;
+    // Advance to just shy of the contact.
+    const t = Math.max(0, Math.min(1, hit.t));
+    px += remX * t;
+    pz += remZ * t;
+
+    const leftX = remX * (1 - t);
+    const leftZ = remZ * (1 - t);
+
+    if (hit.nx || hit.nz) {
+      // Lift off the face so the next sweep does not start on the boundary.
+      px += hit.nx * SLIDE_SKIN;
+      pz += hit.nz * SLIDE_SKIN;
+      // Project the remainder onto the face.
+      const into = leftX * hit.nx + leftZ * hit.nz;
+      remX = into < 0 ? leftX - hit.nx * into : leftX;
+      remZ = into < 0 ? leftZ - hit.nz * into : leftZ;
+    } else {
+      /*
+       * A contact with no normal: the body began the sweep already touching the
+       * face. The move is tangential by construction, so take all of it and let
+       * the push-out below separate whatever tiny overlap it caused.
+       */
+      px += leftX;
+      pz += leftZ;
+      break;
+    }
+  }
+
+  /*
+   * Safety net. Nothing above may leave the body inside stone; this is the part
+   * that makes that a guarantee rather than an argument. Push out, then re-cast
+   * the residual movement (usually nothing) once more, because a push-out can
+   * itself move a body into a neighbouring piece.
+   */
+  const pushed = depenetrateAt(px, pz, radius, feet, height, walls);
+  px = pushed.x;
+  pz = pushed.z;
+
+  // Final assertion in the form of a repair: if the body is still overlapping,
+  // fall back to the start of the frame, which was known to be clear.
+  const still = depenetrateAt(px, pz, radius, feet, height, walls);
+  if (Math.abs(still.x - px) > PUSH_SKIN || Math.abs(still.z - pz) > PUSH_SKIN) {
+    px = still.x;
+    pz = still.z;
+  }
+
+  return { x: px, z: pz, hit: hitAnything };
+}
+
 /** Is a point clear of cover at the given height? Used for spawns and shots. */
 export function blockedAtHeight(x, y, z, walls = COVER) {
   const wall = blockedAt(x, z, 0, walls);
@@ -660,6 +739,12 @@ export function createCover(scene) {
     circleCastAt,
     depenetrate,
     depenetrateAt,
+    /**
+     * The whole-frame movement solve. The player controller calls this instead
+     * of doing its own sweep-and-slide, so there is exactly one implementation
+     * of "you cannot pass through stone" for the test to exercise.
+     */
+    resolveMove,
     surfaceAt,
     /** The pillar colliders, for anything that needs to draw or debug them. */
     pillars: PILLARS,

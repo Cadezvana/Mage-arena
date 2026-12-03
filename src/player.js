@@ -281,144 +281,68 @@ export function createPlayer(camera, domElement) {
        * so it is the ground contact point of the capsule.
        */
       const feet = player.position.y - EYE_HEIGHT;
-      const fixed = player.collider.depenetrateAt(
-        player.position.x, player.position.z, PLAYER_RADIUS, feet, PLAYER_HEIGHT,
-      );
-      player.position.x = fixed.x;
-      player.position.z = fixed.z;
 
       /*
-       * Cast the horizontal part of this frame's movement. The vertical part is
-       * untouched — jumping over a low wall works because the wall's own height
-       * test lives in `blockedAtHeight`, not here.
+       * Step up onto low cover instead of stopping at it.
+       *
+       * The stubs are below the jump apex but well above a stride, so walking
+       * into one used to stop you dead and leave you pressed against it — which
+       * is what "I keep getting stuck" feels like. If the thing you are walking
+       * into has a flat top within a step of your feet, take the step: rise to
+       * the top and carry on. The destination is probed at the raised height
+       * first, so a step can never become a climb into a pillar.
+       *
+       * Checked *before* the slide so that a successful step is not overwritten
+       * by a slide along the face you just stood on.
        */
       const mx = player.position.x - lastSafe.x;
       const mz = player.position.z - lastSafe.z;
+      let stepped = false;
       if (mx * mx + mz * mz > 1e-8) {
-        const hit = player.collider.circleCastAt(
+        const ahead = player.collider.circleCastAt(
           lastSafe.x, lastSafe.z, mx, mz, PLAYER_RADIUS, feet, PLAYER_HEIGHT,
         );
-        let stepped = false;
-        if (hit && hit.t < 1) {
-          /*
-           * Step up onto low cover instead of stopping dead at it.
-           *
-           * The 1.2 m walls are below the jump apex but well above a stride, so
-           * walking into one used to stop you and leave you pressed against it —
-           * which is what "I keep getting stuck" feels like. If the thing you hit
-           * has a flat top within a step of your feet, take the step: move up and
-           * carry on. This is what makes the waist-high ring walkable-over rather
-           * than a fence you must jump every time.
-           */
-          const tops = (hit.wall && hit.wall.kind !== 'pillar')
-            ? groundHeight(hit.wall.x, hit.wall.z) + hit.wall.h
-            : null;
-          if (tops != null) {
-            const rise = tops - feet;
-            if (rise > 0 && rise <= STEP_UP) {
-              // Check the destination is clear at the raised height before
-              // committing, or a step becomes a climb into a pillar.
-              const probe = player.collider.circleCastAt(
-                lastSafe.x, lastSafe.z, mx, mz, PLAYER_RADIUS,
-                tops - EYE_HEIGHT, PLAYER_HEIGHT,
-              );
-              if (!probe || probe.t >= 1) {
-                player.position.y = tops + EYE_HEIGHT;
-                player.velocity.y = 0;
-                player.position.x = lastSafe.x + mx;
-                player.position.z = lastSafe.z + mz;
-                lastSafe.x = player.position.x;
-                lastSafe.z = player.position.z;
-                const lifted = player.getHeight(player.position.x, player.position.z, tops + 0.05);
-                player.position.y = Math.max(player.position.y, lifted);
-                /*
-                 * Skip the slide, not the whole update.
-                 *
-                 * The first version of this returned from `player.update`, which
-                 * also skipped head bob, the camera FOV ease and the floor solve
-                 * for that frame — a step would visibly hitch the camera. Fall
-                 * through to the floor solve with the movement already applied.
-                 */
-                stepped = true;
-              }
+        if (ahead && ahead.t < 1 && ahead.wall && ahead.wall.kind !== 'pillar') {
+          const tops = groundHeight(ahead.wall.x, ahead.wall.z) + ahead.wall.h;
+          const rise = tops - feet;
+          if (rise > 0 && rise <= STEP_UP) {
+            const probe = player.collider.circleCastAt(
+              lastSafe.x, lastSafe.z, mx, mz, PLAYER_RADIUS,
+              tops - EYE_HEIGHT, PLAYER_HEIGHT,
+            );
+            if (!probe || probe.t >= 1) {
+              player.position.y = tops + EYE_HEIGHT;
+              player.velocity.y = 0;
+              player.position.x = lastSafe.x + mx;
+              player.position.z = lastSafe.z + mz;
+              const lifted = player.getHeight(player.position.x, player.position.z, tops + 0.05);
+              player.position.y = Math.max(player.position.y, lifted);
+              stepped = true;
             }
-          }
-          /*
-           * Either we stepped up onto the lip and the move is already done, or
-           * we stop at the face and slide along it. These are alternatives: the
-           * slide would otherwise overwrite a successful step and drop the player
-           * back to the ground.
-           */
-          if (!stepped) {
-            // Stop just shy of the surface so we are never exactly on it.
-            const skin = 1 - Math.min(1, 0.0015 / Math.max(1e-6, Math.hypot(mx, mz)));
-            const t = Math.max(0, hit.t * skin);
-            let nx2 = lastSafe.x + mx * t;
-            let nz2 = lastSafe.z + mz * t;
-
-            if (hit.nx || hit.nz) {
-              /*
-               * Slide: remove the component of the *remaining* movement that
-               * points into the face, then move along what is left.
-               *
-               * The body is first lifted a hair off the surface along the normal.
-               * Without that nudge the next cast starts exactly on the boundary,
-               * `circleCast` reports an immediate overlap at t = 0, and every
-               * slide is cancelled — the player sticks to the wall instead of
-               * running along it, which is the very complaint this rewrite is
-               * meant to fix.
-               */
-              const SKIN = 0.004;
-              nx2 += hit.nx * SKIN;
-              nz2 += hit.nz * SKIN;
-
-              const remX = mx * (1 - t);
-              const remZ = mz * (1 - t);
-
-              /*
-               * A contact hit — `t === 0` with a zero normal — means the body was
-               * already exactly on the surface when the move began, so the cast
-               * has no entry face to report. `into` is then 0, the projection is
-               * a no-op, and the player is moved by exactly nothing: pinned to the
-               * wall every frame. That is precisely "I keep getting stuck", and it
-               * bit hardest when brushing a wall diagonally, because the diagonal
-               * is what puts you on the surface in the first place.
-               *
-               * In that case the whole remaining move is tangential by
-               * construction, so apply all of it, then separate along the
-               * movement's own axis if the destination is still in contact.
-               */
-              const contact = hit.t === 0 && !hit.nx && !hit.nz;
-              const into = remX * hit.nx + remZ * hit.nz;
-              if (contact) {
-                /*
-                 * Resting on a surface and moving along it is not a collision.
-                 *
-                 * The swept test cannot report an entry face for a move that
-                 * starts exactly on the boundary, so it returns t = 0 with a zero
-                 * normal. That used to fall through to "blocked" and throw the
-                 * tangential delta away, which is why brushing a wall slowed you
-                 * to a crawl. Apply the move, then let the push-out deal with any
-                 * tiny overlap it caused.
-                 */
-                nx2 += remX;
-                nz2 += remZ;
-              } else if (into < 0) {
-                const slideX = remX - hit.nx * into;
-                const slideZ = remZ - hit.nz * into;
-                // A second cast catches a wall met while sliding around a corner.
-                const again = player.collider.circleCastAt(
-                  nx2, nz2, slideX, slideZ, PLAYER_RADIUS, feet, PLAYER_HEIGHT,
-                );
-                const k = again && again.t < 1 ? Math.max(0, again.t) : 1;
-                nx2 += slideX * k;
-                nz2 += slideZ * k;
-              }
-            }
-          player.position.x = nx2;
-          player.position.z = nz2;
           }
         }
+      }
+
+      /*
+       * Slide the rest of the frame against the cover.
+       *
+       * All of this lives in `resolveMove` rather than here, because it is the
+       * one piece of the controller that has to be provable: it is the only
+       * thing standing between the player and walking through a wall, and the
+       * only thing standing between the player and being wedged into one. A
+       * test can walk a body into every face of the real layout and assert both.
+       *
+       * The vertical part of the movement is untouched — jumping over a low wall
+       * works because the wall's own height test lives in `circleCastAt`, not in
+       * the horizontal solve.
+       */
+      if (!stepped) {
+        const solved = player.collider.resolveMove(
+          lastSafe.x, lastSafe.z, mx, mz,
+          { radius: PLAYER_RADIUS, feet, height: PLAYER_HEIGHT },
+        );
+        player.position.x = solved.x;
+        player.position.z = solved.z;
       }
 
       lastSafe.x = player.position.x;
