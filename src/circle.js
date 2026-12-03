@@ -591,11 +591,14 @@ export function createMagicCircle(camera) {
    * textures at `SIGIL_SCALE` of the hero's size. Identical in composition,
    * a third of the width, standing beside it.
    *
-   * They are gold whatever the chant named: `CONSECUTIVE_GLOW` is the word's
-   * own identity, and their materials are separate from the hero's so
-   * `setAnalysis` recolouring the main circle never touches them. They are
-   * built once, at rest and invisible, because the rune discs bake canvas
-   * textures and that is not something to do mid-fight.
+   * They wear the main circle's *base colour* and nothing else — one hue, the
+   * hero's own, synced every frame: chant fire and the sigils are fire, chant
+   * water and they are water. The gold belongs to the *word*: it is typed in
+   * gold in the chant mirror, and the halo that breathes around the hero
+   * circle while the word is being written is gold. Their materials are their
+   * own, so the hero's per-element accents never bleed in. They are built
+   * once, at rest and invisible, because the rune discs bake canvas textures
+   * and that is not something to do mid-fight.
    */
   function makeSideCircle(side) {
     const g = new THREE.Group();
@@ -606,7 +609,8 @@ export function createMagicCircle(camera) {
     // The hero's own stack, in the hero's own proportions, in gold.
     const sigCoreMat = addMat({
       map: glowTex,
-      color: new THREE.Color(CONSECUTIVE_GLOW.accent),
+      // Wears the hero's base colour, synced every frame while the sigil lives.
+      color: new THREE.Color(0xffffff),
       opacity: 0,
     });
     const sigCore = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 1.15), sigCoreMat);
@@ -614,7 +618,7 @@ export function createMagicCircle(camera) {
 
     const sigOuterMat = glyphMat({
       map: outerTex,
-      color: new THREE.Color(CONSECUTIVE_GLOW.color),
+      color: new THREE.Color(0xffffff),
       opacity: 0,
     });
     const sigOuter = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 1.15), sigOuterMat);
@@ -623,7 +627,7 @@ export function createMagicCircle(camera) {
 
     const sigMidMat = glyphMat({
       map: midTex,
-      color: new THREE.Color(CONSECUTIVE_GLOW.accent),
+      color: new THREE.Color(0xffffff),
       opacity: 0,
     });
     const sigMid = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.8), sigMidMat);
@@ -633,7 +637,7 @@ export function createMagicCircle(camera) {
 
     const sigInnerMat = glyphMat({
       map: innerTex,
-      color: new THREE.Color(CONSECUTIVE_GLOW.color),
+      color: new THREE.Color(0xffffff),
       opacity: 0,
     });
     const sigInner = new THREE.Mesh(new THREE.PlaneGeometry(0.52, 0.52), sigInnerMat);
@@ -643,7 +647,7 @@ export function createMagicCircle(camera) {
     // The shard constellation, eight of them turning the ring.
     const sigShardMat = new THREE.SpriteMaterial({
       map: glowTex,
-      color: new THREE.Color(CONSECUTIVE_GLOW.accent),
+      color: new THREE.Color(0xffffff),
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
@@ -678,7 +682,7 @@ export function createMagicCircle(camera) {
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-      color: new THREE.Color(CONSECUTIVE_GLOW.accent),
+      color: new THREE.Color(0xffffff),
       opacity: 0,
       sizeAttenuation: true,
     });
@@ -708,8 +712,8 @@ export function createMagicCircle(camera) {
   let volleyWindowLeft = -1;
   /*
    * The main circle's hold: while it is counting down, the hero circle stays
-   * active through the five seconds of fire time instead of fading out with
-   * its own release. -1 = no hold.
+   * active through the whole of the fire time instead of fading out with its
+   * own release. -1 = no hold.
    */
   let volleyHoldT = -1;
   /** The sigils' own clock, so their breath never syncs with the hero's. */
@@ -852,8 +856,8 @@ export function createMagicCircle(camera) {
       target + (current - target) * Math.exp(-rate * dt);
 
     /*
-     * The consecutive hold: the main circle stays *active* for the whole five
-     * seconds of fire time. The release burst's forward sweep is cancelled
+     * The consecutive hold: the main circle stays *active* for the whole of
+     * the fire time. The release burst's forward sweep is cancelled
      * while the hold counts (a held circle that jumps a metre and a half away
      * and snaps back reads as a glitch), and for as long as no new chant owns
      * the circle, its visibility and charge rest at a floor instead of fading
@@ -1074,6 +1078,13 @@ export function createMagicCircle(camera) {
       } else {
         for (const sc of sideCircles) {
           sc.g.visible = true;
+          // The main circle's base colour, and nothing else: one hue, live.
+          sc.sigCoreMat.color.copy(circleColor);
+          sc.sigOuterMat.color.copy(circleColor);
+          sc.sigMidMat.color.copy(circleColor);
+          sc.sigInnerMat.color.copy(circleColor);
+          sc.sigShardMat.color.copy(circleColor);
+          sc.sigPMat.color.copy(circleColor);
           sc.kick = Math.max(0, sc.kick - dt * 3.4);
           const dirn = sc.side < 0 ? 1 : -1;
           const pulse = 0.72 + 0.28 * Math.sin(volleyTime * 3.2 + (sc.side < 0 ? 0 : Math.PI));

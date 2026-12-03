@@ -143,11 +143,15 @@ test('the echoes carry half power', () => {
   assert.equal(CONSECUTIVE_POWER, 0.5);
 });
 
-test('the sigils burn gold, whatever the chant named', () => {
-  // The light school's own palette: the word's identity is the same from
-  // across the arena for every element it carries.
+test('the word burns gold; the sigils wear the main circle', () => {
+  // Gold is the *word's* identity — the typed word in the chant mirror and
+  // the halo around the hero circle — so the palette constants stay, and the
+  // sigils themselves take the main circle's base colour (see test-sigils).
   assert.equal(CONSECUTIVE_GLOW.color, 0xffd166);
   assert.equal(CONSECUTIVE_GLOW.accent, 0xfffbe8);
+  // The storm is fast and short: a bolt every 0.45 s inside 3.5 s.
+  assert.equal(CONSECUTIVE_CADENCE, 0.45);
+  assert.equal(CONSECUTIVE_WINDOW, 3.5);
 });
 
 test('the word costs double the mana of the spell itself', () => {
@@ -166,14 +170,16 @@ test('every consecutive hit loses a further 20% of its damage', () => {
   // Half power, then 20% off: a bolt lands at 40% of the real cast.
   const perBolt = CONSECUTIVE_POWER * CONSECUTIVE_DAMAGE_SCALE;
   assert.ok(Math.abs(perBolt - 0.4) < 1e-9);
-  // And the whole storm is honest arithmetic, not nine free spells.
+  // And the whole storm is honest arithmetic, not seven free spells.
   const shots = consecutiveVolley({ random: () => 0 });
   assert.ok(shots.length * perBolt > 2, 'the stream is still worth fighting through');
 });
 
 test('the stream fires one bolt after another, alternating sigils', () => {
   const shots = consecutiveVolley({ random: () => 0 });
-  assert.ok(shots.length >= 8, `a window should be a stream, got ${shots.length}`);
+  // 0.45, 0.90, 1.35, 1.80, 2.25, 2.70, 3.15 — seven bolts, and the eighth
+  // (3.60) is past the window. Fast, and *short*.
+  assert.equal(shots.length, 7, `a fast, short storm, got ${shots.length}`);
   // Sorted by delay, alternating sides, starting on the left.
   for (let i = 1; i < shots.length; i++) {
     assert.ok(shots[i].delay > shots[i - 1].delay, 'delays increase');
@@ -186,6 +192,8 @@ test('the stream fires one bolt after another, alternating sigils', () => {
 test('the stream keeps its cadence and lands inside the window, jitter or no jitter', () => {
   for (const roll of [() => 0, () => 0.5, () => 1]) {
     const shots = consecutiveVolley({ random: roll });
+    // The jitter shifts the start, never the shape: still seven bolts.
+    assert.equal(shots.length, 7, 'the stream keeps its length, jitter or no jitter');
     const last = shots[shots.length - 1];
     assert.ok(last.delay <= CONSECUTIVE_WINDOW + 1e-9, 'the last bolt lands inside the window');
     for (let i = 1; i < shots.length; i++) {

@@ -2,15 +2,17 @@
  * Headless tests for the consecutive sigil rig in `circle.js`.
  *
  * The sigils are the on-screen halves of the consecutive volley: two smaller
- * golden circles that snap in beside the hero circle when the word is spoken,
- * stay for the volley window, kick gold when a shot leaves through them, and
- * fold away on their own when the window is up. The bolts they throw are
- * arithmetic (see `test-sphere.mjs`); this file is the *picture's* contract:
+ * circles that snap in beside the hero circle when the word is spoken, stay
+ * for the volley window, kick when a shot leaves through them, and fold away
+ * on their own when the window is up. They wear the main circle's *base
+ * colour* — one hue, live — while the gold belongs to the word itself (the
+ * typed word in the chant mirror, the halo around the hero circle). The bolts
+ * they throw are arithmetic (see `test-sphere.mjs`); this file is the
+ * *picture's* contract:
  *
  *   - they exist, hidden, built once at construction;
- *   - `openVolley` makes them appear beside the hero circle, in gold, whatever
- *     element the chant named — `setAnalysis` recolouring the hero must never
- *     touch them;
+ *   - `openVolley` makes them appear beside the hero circle, in its base
+ *     colour — `setAnalysis` recolouring the hero drags them with it;
  *   - `volleyMuzzle(side)` is a real place in front of the camera, one sigil
  *     left and one right — where a bolt's origin is read from;
  *   - `volleyWindow(seconds)` streams for that long and folds away by itself;
@@ -122,7 +124,7 @@ test('the sigils are built hidden, one to a side', () => {
   assert.equal(sides[0].visible, false, 'and they stay hidden with no volley');
 });
 
-test('openVolley lights them beside the hero circle, in gold', () => {
+test('openVolley lights them beside the hero circle, in its own colour', () => {
   const { api, sides } = rig();
   api.openVolley();
   step(api, 40);
@@ -133,17 +135,22 @@ test('openVolley lights them beside the hero circle, in gold', () => {
     for (const o of ops) {
       assert.ok(Number.isFinite(o) && o >= 0 && o <= 1, 'opacity stays legal');
     }
-    // Gold, whatever the hero circle is wearing.
+    // One hue, live: the whole rig wears the main circle's base colour —
+    // every layer the same colour, because there is only one colour to wear.
     const colors = [];
     side.traverse((obj) => {
       if (obj.material?.color) colors.push(obj.material.color.getHex());
     });
-    assert.ok(colors.includes(0xffd166), 'the rune disc burns gold');
-    assert.ok(colors.includes(0xfffbe8), 'the core burns warm white');
+    assert.ok(colors.length > 0, 'the sigil has painted parts');
+    for (const hex of colors) {
+      assert.equal(hex, colors[0], `every layer wears the same hue (got ${hex} vs ${colors[0]})`);
+    }
+    // With no chant named yet, that hue is the hero circle's resting base.
+    assert.equal(colors[0], 0x9a7cff, 'the arcane resting base');
   }
 });
 
-test('recolouring the hero circle for a chant never touches the sigils', () => {
+test('recolouring the hero circle drags the sigils with it', () => {
   const { api, sides } = rig();
   api.openVolley();
   step(api, 40);
@@ -161,8 +168,10 @@ test('recolouring the hero circle for a chant never touches the sigils', () => {
     side.traverse((obj) => {
       if (obj.material?.color) colors.push(obj.material.color.getHex());
     });
-    assert.ok(colors.includes(0xffd166), 'still gold after a fire chant recolours the hero');
-    assert.ok(!colors.includes(0xff3b00), 'no fire red leaked into the sigils');
+    assert.ok(colors.includes(0xff3b00), 'the sigils wear the fire base colour');
+    for (const hex of colors) {
+      assert.equal(hex, 0xff3b00, `one hue, live — no layer left behind (got ${hex})`);
+    }
   }
 });
 
@@ -182,7 +191,7 @@ test('the muzzle is a real place in front of the camera, one sigil to a side', (
   assert.ok(Math.abs(left.x) > 0.8 && Math.abs(right.x) > 0.8, 'well clear of the hero circle');
 });
 
-test('a shot kicks its sigil gold without breaking the fade', () => {
+test('a shot kicks its sigil without breaking the fade', () => {
   const { api, sides } = rig();
   api.openVolley();
   step(api, 40);
