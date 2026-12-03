@@ -775,6 +775,550 @@ const SPELL_BUILDERS = {
   rockthrow: buildBoulder,
 };
 
+// ---------------------------------------------------------------------------
+// Name-driven silhouettes
+// ---------------------------------------------------------------------------
+
+/*
+ * Sixteen ways for a bolt to look like the spell that fired it.
+ *
+ * The substance table says what a spell is *made of*; this says what shape the
+ * name promises. "Maelstrom" should not fly as the same orb "Fireball" does —
+ * it should fly as the thing its own name draws: a collapsing column of rings.
+ * Every builder here returns `{ group, animate }`, drawn from the substance's
+ * palette so one silhouette serves all twelve substances, and `animate(t)`
+ * owns the motion the generic tumble would otherwise apply.
+ *
+ * Shapes that have a *front* — a portal, a ward, a lance, a pair of wings, an
+ * eye — set `faceVelocity` on their group, and the cast path yaws them to the
+ * direction of flight, so a ward travels shield-first.
+ */
+
+/** A collapsing column of counter-rotating rings: cyclones, maelstroms, storms. */
+function buildShapeVortex(sub) {
+  const group = new THREE.Group();
+  const rings = [];
+  for (let i = 0; i < 4; i++) {
+    const r = 0.16 + i * 0.13;
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(r, 0.028 + i * 0.008, 6, 26),
+      additiveMat({ color: i % 2 ? sub.accent : sub.glow, opacity: 0.85 - i * 0.13 }),
+    );
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = (i - 1.5) * 0.15;
+    group.add(ring);
+    rings.push({ mesh: ring, speed: (i % 2 ? -1 : 1) * (2.2 + i * 0.9) });
+  }
+  const core = new THREE.Mesh(new THREE.SphereGeometry(0.13, 8, 8), additiveMat({ color: sub.core, opacity: 0.95 }));
+  group.add(core);
+  return {
+    group,
+    animate(t) {
+      for (const r of rings) {
+        r.mesh.rotation.z = t * r.speed;
+        r.mesh.position.y += Math.sin(t * 5 + r.speed) * 0.0006;
+      }
+      core.scale.setScalar(1 + Math.sin(t * 11) * 0.14);
+    },
+  };
+}
+
+/** A ring with a held breath of light inside it: gates, portals, rifts, maws. */
+function buildShapePortal(sub) {
+  const group = new THREE.Group();
+  group.userData.faceVelocity = true;
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(0.42, 0.05, 8, 34),
+    standardMat({
+      color: sub.core, emissive: sub.emissive, emissiveIntensity: 1.1,
+      roughness: sub.roughness, metalness: sub.metalness,
+    }),
+  );
+  group.add(ring);
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(0.38, 26), additiveMat({ color: sub.glow, opacity: 0.5 }));
+  group.add(disc);
+  const inner = new THREE.Mesh(new THREE.CircleGeometry(0.19, 20), additiveMat({ color: sub.accent, opacity: 0.8 }));
+  inner.position.z = 0.012;
+  group.add(inner);
+  const sparks = [];
+  for (let i = 0; i < 5; i++) {
+    const s = new THREE.Mesh(new THREE.OctahedronGeometry(0.035, 0), additiveMat({ color: sub.accent, opacity: 0.9 }));
+    group.add(s);
+    sparks.push({ mesh: s, a: (i / 5) * Math.PI * 2, speed: 1.6 + i * 0.35 });
+  }
+  return {
+    group,
+    animate(t) {
+      ring.rotation.z = t * 0.9;
+      disc.material.opacity = 0.42 + Math.sin(t * 7) * 0.12;
+      inner.scale.setScalar(1 + Math.sin(t * 9 + 1) * 0.16);
+      for (const s of sparks) {
+        const a = s.a + t * s.speed;
+        s.mesh.position.set(Math.cos(a) * 0.46, Math.sin(a) * 0.46, Math.sin(a * 2) * 0.07);
+      }
+    },
+  };
+}
+
+/** A radiant star: cores of suns, novae and judgements. */
+function buildShapeStar(sub) {
+  const group = new THREE.Group();
+  const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.17, 1), additiveMat({ color: 0xffffff, opacity: 0.95 }));
+  group.add(core);
+  const up = new THREE.Vector3(0, 1, 0);
+  const spike = (angle, len, rad, color, plane) => {
+    const m = new THREE.Mesh(new THREE.ConeGeometry(rad, len, 4), additiveMat({ color, opacity: 0.9 }));
+    const dir = plane === 'xy'
+      ? new THREE.Vector3(Math.cos(angle), Math.sin(angle), 0)
+      : new THREE.Vector3(Math.cos(angle), 0, Math.sin(angle));
+    m.position.copy(dir).multiplyScalar(len * 0.5 + 0.06);
+    m.quaternion.setFromUnitVectors(up, dir);
+    group.add(m);
+  };
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const long = i % 2 === 0;
+    spike(a, long ? 0.62 : 0.4, long ? 0.045 : 0.035, long ? sub.accent : sub.glow, 'xy');
+  }
+  for (let i = 0; i < 4; i++) spike((i / 4) * Math.PI * 2 + 0.4, 0.3, 0.028, sub.glow, 'xz');
+  return {
+    group,
+    animate(t) {
+      group.rotation.z = t * 0.9;
+      core.scale.setScalar(1 + Math.sin(t * 13) * 0.15);
+    },
+  };
+}
+
+/** A cluster of forward-thrust jagged spikes: fangs, thorns, quakes. */
+function buildShapeSpikes(sub) {
+  const group = new THREE.Group();
+  const mat = standardMat({
+    color: sub.core, emissive: sub.emissive, emissiveIntensity: 0.5,
+    roughness: sub.roughness, metalness: sub.metalness, flatShading: true,
+  });
+  const up = new THREE.Vector3(0, 1, 0);
+  const specs = [
+    [0, 0, 0, 0.52, 0.1],
+    [0.15, 0.1, -0.1, 0.36, 0.075],
+    [-0.14, 0.12, -0.06, 0.32, 0.07],
+    [0.1, -0.15, -0.12, 0.3, 0.065],
+    [-0.12, -0.1, -0.02, 0.26, 0.055],
+  ];
+  for (const [x, y, z, len, rad] of specs) {
+    const spike = new THREE.Mesh(new THREE.ConeGeometry(rad, len, 5), mat);
+    spike.position.set(x, y, z);
+    spike.quaternion.setFromUnitVectors(up, new THREE.Vector3(x * 0.9, y * 0.9, 1).normalize());
+    group.add(spike);
+  }
+  const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.1, 0), additiveMat({ color: sub.glow, opacity: 0.8 }));
+  group.add(core);
+  return {
+    group,
+    animate(t) {
+      core.scale.setScalar(1 + Math.sin(t * 10) * 0.16);
+      group.rotation.z = Math.sin(t * 3.1) * 0.12;
+    },
+  };
+}
+
+/** A crest of undulating beads: tides, waves, surges, floods. */
+function buildShapeWave(sub) {
+  const group = new THREE.Group();
+  const beads = [];
+  const N = 7;
+  for (let i = 0; i < N; i++) {
+    const bead = new THREE.Mesh(
+      new THREE.SphereGeometry(0.095 - i * 0.008, 7, 6),
+      additiveMat({ color: i % 2 ? sub.glow : sub.accent, opacity: 0.85 }),
+    );
+    bead.scale.set(1.5, 0.55, 1);
+    group.add(bead);
+    beads.push(bead);
+  }
+  return {
+    group,
+    animate(t) {
+      for (let i = 0; i < N; i++) {
+        const x = (i - (N - 1) / 2) * 0.145;
+        beads[i].position.set(x, Math.sin(t * 8 + i * 0.9) * 0.09, Math.cos(t * 6 + i * 0.7) * 0.05);
+        beads[i].rotation.z = Math.cos(t * 8 + i * 0.9) * 0.45;
+      }
+    },
+  };
+}
+
+/** Three orbs on a rippling spine with rods between: whips, chains, cascades. */
+function buildShapeChainshot(sub) {
+  const group = new THREE.Group();
+  const orbs = [];
+  const rods = [];
+  for (let i = 0; i < 3; i++) {
+    const orb = new THREE.Mesh(new THREE.SphereGeometry(0.115 - i * 0.015, 8, 7), additiveMat({ color: i === 1 ? sub.accent : sub.glow, opacity: 0.95 }));
+    group.add(orb);
+    orbs.push(orb);
+  }
+  for (let i = 0; i < 2; i++) {
+    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.3, 5), additiveMat({ color: sub.core, opacity: 0.8 }));
+    group.add(rod);
+    rods.push(rod);
+  }
+  const up = new THREE.Vector3(0, 1, 0);
+  return {
+    group,
+    animate(t) {
+      const pts = orbs.map((_, i) => new THREE.Vector3(
+        Math.sin(t * 10 - i * 1.1) * 0.07,
+        Math.cos(t * 9 - i * 1.4) * 0.06,
+        (i - 1) * 0.3,
+      ));
+      for (let i = 0; i < 3; i++) orbs[i].position.copy(pts[i]);
+      for (let i = 0; i < 2; i++) {
+        const a = pts[i];
+        const b = pts[i + 1];
+        const mid = a.clone().add(b).multiplyScalar(0.5);
+        rods[i].position.copy(mid);
+        rods[i].scale.y = a.distanceTo(b) / 0.3;
+        rods[i].quaternion.setFromUnitVectors(up, b.clone().sub(a).normalize());
+      }
+    },
+  };
+}
+
+/** A scatter of orbiting motes: sparks, swarms, hail, spores. */
+function buildShapeSwarm(sub) {
+  const group = new THREE.Group();
+  const core = new THREE.Mesh(new THREE.SphereGeometry(0.07, 7, 6), additiveMat({ color: sub.accent, opacity: 0.9 }));
+  group.add(core);
+  const motes = [];
+  for (let i = 0; i < 6; i++) {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(0.042, 6, 5), additiveMat({ color: i % 2 ? sub.glow : sub.accent, opacity: 0.85 }));
+    group.add(m);
+    motes.push({ mesh: m, ph: i * 1.05, sp: 2.6 + (i % 3) * 0.8, r: 0.22 + (i % 3) * 0.07 });
+  }
+  return {
+    group,
+    animate(t) {
+      core.scale.setScalar(1 + Math.sin(t * 12) * 0.18);
+      for (const m of motes) {
+        const a = t * m.sp + m.ph;
+        m.mesh.position.set(Math.sin(a) * m.r, Math.sin(a * 1.31 + m.ph) * m.r * 0.8, Math.cos(a * 0.87) * m.r);
+      }
+    },
+  };
+}
+
+/** Layered arc plates travelling shield-first: wards, veils, aegis, cages. */
+function buildShapeWardplate(sub) {
+  const group = new THREE.Group();
+  group.userData.faceVelocity = true;
+  const plates = [];
+  const specs = [
+    [0.3, 0.4, -0.7, 1.4, 0.1],
+    [0.42, 0.5, 1.6, 2.2, -0.06],
+    [0.54, 0.6, 3.6, 1.6, 0.05],
+  ];
+  for (const [ri, ro, start, len, z] of specs) {
+    const plate = new THREE.Mesh(
+      new THREE.RingGeometry(ri, ro, 20, 1, start, len),
+      additiveMat({ color: sub.glow, opacity: 0.5 }),
+    );
+    plate.position.z = z;
+    group.add(plate);
+    plates.push({ mesh: plate, dir: z > 0 ? 1 : -1, base: z });
+  }
+  const boss = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 7), additiveMat({ color: sub.accent, opacity: 0.95 }));
+  group.add(boss);
+  return {
+    group,
+    animate(t) {
+      for (const p of plates) {
+        p.mesh.rotation.z = Math.sin(t * 2.4) * 0.16 * p.dir;
+        p.mesh.material.opacity = 0.42 + Math.sin(t * 6 + p.base * 9) * 0.12;
+      }
+      boss.scale.setScalar(1 + Math.sin(t * 8) * 0.1);
+    },
+  };
+}
+
+/** Nested sonar shells: pulses, hearts, claps, drains. */
+function buildShapePulse(sub) {
+  const group = new THREE.Group();
+  const core = new THREE.Mesh(new THREE.SphereGeometry(0.14, 9, 8), additiveMat({ color: sub.accent, opacity: 0.95 }));
+  group.add(core);
+  const shells = [];
+  for (let i = 0; i < 2; i++) {
+    const shell = new THREE.Mesh(
+      new THREE.SphereGeometry(0.3 + i * 0.14, 12, 9),
+      additiveMat({ color: i ? sub.glow : sub.rim || sub.accent, opacity: 0.4, wireframe: true }),
+    );
+    group.add(shell);
+    shells.push({ mesh: shell, phase: i * 0.5 });
+  }
+  return {
+    group,
+    animate(t) {
+      core.scale.setScalar(1 + Math.sin(t * 10) * 0.12);
+      for (const s of shells) {
+        const k = ((t * 1.4 + s.phase) % 1);
+        s.mesh.scale.setScalar(0.8 + k * 0.9);
+        s.mesh.material.opacity = 0.45 * (1 - k);
+      }
+    },
+  };
+}
+
+/** Two feathered fans that beat: wings, plumes, seraphs, phoenixes. */
+function buildShapeWings(sub) {
+  const group = new THREE.Group();
+  group.userData.faceVelocity = true;
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 7), additiveMat({ color: sub.core, opacity: 0.95 }));
+  body.scale.set(0.8, 0.8, 1.5);
+  group.add(body);
+  const fans = [];
+  const up = new THREE.Vector3(0, 1, 0);
+  for (const side of [-1, 1]) {
+    const fan = new THREE.Group();
+    for (let i = 0; i < 4; i++) {
+      const feather = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.5 - i * 0.06, 4), additiveMat({ color: i % 2 ? sub.accent : sub.glow, opacity: 0.85 }));
+      const dir = new THREE.Vector3(side * (0.75 + i * 0.12), 0.42 - i * 0.16, -0.3 - i * 0.1).normalize();
+      feather.position.copy(dir).multiplyScalar(0.24);
+      feather.quaternion.setFromUnitVectors(up, dir);
+      fan.add(feather);
+    }
+    group.add(fan);
+    fans.push({ fan, side });
+  }
+  return {
+    group,
+    animate(t) {
+      const beat = Math.sin(t * 9) * 0.5;
+      for (const f of fans) f.fan.rotation.z = beat * f.side * 0.5;
+      body.position.z = Math.sin(t * 9) * 0.03;
+    },
+  };
+}
+
+/** Pale angular shards: bones, skulls, ossuaries, wither and rot. */
+function buildShapeBones(sub) {
+  const group = new THREE.Group();
+  const mat = standardMat({
+    color: sub.accent, emissive: sub.emissive, emissiveIntensity: 0.35,
+    roughness: 0.75, metalness: 0.05, flatShading: true,
+  });
+  const specs = [
+    [0, 0, 0, 0.15], [0.16, 0.1, -0.08, 0.11], [-0.15, 0.08, -0.04, 0.1],
+    [0.08, -0.15, -0.1, 0.09], [-0.1, -0.12, 0.06, 0.08],
+  ];
+  for (const [x, y, z, s] of specs) {
+    const bit = new THREE.Mesh(new THREE.TetrahedronGeometry(s, 0), mat);
+    bit.position.set(x, y, z);
+    bit.rotation.set(x * 7, y * 9, z * 11);
+    group.add(bit);
+  }
+  const socket = new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 5), additiveMat({ color: sub.glow, opacity: 0.9 }));
+  socket.position.z = 0.14;
+  group.add(socket);
+  return {
+    group,
+    animate(t) {
+      group.rotation.x = Math.sin(t * 4) * 0.14;
+      group.rotation.z = Math.cos(t * 3.4) * 0.12;
+      socket.scale.setScalar(1 + Math.sin(t * 12) * 0.2);
+    },
+  };
+}
+
+/** Faceted prisms in a cluster: crystal, prism, geode, glass, obsidian. */
+function buildShapeCrystals(sub) {
+  const group = new THREE.Group();
+  const mat = standardMat({
+    color: sub.core, emissive: sub.emissive, emissiveIntensity: 0.8,
+    roughness: 0.12, metalness: 0.6, flatShading: true,
+  });
+  const up = new THREE.Vector3(0, 1, 0);
+  const specs = [
+    [0, 0, 0, 0.55, 0.11, 0, 0, 0],
+    [0.16, 0.06, -0.06, 0.34, 0.07, 0.5, 0.3, -0.4],
+    [-0.14, 0.1, -0.02, 0.3, 0.06, -0.4, -0.5, 0.3],
+    [0.04, -0.16, -0.1, 0.26, 0.055, 0.7, 0.2, 0.6],
+  ];
+  for (const [x, y, z, len, rad, rx, ry, rz] of specs) {
+    const prism = new THREE.Mesh(new THREE.CylinderGeometry(rad * 0.25, rad, len, 6), mat);
+    prism.position.set(x, y, z);
+    prism.quaternion.setFromUnitVectors(up, new THREE.Vector3(rx, ry + 1, rz + 0.8).normalize());
+    group.add(prism);
+  }
+  const heart = new THREE.Mesh(new THREE.IcosahedronGeometry(0.08, 0), additiveMat({ color: sub.accent, opacity: 0.9 }));
+  group.add(heart);
+  return {
+    group,
+    animate(t) {
+      group.rotation.y = t * 1.1;
+      heart.scale.setScalar(1 + Math.sin(t * 9) * 0.18);
+    },
+  };
+}
+
+/** A watching orb with an iris that follows: eyes, gazes, vigils. */
+function buildShapeEye(sub) {
+  const group = new THREE.Group();
+  group.userData.faceVelocity = true;
+  const sclera = new THREE.Mesh(
+    new THREE.SphereGeometry(0.22, 12, 10),
+    standardMat({ color: sub.core, emissive: sub.emissive, emissiveIntensity: 0.3, roughness: 0.3, metalness: 0.1 }),
+  );
+  group.add(sclera);
+  const iris = new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.035, 6, 20), additiveMat({ color: sub.glow, opacity: 0.95 }));
+  iris.position.z = 0.17;
+  group.add(iris);
+  const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.05, 7, 6), additiveMat({ color: 0x000000, opacity: 0.9 }));
+  pupil.position.z = 0.21;
+  group.add(pupil);
+  const glint = new THREE.Mesh(new THREE.SphereGeometry(0.018, 5, 4), additiveMat({ color: sub.accent, opacity: 1 }));
+  glint.position.set(0.03, 0.03, 0.24);
+  group.add(glint);
+  return {
+    group,
+    animate(t) {
+      const lx = Math.sin(t * 1.7) * 0.05;
+      const ly = Math.sin(t * 2.3 + 1) * 0.035;
+      pupil.position.x = lx;
+      pupil.position.y = ly;
+      glint.position.x = 0.03 + lx;
+      glint.position.y = 0.03 + ly;
+      iris.rotation.z = t * 0.6;
+    },
+  };
+}
+
+/** Two cones meeting at the waist: hourglasses, aeons, time magic. */
+function buildShapeHourglass(sub) {
+  const group = new THREE.Group();
+  const mat = additiveMat({ color: sub.glow, opacity: 0.6 });
+  const top = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.26, 8), mat);
+  top.position.y = 0.15;
+  group.add(top);
+  const bottom = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.26, 8), mat.clone());
+  bottom.position.y = -0.15;
+  bottom.rotation.x = Math.PI;
+  group.add(bottom);
+  const grain = new THREE.Mesh(new THREE.SphereGeometry(0.045, 6, 5), additiveMat({ color: sub.accent, opacity: 0.95 }));
+  group.add(grain);
+  return {
+    group,
+    animate(t) {
+      group.rotation.y = t * 1.5;
+      grain.position.y = 0.1 - ((t * 0.7) % 1) * 0.2;
+      grain.scale.setScalar(0.8 + Math.sin(t * 14) * 0.25);
+    },
+  };
+}
+
+/** A long thrusting spike with a hot tip and two fins: lances, spears, arrows. */
+function buildShapeLance(sub) {
+  const group = new THREE.Group();
+  group.userData.faceVelocity = true;
+  const shaft = new THREE.Mesh(new THREE.ConeGeometry(0.07, 1.05, 6), additiveMat({ color: sub.glow, opacity: 0.9 }));
+  shaft.rotation.x = Math.PI / 2;
+  shaft.position.z = 0.12;
+  group.add(shaft);
+  const heart = new THREE.Mesh(new THREE.ConeGeometry(0.028, 0.9, 5), additiveMat({ color: 0xffffff, opacity: 0.95 }));
+  heart.rotation.x = Math.PI / 2;
+  heart.position.z = 0.16;
+  group.add(heart);
+  for (const side of [-1, 1]) {
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.015, 0.14), additiveMat({ color: sub.accent, opacity: 0.85 }));
+    fin.position.set(side * 0.09, 0, -0.36);
+    fin.rotation.z = side * 0.5;
+    group.add(fin);
+  }
+  const tip = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: glowTex, color: sub.accent, transparent: true,
+    depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.9,
+  }));
+  tip.scale.setScalar(0.5);
+  tip.position.z = 0.66;
+  group.add(tip);
+  return {
+    group,
+    animate(t) {
+      tip.scale.setScalar(0.44 + Math.sin(t * 15) * 0.08);
+      shaft.rotation.z = t * 2.2;
+    },
+  };
+}
+
+/**
+ * When the name outvotes the substance, at the moment of impact.
+ *
+ * The substance table already gives every burst a motion — ice shatters, lava
+ * spits, void inhales. But a "Supernova" made of fire should not end in the
+ * same lick of flame a "Fire Spark" does: the *name* promises a shape the
+ * burst should have, whatever it is made of. First match wins, and a name
+ * that matches nothing keeps its substance's own motif.
+ */
+const MOTIF_RULES = [
+  [/nova|supernova|explosion|detonate|blast|burst|boom|bang|clap|pulse/, 'shockwave'],
+  /*
+   * `tid`, not `tide`: "Tidal" does not contain the word "tide", and the
+   * substring test would have missed every Tidal-named spell in the tree.
+   */
+  [/tid|wave|surge|torrent|deluge|flood|riptide|tsunami/, 'crescentwave'],
+  [/storm|cyclone|twister|maelstrom|vortex|whirl|tempest|gale|blizzard|hail/, 'vortexburst'],
+  [/spike|quake|tremor|seismic|thorn|fang|fault|fissure|slam|stomp|sinkhole/, 'groundspikes'],
+  [/gate|portal|rift|pillar|column|beacon|monolith|cairn|grave|tomb|ossuary|judgement|judgment|wrath|retribution/, 'pillar'],
+];
+
+/** shape kind -> builder, for the branches `buildSubstanceBolt` dispatches to. */
+const SHAPE_BUILDERS_BY_KIND = {
+  vortex: buildShapeVortex,
+  portal: buildShapePortal,
+  star: buildShapeStar,
+  spikes: buildShapeSpikes,
+  wave: buildShapeWave,
+  chainshot: buildShapeChainshot,
+  swarm: buildShapeSwarm,
+  wardplate: buildShapeWardplate,
+  pulse: buildShapePulse,
+  wings: buildShapeWings,
+  bones: buildShapeBones,
+  crystals: buildShapeCrystals,
+  eye: buildShapeEye,
+  hourglass: buildShapeHourglass,
+  lance: buildShapeLance,
+};
+
+/**
+ * The name's promise, as an ordered list of first-match-wins rules.
+ *
+ * Order is the design: the most specific noun wins. "Solar Lance" is a lance
+ * that happens to be solar, so `lance` sits above `sun`; "Crystal Barbs" are
+ * crystal, so `crystal` sits above `barb`; "Cyclone Wall" is a cyclone, not a
+ * wall, so `cyclone` sits above `wall`. A name that matches nothing falls
+ * through to the substance's own silhouette, and then to the plain orb.
+ */
+const BOLT_SHAPE_RULES = [
+  [/lance|spear|javelin|dart|harpoon|arrow|bolt of/, 'lance'],
+  [/hurricane|tornado|cyclone|twister|maelstrom|whirlwind|vortex|whirl|storm|tempest|blizzard|gale|supercell/, 'vortex'],
+  [/gate|portal|rift|maw/, 'portal'],
+  [/moon|lunar|eclipse|crescent|sickle|penumbra|umbra|night/, 'crescent'],
+  [/nova|supernova|sun|solar|star|flare|radiance|constellation|stell|judgement|judgment|zenith|corona/, 'star'],
+  [/tid|wave|surge|torrent|deluge|flood|riptide|tsunami/, 'wave'],
+  [/whip|lash|chain|cascade/, 'chainshot'],
+  [/crystal|prism|geode|glass|diamond|mirror|obsidian|gem/, 'crystals'],
+  [/spike|fang|barb|thorn|needle|quake|tremor|seismic|fault|fissure|orogeny/, 'spikes'],
+  [/swarm|mote|spark|hail|locust|moth|spore/, 'swarm'],
+  [/ward|shield|veil|aegis|barrier|bulwark|canopy|rampart|fortress|sanctuary|shell|wall|cage|prison|screen|mantle|shroud|cloak|hide|skin/, 'wardplate'],
+  [/pulse|heart|resonance|clap|boom|pressure|drain|siphon/, 'pulse'],
+  [/wing|feather|plume|seraph|angel|ascend|rebirth|phoenix/, 'wings'],
+  [/bone|skull|skeleton|ossuary|fossil|cairn|grave|tomb|relic|wither|rot|blight|hex|ruin/, 'bones'],
+  [/eye|gaze|vigil|overseer/, 'eye'],
+  [/hourglass|eternal|aeon|chrono|time|moment/, 'hourglass'],
+  [/lightning|thunder|static|arc|jolt|ionis|ioniz|electro/, 'arc'],
+  [/shard|splinter|slash|cut|blade|edge|saber|sword/, 'shard'],
+];
+
 /**
  * The travelling body of a bolt, built from its substance.
  *
@@ -787,8 +1331,22 @@ export function buildSubstanceBolt(sub, shape = 'orb') {
   const group = new THREE.Group();
   const shapeKind = shape || 'orb';
 
+  /*
+   * A crescent is not a body with decorations, it is a finished visual with
+   * its own flight behaviour — the same blade Wind Cutter flies. Hand the
+   * whole contract to its builder rather than forcing it into the body/glow/
+   * bits mould below.
+   */
+  if (shapeKind === 'crescent') {
+    const c = buildCrescent(sub.glow, sub.accent, 0.95);
+    c.color = sub.glow;
+    c.group.userData.faceVelocity = true;
+    return c;
+  }
+
   // ---------------------------------------------------------------- body
   let body;
+  let animateBody = null;
   if (shapeKind === 'shard') {
     // A long splinter: a narrow cone, doubled, so it reads as sharp from any
     // angle rather than as a spike seen end-on.
@@ -836,6 +1394,13 @@ export function buildSubstanceBolt(sub, shape = 'orb') {
       seg.rotation.z = (i - 1) * 0.5;
       body.add(seg);
     }
+  } else if (SHAPE_BUILDERS_BY_KIND[shapeKind]) {
+    // The name-driven silhouettes: a vortex, a portal, a star, a flight of
+    // wings — fifteen shapes, each drawn from the substance's own palette so
+    // every element can fly any of them.
+    const made = SHAPE_BUILDERS_BY_KIND[shapeKind](sub);
+    body = made.group;
+    animateBody = made.animate;
   } else {
     // The default: an irregular crystal core inside a soft shell.
     body = new THREE.Mesh(
@@ -919,7 +1484,11 @@ export function buildSubstanceBolt(sub, shape = 'orb') {
   return {
     group,
     update(t) {
-      if (body.rotation) {
+      if (animateBody) {
+        // The shape owns its motion: rings counter-rotate, wings beat, the
+        // eye's pupil darts. The generic tumble would fight all of that.
+        animateBody(t);
+      } else if (body.rotation) {
         body.rotation.x += 0.05;
         body.rotation.y += 0.07;
       } else if (body.children) {
@@ -949,10 +1518,23 @@ export function boltBodyFor(spell) {
   const sub = spell && spell.substance ? spell.substance : null;
   const name = String((spell && spell.name) || '').toLowerCase();
   let shape = 'orb';
-  if (/lance|spear|bolt of|shard|spike|splinter|javelin/.test(name)) shape = 'shard';
-  else if (/lightning|thunder|static|arc|jolt/.test(name)) shape = 'arc';
-  else if (sub && (sub.rocky || sub.id === 'earth')) shape = 'rock';
-  else if (sub && sub.shards) shape = 'shard';
+  /*
+   * The name gets the first word, in the order the rules are written: a
+   * "Solar Lance" flies as a lance, not as a sun, and "Crystal Barbs" fly as
+   * crystal, not as barbs. A name that promises nothing specific falls
+   * through to what the substance is made of — rocky stuff is a lump, ice is
+   * a splinter — and a substance that says nothing at all is an orb.
+   */
+  for (const [re, kind] of BOLT_SHAPE_RULES) {
+    if (re.test(name)) {
+      shape = kind;
+      break;
+    }
+  }
+  if (shape === 'orb') {
+    if (sub && (sub.rocky || sub.id === 'earth')) shape = 'rock';
+    else if (sub && sub.shards) shape = 'shard';
+  }
   return buildSubstanceBolt(sub || SUBSTANCES[0], shape);
 }
 
@@ -1145,6 +1727,15 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
       visual = (BUILDERS[element] || buildFireBolt)();
     }
     visual.group.position.copy(origin);
+    /*
+     * A shape with a front — a portal ring, a ward plate, a lance tip, a pair
+     * of wings, an iris — travels the way it is drawn. Yaw only, never pitch:
+     * the same reason the slash refuses `lookAt`, a steep aim must not tip a
+     * ward onto its face.
+     */
+    if (visual.group.userData.faceVelocity && direction) {
+      visual.group.rotation.y = Math.atan2(direction.x, direction.z);
+    }
     scene.add(visual.group);
 
     const radius = 0.3 + Math.min(0.55, power * 0.05);
@@ -1392,9 +1983,9 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
       },
       dispose() {
         scene.remove(pillar);
-        pillar.children.forEach((c) => {
-          c.geometry.dispose();
-          c.material.dispose();
+        pillar.traverse((o) => {
+          if (o.geometry) o.geometry.dispose();
+          if (o.material && o.material.dispose) o.material.dispose();
         });
       },
     });
@@ -1447,9 +2038,9 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
       },
       dispose() {
         scene.remove(splash);
-        splash.children.forEach((c) => {
-          c.geometry.dispose();
-          c.material.dispose();
+        splash.traverse((o) => {
+          if (o.geometry) o.geometry.dispose();
+          if (o.material && o.material.dispose) o.material.dispose();
         });
       },
     });
@@ -1565,9 +2156,9 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
       },
       dispose() {
         scene.remove(vortex);
-        vortex.children.forEach((c) => {
-          c.geometry.dispose();
-          c.material.dispose();
+        vortex.traverse((o) => {
+          if (o.geometry) o.geometry.dispose();
+          if (o.material && o.material.dispose) o.material.dispose();
         });
       },
     });
@@ -1676,9 +2267,9 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
       },
       dispose() {
         scene.remove(sparkGroup);
-        sparkGroup.children.forEach((c) => {
-          c.geometry.dispose();
-          c.material.dispose();
+        sparkGroup.traverse((o) => {
+          if (o.geometry) o.geometry.dispose();
+          if (o.material && o.material.dispose) o.material.dispose();
         });
       },
     });
@@ -1782,7 +2373,20 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
    */
   function spawnMotif(p, pos, scale) {
     const pal = paletteFor(p);
-    const motif = pal.motif;
+    /*
+     * The substance says how this stuff breaks; the name gets a vote when it
+     * promises a whole different shape — a "Supernova" bursts as a shockwave
+     * even though it is made of fire, and "Tidal Cataclysm" rolls in as a
+     * wave even though the sea underneath it is not water.
+     */
+    let motif = pal.motif;
+    const titleText = String((p && p.title) || '').toLowerCase();
+    for (const [re, m] of MOTIF_RULES) {
+      if (re.test(titleText)) {
+        motif = m;
+        break;
+      }
+    }
     if (!motif) return;
     const group = new THREE.Group();
     group.position.copy(pos);
@@ -1826,9 +2430,15 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
         },
         dispose() {
           scene.remove(group);
-          group.children.forEach((c) => {
-            c.geometry.dispose();
-            c.material.dispose();
+          /*
+           * `traverse`, not `children`: some motifs nest a group inside the
+           * motif group (the void's inhale ring owns a group of spokes), and
+           * a Group has no geometry to dispose — walking children blindly
+           * threw a TypeError there and never removed the effect.
+           */
+          group.traverse((o) => {
+            if (o.geometry) o.geometry.dispose();
+            if (o.material && o.material.dispose) o.material.dispose();
           });
         },
       });
@@ -1877,9 +2487,15 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
         },
         dispose() {
           scene.remove(group);
-          group.children.forEach((c) => {
-            c.geometry.dispose();
-            c.material.dispose();
+          /*
+           * `traverse`, not `children`: some motifs nest a group inside the
+           * motif group (the void's inhale ring owns a group of spokes), and
+           * a Group has no geometry to dispose — walking children blindly
+           * threw a TypeError there and never removed the effect.
+           */
+          group.traverse((o) => {
+            if (o.geometry) o.geometry.dispose();
+            if (o.material && o.material.dispose) o.material.dispose();
           });
         },
       });
@@ -1923,9 +2539,15 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
         },
         dispose() {
           scene.remove(group);
-          group.children.forEach((c) => {
-            c.geometry.dispose();
-            c.material.dispose();
+          /*
+           * `traverse`, not `children`: some motifs nest a group inside the
+           * motif group (the void's inhale ring owns a group of spokes), and
+           * a Group has no geometry to dispose — walking children blindly
+           * threw a TypeError there and never removed the effect.
+           */
+          group.traverse((o) => {
+            if (o.geometry) o.geometry.dispose();
+            if (o.material && o.material.dispose) o.material.dispose();
           });
         },
       });
@@ -1975,9 +2597,15 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
         },
         dispose() {
           scene.remove(group);
-          group.children.forEach((c) => {
-            c.geometry.dispose();
-            c.material.dispose();
+          /*
+           * `traverse`, not `children`: some motifs nest a group inside the
+           * motif group (the void's inhale ring owns a group of spokes), and
+           * a Group has no geometry to dispose — walking children blindly
+           * threw a TypeError there and never removed the effect.
+           */
+          group.traverse((o) => {
+            if (o.geometry) o.geometry.dispose();
+            if (o.material && o.material.dispose) o.material.dispose();
           });
         },
       });
@@ -2042,9 +2670,15 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
         },
         dispose() {
           scene.remove(group);
-          group.children.forEach((c) => {
-            c.geometry.dispose();
-            c.material.dispose();
+          /*
+           * `traverse`, not `children`: some motifs nest a group inside the
+           * motif group (the void's inhale ring owns a group of spokes), and
+           * a Group has no geometry to dispose — walking children blindly
+           * threw a TypeError there and never removed the effect.
+           */
+          group.traverse((o) => {
+            if (o.geometry) o.geometry.dispose();
+            if (o.material && o.material.dispose) o.material.dispose();
           });
         },
       });
@@ -2113,9 +2747,15 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
         },
         dispose() {
           scene.remove(group);
-          group.children.forEach((c) => {
-            c.geometry.dispose();
-            c.material.dispose();
+          /*
+           * `traverse`, not `children`: some motifs nest a group inside the
+           * motif group (the void's inhale ring owns a group of spokes), and
+           * a Group has no geometry to dispose — walking children blindly
+           * threw a TypeError there and never removed the effect.
+           */
+          group.traverse((o) => {
+            if (o.geometry) o.geometry.dispose();
+            if (o.material && o.material.dispose) o.material.dispose();
           });
         },
       });
@@ -2156,9 +2796,15 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
         },
         dispose() {
           scene.remove(group);
-          group.children.forEach((c) => {
-            c.geometry.dispose();
-            c.material.dispose();
+          /*
+           * `traverse`, not `children`: some motifs nest a group inside the
+           * motif group (the void's inhale ring owns a group of spokes), and
+           * a Group has no geometry to dispose — walking children blindly
+           * threw a TypeError there and never removed the effect.
+           */
+          group.traverse((o) => {
+            if (o.geometry) o.geometry.dispose();
+            if (o.material && o.material.dispose) o.material.dispose();
           });
         },
       });
@@ -2193,9 +2839,298 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
         },
         dispose() {
           scene.remove(group);
-          group.children.forEach((c) => {
-            c.geometry.dispose();
-            c.material.dispose();
+          /*
+           * `traverse`, not `children`: some motifs nest a group inside the
+           * motif group (the void's inhale ring owns a group of spokes), and
+           * a Group has no geometry to dispose — walking children blindly
+           * threw a TypeError there and never removed the effect.
+           */
+          group.traverse((o) => {
+            if (o.geometry) o.geometry.dispose();
+            if (o.material && o.material.dispose) o.material.dispose();
+          });
+        },
+      });
+    } else if (motif === 'shockwave') {
+      /*
+       * A detonation is *expansion*: two rings racing outward at different
+       * speeds and a skirt of dust thrown ahead of the front. Nothing rises,
+       * nothing falls back — it just gets wider and thinner until it is gone.
+       */
+      const rings = [];
+      for (let i = 0; i < 2; i++) {
+        const ring = new THREE.Mesh(
+          new THREE.TorusGeometry(1, 0.05 - i * 0.018, 6, 42),
+          additiveMat({ color: i ? pal.rim : pal.flash, opacity: 0.85 - i * 0.2 }),
+        );
+        ring.rotation.x = Math.PI / 2;
+        ring.position.y = 0.12 + i * 0.1;
+        group.add(ring);
+        rings.push({ mesh: ring, speed: (3.2 + i * 2.4) * scale });
+      }
+      const dust = [];
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2 + Math.random() * 0.4;
+        const m = new THREE.Mesh(
+          new THREE.SphereGeometry(0.08 + Math.random() * 0.08, 5, 4),
+          additiveMat({ color: pal.debris, opacity: 0.5 }),
+        );
+        group.add(m);
+        dust.push({
+          mesh: m,
+          v: new THREE.Vector3(Math.cos(a) * 2.6 * scale, 1.3 + Math.random(), Math.sin(a) * 2.6 * scale),
+        });
+      }
+      scene.add(group);
+      effects.push({
+        kind: 'motif',
+        object: group,
+        t: 0,
+        life: 0.7,
+        update(dt) {
+          this.t += dt;
+          const k = this.t / this.life;
+          for (const r of rings) {
+            r.mesh.scale.setScalar(0.25 + r.speed * this.t);
+            r.mesh.material.opacity = 0.85 * (1 - k * k);
+          }
+          for (const d of dust) {
+            d.v.y -= 5 * dt;
+            d.mesh.position.addScaledVector(d.v, dt);
+            d.mesh.material.opacity = 0.5 * (1 - k);
+          }
+          return k >= 1;
+        },
+        dispose() {
+          scene.remove(group);
+          /*
+           * `traverse`, not `children`: some motifs nest a group inside the
+           * motif group (the void's inhale ring owns a group of spokes), and
+           * a Group has no geometry to dispose — walking children blindly
+           * threw a TypeError there and never removed the effect.
+           */
+          group.traverse((o) => {
+            if (o.geometry) o.geometry.dispose();
+            if (o.material && o.material.dispose) o.material.dispose();
+          });
+        },
+      });
+    } else if (motif === 'pillar') {
+      /*
+       * A gate, a beacon, a judgement: the burst does not spread, it *rises*.
+       * A column of the substance's own body-light shoots up from the point,
+       * a hot core inside it, and the base ring expands once as it leaves.
+       */
+      const col = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.24 * scale, 0.36 * scale, 6.5, 10, 1, true),
+        additiveMat({ color: pal.body, opacity: 0.5 }),
+      );
+      col.position.y = 3.25;
+      const hot = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.07, 0.11, 6.5, 8, 1, true),
+        additiveMat({ color: pal.flash, opacity: 0.9 }),
+      );
+      hot.position.y = 3.25;
+      const base = new THREE.Mesh(
+        new THREE.TorusGeometry(0.55 * scale, 0.06, 6, 30),
+        additiveMat({ color: pal.rim, opacity: 0.9 }),
+      );
+      base.rotation.x = Math.PI / 2;
+      base.position.y = 0.08;
+      group.add(col, hot, base);
+      scene.add(group);
+      effects.push({
+        kind: 'motif',
+        object: group,
+        t: 0,
+        life: 0.8,
+        update(dt) {
+          this.t += dt;
+          const k = this.t / this.life;
+          // The column arrives in the first fifth of a second, then thins out.
+          const rise = Math.min(1, this.t / 0.16);
+          col.scale.set(rise, 0.2 + rise * 0.8, rise);
+          hot.scale.set(rise, 0.2 + rise * 0.8, rise);
+          col.material.opacity = 0.5 * (1 - k);
+          hot.material.opacity = 0.9 * (1 - k * k);
+          col.rotation.y += dt * 2.4;
+          base.scale.setScalar(1 + k * 1.6);
+          base.material.opacity = 0.9 * (1 - k);
+          return k >= 1;
+        },
+        dispose() {
+          scene.remove(group);
+          /*
+           * `traverse`, not `children`: some motifs nest a group inside the
+           * motif group (the void's inhale ring owns a group of spokes), and
+           * a Group has no geometry to dispose — walking children blindly
+           * threw a TypeError there and never removed the effect.
+           */
+          group.traverse((o) => {
+            if (o.geometry) o.geometry.dispose();
+            if (o.material && o.material.dispose) o.material.dispose();
+          });
+        },
+      });
+    } else if (motif === 'groundspikes') {
+      /*
+       * The ground answers: a ring of spikes erupts outward from the point,
+       * staggered so the row reads as a wave of stone rather than one pop.
+       * They are opaque — this is matter, not light — and they sink back
+       * rather than fading, so the earth looks like it closed over the hit.
+       */
+      const spikes = [];
+      for (let i = 0; i < 7; i++) {
+        const a = (i / 7) * Math.PI * 2 + Math.random() * 0.5;
+        const r = (0.45 + Math.random() * 0.85) * scale;
+        const h = (0.7 + Math.random() * 1.2) * scale;
+        const m = new THREE.Mesh(
+          new THREE.ConeGeometry(0.11 + Math.random() * 0.1, h, 5),
+          standardMat({
+            color: pal.debris, emissive: pal.body, emissiveIntensity: 0.35,
+            roughness: 1, flatShading: true,
+          }),
+        );
+        m.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+        m.rotation.z = (Math.random() - 0.5) * 0.34;
+        m.rotation.x = (Math.random() - 0.5) * 0.34;
+        m.scale.y = 0.001;
+        group.add(m);
+        spikes.push({ mesh: m, h, delay: i * 0.04 });
+      }
+      scene.add(group);
+      effects.push({
+        kind: 'motif',
+        object: group,
+        t: 0,
+        life: 0.95,
+        update(dt) {
+          this.t += dt;
+          const k = this.t / this.life;
+          for (const s of spikes) {
+            const grow = Math.min(1, Math.max(0, (this.t - s.delay) / 0.22));
+            // Overshoot slightly on the way up — stone has weight but not grace.
+            const up = grow < 1 ? grow * grow * (3 - 2 * grow) * 1.12 : 1.12 - Math.min(0.12, (grow - 1) * 0.4);
+            const sink = k > 0.55 ? 1 - (k - 0.55) / 0.45 : 1;
+            s.mesh.scale.y = Math.max(0.001, up * sink);
+            s.mesh.position.y = (s.h * s.mesh.scale.y) / 2;
+          }
+          return k >= 1;
+        },
+        dispose() {
+          scene.remove(group);
+          /*
+           * `traverse`, not `children`: some motifs nest a group inside the
+           * motif group (the void's inhale ring owns a group of spokes), and
+           * a Group has no geometry to dispose — walking children blindly
+           * threw a TypeError there and never removed the effect.
+           */
+          group.traverse((o) => {
+            if (o.geometry) o.geometry.dispose();
+            if (o.material && o.material.dispose) o.material.dispose();
+          });
+        },
+      });
+    } else if (motif === 'vortexburst') {
+      /*
+       * A storm's arrival: three stacked rings that spin *inward*, collapsing
+       * onto the point from above while the whole column lifts a little. The
+       * motion is the opposite of the shockwave — everything converges.
+       */
+      const rings = [];
+      for (let i = 0; i < 3; i++) {
+        const ring = new THREE.Mesh(
+          new THREE.TorusGeometry(1, 0.045, 6, 34),
+          additiveMat({ color: i === 1 ? pal.flash : pal.rim, opacity: 0.8 }),
+        );
+        ring.rotation.x = Math.PI / 2;
+        ring.position.y = 0.3 + i * 0.4;
+        group.add(ring);
+        rings.push({ mesh: ring, dir: i % 2 ? -1 : 1, phase: i * 0.7 });
+      }
+      scene.add(group);
+      effects.push({
+        kind: 'motif',
+        object: group,
+        t: 0,
+        life: 0.8,
+        update(dt) {
+          this.t += dt;
+          const k = this.t / this.life;
+          for (const r of rings) {
+            const squeeze = Math.max(0.05, 1.5 * scale * (1 - k * k) - r.phase * 0.1);
+            r.mesh.scale.setScalar(squeeze);
+            r.mesh.rotation.z += r.dir * dt * 7;
+            r.mesh.position.y += dt * 0.5;
+            r.mesh.material.opacity = 0.8 * (1 - k);
+          }
+          return k >= 1;
+        },
+        dispose() {
+          scene.remove(group);
+          /*
+           * `traverse`, not `children`: some motifs nest a group inside the
+           * motif group (the void's inhale ring owns a group of spokes), and
+           * a Group has no geometry to dispose — walking children blindly
+           * threw a TypeError there and never removed the effect.
+           */
+          group.traverse((o) => {
+            if (o.geometry) o.geometry.dispose();
+            if (o.material && o.material.dispose) o.material.dispose();
+          });
+        },
+      });
+    } else if (motif === 'crescentwave') {
+      /*
+       * Water arrives as a *front*: one wide flat arc that sweeps outward,
+       * thinning as it goes, with two beads running ahead of it the way spray
+       * runs ahead of a tide.
+       */
+      const yaw = Math.random() * Math.PI * 2;
+      const arc = new THREE.Mesh(
+        new THREE.TorusGeometry(1, 0.09, 6, 30, Math.PI * 1.15),
+        additiveMat({ color: pal.rim, opacity: 0.85 }),
+      );
+      arc.rotation.x = Math.PI / 2;
+      arc.rotation.z = yaw;
+      arc.position.y = 0.14;
+      group.add(arc);
+      const beads = [];
+      for (let i = 0; i < 2; i++) {
+        const b = new THREE.Mesh(new THREE.SphereGeometry(0.1, 6, 5), additiveMat({ color: pal.flash, opacity: 0.9 }));
+        b.position.y = 0.2;
+        group.add(b);
+        beads.push({ mesh: b, a: yaw + Math.PI + (i ? 0.5 : -0.5) });
+      }
+      scene.add(group);
+      effects.push({
+        kind: 'motif',
+        object: group,
+        t: 0,
+        life: 0.65,
+        update(dt) {
+          this.t += dt;
+          const k = this.t / this.life;
+          const r = (0.4 + k * 2.6) * scale;
+          arc.scale.set(r, r, 1);
+          arc.material.opacity = 0.85 * (1 - k * k);
+          for (const b of beads) {
+            b.mesh.position.set(Math.cos(b.a) * r * 1.15, 0.2 - k * 0.1, Math.sin(b.a) * r * 1.15);
+            b.mesh.material.opacity = 0.9 * (1 - k);
+          }
+          return k >= 1;
+        },
+        dispose() {
+          scene.remove(group);
+          /*
+           * `traverse`, not `children`: some motifs nest a group inside the
+           * motif group (the void's inhale ring owns a group of spokes), and
+           * a Group has no geometry to dispose — walking children blindly
+           * threw a TypeError there and never removed the effect.
+           */
+          group.traverse((o) => {
+            if (o.geometry) o.geometry.dispose();
+            if (o.material && o.material.dispose) o.material.dispose();
           });
         },
       });
@@ -2745,6 +3680,15 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
       // The dummy records its own hits so the training readout and the HUD's
       // damage numbers both read the same event.
       (target.hits || (target.hits = [])).push({ amount: dealt, element, point: point.clone() });
+      /*
+       * And the ground remembers what landed on it. Every delivery that goes
+       * through `smite` — a hitscan bolt, a nova arm, a cone, a spear, a chain
+       * link, a cut — now breaks the earth the way its own substance says it
+       * should, or the way its name promises when the name outvotes the
+       * substance. A detonating projectile has always had this; a hitscan
+       * bolt landing three metres away had nothing at all.
+       */
+      spawnMotif({ title, element, analysis }, point, Math.min(1.35, 0.75 + dealt / 110));
       hits++;
     };
 
@@ -3039,6 +3983,9 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
          * to sell the travel.
          */
         const shardLen = Math.min(range || 30, 40);
+        // The shards fly in the substance's own light: ice shards are ice-coloured,
+        // magma shards glow molten — the element's accent is only the floor.
+        const shardPal = impactPaletteFor(analysis && analysis.substance, element);
         for (let i = -1; i <= 1; i++) {
           const spread = aim.clone();
           spread.applyAxisAngle(new THREE.Vector3(0, 1, 0), i * 0.05);
@@ -3048,7 +3995,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
 
           const geo = new THREE.CylinderGeometry(0.1, 0.01, 2.4, 5, 1, true);
           geo.translate(0, 1.2, 0);
-          const shard = new THREE.Mesh(geo, additiveMat({ color: info.accent, opacity: 0.95 }));
+          const shard = new THREE.Mesh(geo, additiveMat({ color: shardPal.glow ?? info.accent, opacity: 0.95 }));
           shard.position.copy(origin2).addScaledVector(spread, shardLen * 0.82);
           shard.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), spread);
           scene.add(shard);
