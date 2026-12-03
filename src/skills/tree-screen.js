@@ -400,7 +400,17 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
     isOpen,
     refresh,
     sync,
-    map,
+    /*
+     * A live getter, not a captured value.
+     *
+     * `map` is reassigned every time the register changes, and this object is
+     * built once. Exporting it by value handed every caller the map that happened
+     * to exist at construction — which was `null` — so anything asking the tree
+     * "where is the camera" addressed a detached map.
+     */
+    get map() {
+      return map;
+    },
     panel,
     render: refresh,
     // The register API, so the pause menu and the tests can read and set it.

@@ -3029,6 +3029,7 @@ window.__mageArena = {
   submitChant,
   armComposer,
   world,
+  skillTree,
   previewMove,
   nameCatalogue,
   fireAbility,

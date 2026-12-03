@@ -222,6 +222,15 @@ const REGISTER_PROFILE = {
     coreRadius: 3.4,
     school: [17, 29, 41, 53],
     capstone: 65,
+    /*
+     * Open close on the school wheel.
+     *
+     * This tab is 150 branch nodes on a wide wheel; its outer rings are meant to
+     * be found by zooming out, and fitting them all on open throws away the
+     * closeness that makes the six schools legible. The schools and the first
+     * branches are what a player is choosing between.
+     */
+    openShare: 0.5,
     wedge: 0.62,
     capFan: 0.30,
     schoolRadius: { basic: 1.7, intermediate: 2.0, advanced: 2.3, master: 2.6, ultimate: 3.0, transformation: 3.3 },
@@ -234,12 +243,38 @@ const REGISTER_PROFILE = {
   2: {
     core: 7.0,
     coreRadius: 2.8,
-    school: [12, 19, 26, 33],
-    capstone: 40,
+    /*
+     * The single-element chain is deliberately tight here.
+     *
+     * This register is about the pairings, so the schools are drawn in close —
+     * they are the anchors the pairs grow *from*, not the subject. Every unit
+     * they take outward is a unit the pair clusters cannot use, and the pairs are
+     * both wider (six nodes each) and more numerous per degree of arc.
+     */
+    school: [11, 16, 21, 26],
+    capstone: 32,
     wedge: 0.5,
     capFan: 0.26,
     schoolRadius: { basic: 1.2, intermediate: 1.4, advanced: 1.6, master: 1.8, ultimate: 2.1, transformation: 2.3 },
-    hybrid: [50, 58, 66, 74, 82, 90],
+    /*
+     * The pairings come in close and are packed into wedges.
+     *
+     * They used to run from 50 to 90 — a long thin spoke per pairing, with the
+     * middle of the map empty and the whole register framed by its outermost
+     * node. Bringing the cluster in and spacing its nodes on a lattice means the
+     * pairs are near the hub *and* separated from each other, which is the whole
+     * point of this tab: the pairings are the subject.
+     */
+    hybrid: 34,
+    packHybrid: 7.4,
+    /*
+     * Open showing most of this register.
+     *
+     * The pairs are the content here, so cutting them off at the edge loses the
+     * tab's point. 0.82 keeps the whole ring of pair clusters in frame with the
+     * centre still large enough to read the individual circles.
+     */
+    openShare: 0.82,
     hybridRadius: { basic: 2.4, intermediate: 2.7, advanced: 3.0, master: 3.3, ultimate: 3.9, transformation: 4.2 },
   },
   /**
@@ -250,13 +285,24 @@ const REGISTER_PROFILE = {
   3: {
     core: 7.0,
     coreRadius: 2.8,
-    school: [12, 19, 26, 33],
-    capstone: 40,
+    school: [11, 16, 21, 26],
+    capstone: 32,
     wedge: 0.5,
     capFan: 0.26,
     schoolRadius: { basic: 1.2, intermediate: 1.4, advanced: 1.6, master: 1.8, ultimate: 2.1, transformation: 2.3 },
-    triple: 52,
+    /*
+     * The great works come in close to the hub.
+     *
+     * At 52 they sat as a detached ring of diamonds with a wide empty moat
+     * between them and the schools they are built on — the tab looked like two
+     * unrelated diagrams. Brought in, the spokes from the anchors are short and
+     * the whole thing reads as one figure.
+     */
+    triple: 34,
     tripleRadius: { ultimate: 3.9, transformation: 4.6 },
+    // All 21 great works have to be in frame on open; losing one off the edge
+    // means losing the thing this register exists to show.
+    openShare: 0.94,
   },
 };
 
@@ -274,7 +320,9 @@ export function layoutWorld(tree, names = {}, { register = 0 } = {}) {
         RING_SCHOOL: P.school,
         RING_CAPSTONE: P.capstone,
         WEDGE_HALF: P.wedge,
-        RING_HYBRID: P.hybrid || RING_HYBRID,
+        // A single radius now: the cluster builds its own depth outward from it.
+        RING_HYBRID: Array.isArray(P.hybrid) ? P.hybrid[0] : P.hybrid || RING_HYBRID[0],
+        PACK_HYBRID: P.packHybrid || 6.2,
         RING_TRIPLE: P.triple || RING_TRIPLE,
         NODE_RADIUS: P.schoolRadius ? { ...NODE_RADIUS, ...P.schoolRadius } : NODE_RADIUS,
         HYBRID_RADIUS: P.hybridRadius ? { ...NODE_RADIUS, ...P.hybridRadius } : NODE_RADIUS,
@@ -285,7 +333,8 @@ export function layoutWorld(tree, names = {}, { register = 0 } = {}) {
         RING_SCHOOL,
         RING_CAPSTONE,
         WEDGE_HALF,
-        RING_HYBRID,
+        RING_HYBRID: RING_HYBRID[0],
+        PACK_HYBRID: 6.2,
         RING_TRIPLE,
         NODE_RADIUS,
         HYBRID_RADIUS: NODE_RADIUS,
@@ -395,13 +444,47 @@ export function layoutWorld(tree, names = {}, { register = 0 } = {}) {
     const slots = ['basic', 'intermediate', 'advanced', 'defensive', 'passive', 'ultimate'];
     const arranged = slots.map((slot) => pair.nodes.find((n) => n.slot === slot)).filter(Boolean);
 
+    /*
+     * A pair is a *cluster*, not a spoke.
+     *
+     * Every pair used to place its six nodes on six shared rings with only a
+     * little angular fan, so all thirty pairings marched outward along one
+     * straight line each. That is why the two-element register read as a set of
+     * thin radial chains with all the empty space between them: the pairs were
+     * far apart in angle and never used the room in between.
+     *
+     * Each pair now gets a proper two-dimensional wedge. Its nodes are laid out
+     * on a small triangular lattice, warm side and cold side of the pair offset
+     * toward their own parent schools, so a pairing occupies an area of the
+     * canvas rather than a line through it. `PACK` is the lattice spacing; it is
+     * what sets how far apart the circles sit.
+     */
+    const PACK = R.PACK_HYBRID;
+    /*
+     * Offsets across the seam, in units of PACK.
+     *
+     * A 1-2-3-2-1 wedge: widest in the middle, tapering toward both ends. The
+     * outermost pair is 2 apart on each side because a pair's ultimate is the
+     * largest circle it owns, and the widest row is the one that has to clear.
+     */
+    const fanOffsets = [0, -1.4, 1.4, -2.4, 2.4, 0];
     arranged.forEach((node, i) => {
-      const radius = R.RING_HYBRID[Math.min(i, R.RING_HYBRID.length - 1)];
-      // The fan across a shared seam widens with radius, so the inner rings stay
-      // clear of the school wedges while the outer rings get room to spread.
-      const fan = (placement.angle - placement.seam) * (0.55 + i * 0.14);
-      const weave = Math.sin(i * 1.6 + placement.slot) * 0.018;
-      const a = placement.seam + fan + weave;
+      /*
+       * Radius still grows a little with the chain, so the cluster leans
+       * outward: the basic node is the one nearest the hub and the ultimate is
+       * the far tip. It grows by a fraction of PACK rather than by a full ring,
+       * because a cluster that shoots straight out is a spoke again.
+       */
+      const radius = R.RING_HYBRID + i * PACK * 0.62;
+      const across = (fanOffsets[i] ?? 0) * PACK;
+      /*
+       * Arc length at this radius, so a sideways offset of `across` is the same
+       * real distance at every ring — and the *outer* nodes get more angular room
+       * than the inner ones for free, because the same metres are a smaller angle
+       * further out. That is what keeps a cluster from overlapping its
+       * neighbours without widening the gap between pairs.
+       */
+      const a = placement.seam + across / Math.max(6, radius);
       const p = polar(radius, a);
       const isUlt = node.slot === 'ultimate';
       const placed = {
@@ -589,7 +672,17 @@ export function layoutWorld(tree, names = {}, { register = 0 } = {}) {
   // This preserves the shape: each node only ever moves outward along the
   // radius it already sits on, plus a small sideways nudge, so the radial
   // reading of the map is untouched.
-  separate(nodes, 34);
+  /*
+   * More passes than before, because the map is denser than it was.
+   *
+   * `separate` resolves collisions pair by pair, and each push can create a new
+   * one with a third node. Thirty-four passes was enough when the pairs were
+   * thin spokes with room around them; now that they are packed wedges a cluster
+   * can need several passes to find its own equilibrium, and stopping early left
+   * circles overlapping by a few tenths of a unit — which at the zoom this map
+   * opens at is a visible touch.
+   */
+  separate(nodes, 140);
 
   // -------------------------------------------------------------------- bounds
   let minX = Infinity;
@@ -619,6 +712,14 @@ export function layoutWorld(tree, names = {}, { register = 0 } = {}) {
     height: span,
     cx: span / 2,
     cy: span / 2,
+    /*
+     * How much of this register's reach its opening view should contain.
+     *
+     * Carried on the world because it is a property of the *layout* — the tree
+     * views and the map both need to agree on it, and a constant living in the
+     * camera code would drift the moment a profile changed.
+     */
+    openShare: P?.openShare ?? 0.72,
     nodes,
     edges,
     cores,

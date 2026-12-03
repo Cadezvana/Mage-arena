@@ -593,6 +593,8 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
 
   // --------------------------------------------------------------- resizing
   let previousRect = null;
+  /* True once this map has been opened deliberately on its hub. */
+  let openedOnCentre = false;
   const observer = new ResizeObserver(() => {
     const rect = viewportRect();
     if (!rect.width || !rect.height) return;
@@ -606,9 +608,32 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
      * register had just been given. That is how the two-element map opened at 29x
      * on six enormous cores while ninety pairs sat off screen.
      */
-    if (!hasFit) {
+    /*
+     * A map that has been asked to open on its centre must keep that framing.
+     *
+     * `frameCentre` sets `hasFit`, but this observer also fires on the very
+     * insert that triggers the opening frame — and at that moment the filter may
+     * already be applied while `hasFit` is still false. Re-fitting the visible
+     * set here quietly replaced the centred view with a whole-map fit, which is
+     * why the two- and three-element registers kept opening far too wide no
+     * matter what the framing code said.
+     */
+    /*
+     * The frame that *opened* this map is preserved by re-running it.
+     *
+     * A resize after opening is handled by keeping the current zoom as a ratio
+     * of the opening scale — but on a map that opened on its centre, that ratio
+     * is 1 at the moment of insert, and re-applying it multiplied the *whole-map
+     * fit* back in. The centred view was wiped out one frame after it was set,
+     * which is why the two- and three-element registers kept opening at their fit
+     * scale no matter what the framing code did. Re-running the same framing is
+     * both simpler and the thing the player actually expects: a window resize
+     * should not change how zoomed in they are in a way they cannot see.
+     */
+    if (!hasFit || openedOnCentre) {
       previousRect = rect;
-      if (filter) frameVisible();
+      if (openedOnCentre) frameCentre();
+      else if (filter) frameVisible();
       else frameElements();
       return;
     }
@@ -708,6 +733,21 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
    * radius differs per register and a hard-coded one silently frames the wrong
    * amount the moment a profile changes.
    */
+  /**
+   * Open on the middle, as close as this register can usefully be read.
+   *
+   * The three registers are not the same size and should not open at the same
+   * zoom. One element is a wide wheel of 150 branch nodes; two elements is a
+   * tight ring of pair clusters; three is 21 great works around a hub. A single
+   * shared zoom framed the wide one correctly and left the other two floating as
+   * a small rosette in the middle of an empty canvas.
+   *
+   * `cover` is the fraction of the half-viewport the opening view uses. It is
+   * measured against the register's *own* outermost visible node after filtering,
+   * so each tab opens filling its frame — and it is bigger than 1 would allow for
+   * a fit, because the intent is to be close enough to read, with the outer
+   * reaches found by zooming out.
+   */
   function frameCentre() {
     const rect = viewportRect();
     if (!rect.width || !rect.height) return;
@@ -721,19 +761,66 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
       frameVisible();
       return;
     }
+
     /*
-     * 2.1 core radii reaches the cores plus their own diameter again — enough to
-     * see the first ring of abilities without the second. The 1.18 is air, so the
-     * outermost circle in view is not clipped by the edge of the viewport.
+     * How far out this register's content runs, among the nodes it is showing.
+     * Measured from the filter rather than the whole world, so a tab that hides
+     * the fusions is framed by what the player can actually see.
      */
-    const radius = coreR * 2.1;
-    fitScale = Math.min(rect.width, rect.height) / (radius * 2 * 1.18);
+    let outer = coreR;
+    for (const n of world.nodes) {
+      if (n.kind === 'core') continue;
+      if (filter && !filter(n)) continue;
+      outer = Math.max(outer, Math.hypot(n.x - world.cx, n.y - world.cy) + n.r);
+    }
+
+    /*
+     * The opening radius.
+     *
+     * A little over the core ring so the six schools are never touch the edge,
+     * and then a share of the register's own reach so a bigger wheel opens wide
+     * enough to keep its structure legible while a small one opens tight. The
+     * coefficients differ per size because "readable" does: a ring of pair
+     * clusters needs to be seen whole, a wheel of 150 branches does not.
+     */
+    /*
+     * What the opening view has to contain.
+     *
+     * This is a judgement per register, not one number, because the three tabs
+     * have different jobs. One element is a 150-node wheel where the outer rings
+     * can be reached by zooming; two elements is a field of pair clusters that
+     * only reads as pairs if you can see several at once; three elements is 21
+     * great works and losing any of them off the edge means losing the tab.
+     *
+     * `share` is the fraction of the register's own reach the opening view
+     * includes. `1` would be a fit; below 1 is deliberately closer, and the
+     * registers that cost more to cut off get a larger share.
+     */
+    const reach = Math.max(outer, coreR);
+    const openRadius = (() => {
+      const share = world.openShare ?? 0.72;
+      // Never tighter than the core ring plus air, so the schools always read.
+      return Math.max(coreR * 1.5, reach * share);
+    })();
+    fitScale = Math.min(rect.width, rect.height) / (openRadius * 2 * 0.98);
+
+    /*
+     * Set the reference scale *before* clamping.
+     *
+     * `clampScale` caps the zoom at four times `refScale`. On the opening frame
+     * `refScale` is still the previous map's whole-map fit, so clamping against
+     * it silently crushed every opening view down to that old ceiling — the
+     * two-element register opened at 4.44 no matter what radius this computed,
+     * which is exactly four times its fit of 1.11. The centred view has to
+     * define its own 100% first, then clamp against it.
+     */
+    refScale = fitScale;
     scale = clampScale(fitScale);
     // Dead centre on the hub: the map has a middle and it should be in the middle.
     tx = rect.width / 2 - world.cx * scale;
     ty = rect.height / 2 - world.cy * scale;
     hasFit = true;
-    refScale = scale;
+    openedOnCentre = true;
     applyTransform();
   }
 
@@ -804,6 +891,10 @@ export function createSkillMap({ world, stateOf, onSelect, colorOf }) {
   }
 
   return {
+    // The geometry this map is drawing. Exposed because the tree screen and the
+    // register framing both need to reason about a map's own world, and a
+    // second copy of it would be able to disagree.
+    get world() { return world; },
     root,
     viewport,
     frameElements,

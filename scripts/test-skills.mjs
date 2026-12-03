@@ -232,14 +232,57 @@ test('hybrid clusters grow outward and never share a line', () => {
   for (const pair of TREE.fusions) {
     const nodes = W.nodes.filter((n) => n.kind === 'fusion' && n.pair === pair.id);
     assert.equal(nodes.length, 6, `${pair.id} should place six nodes`);
+
+    /*
+     * A cluster is a *wedge*, not a spoke.
+     *
+     * This used to require strictly increasing radius within a pair, which only
+     * holds if every pairing marches straight out along one line — and that is
+     * exactly the layout that made the two-element register read as thin spokes
+     * with the middle of the canvas empty. The nodes are now laid out on a
+     * small lattice, so two members of a pair can share a radius and differ in
+     * angle. What still has to be true is that the cluster as a whole sits
+     * outside the core ring and that its members are separated.
+     */
     const radii = nodes.map((n) => Math.hypot(n.x - W.cx, n.y - W.cy));
-    for (let i = 1; i < radii.length; i++) {
-      assert.ok(radii[i] > radii[i - 1], `${pair.id} should grow outward`);
+    const coreR = Math.max(
+      ...W.nodes.filter((n) => n.kind === 'core').map((n) => Math.hypot(n.x - W.cx, n.y - W.cy)),
+    );
+    for (const r of radii) assert.ok(r > coreR, `${pair.id} has a node inside the core ring`);
+
+    // The chain still runs outward: the last slot is further out than the first.
+    assert.ok(radii[radii.length - 1] > radii[0], `${pair.id} should grow outward overall`);
+
+    // And the cluster's own members never overlap.
+    for (let i = 0; i < nodes.length; i++) {
+      for (let j = i + 1; j < nodes.length; j++) {
+        const a = nodes[i];
+        const b = nodes[j];
+        const gap = Math.hypot(a.x - b.x, a.y - b.y) - a.r - b.r;
+        assert.ok(gap > 0, `${pair.id}: ${a.id} overlaps ${b.id} by ${(-gap).toFixed(2)}`);
+      }
     }
-    // Angles must be distinct per pair so clusters do not stack.
-    const key = nodes[0].angle.toFixed(2);
-    assert.ok(!seen.has(key), `${pair.id} shares an angle with ${seen.get(key)}`);
-    seen.set(key, pair.id);
+
+    /*
+     * Two clusters may share a seam, but never a position.
+     *
+     * The original assertion was that no two pairings have the same bearing.
+     * That was true when a cluster was a straight line down its seam, and it is
+     * no longer the right test: several pairings legitimately meet at the same
+     * seam (air+light and water+earth do), and what keeps them apart is that
+     * `resolveSeams` fans them across it. The invariant that matters is the one
+     * the player sees — no circle from one pairing touching a circle from
+     * another — which is what this checks, cluster against cluster.
+     */
+    for (const [otherId, otherNodes] of seen) {
+      for (const a of nodes) {
+        for (const b of otherNodes) {
+          const gap = Math.hypot(a.x - b.x, a.y - b.y) - a.r - b.r;
+          assert.ok(gap > 0, `${pair.id} / ${a.id} touches ${otherId} / ${b.id}`);
+        }
+      }
+    }
+    seen.set(pair.id, nodes);
   }
 });
 
