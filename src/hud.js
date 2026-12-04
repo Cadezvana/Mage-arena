@@ -9,9 +9,12 @@
  *  - toast messages, damage numbers, boss/health UI
  */
 import { ELEMENT_INFO, analyzeChant } from './magic.js';
+import { chantManaSurcharge } from './chant-power.js';
 import { spellNameMatches, partialSpellName } from './spellbook.js';
 import { lineRefusal, checkComposition, isImmediateRepeat, lastWordOf } from './chant-shape.js';
 import { wantsConsecutive } from './consecutive.js';
+import { BASE_MAX_MANA, manaSpendStep } from './mana.js';
+export { BASE_MAX_MANA, manaSpendStep } from './mana.js';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -525,15 +528,8 @@ export function createHud() {
 
   // ------------------------------------------------------------------ vitals
     // 200 health, so a fight is a resource to manage rather than two hits.
-  /*
-   * The pool reaches 130, not 100, because the mana rule is a band, not a
-   * wall: anything over 130 is refused outright ("Mana requirement not
-   * met"), and anything between 100 and 130 is castable but lands the
-   * ten-second Mana Overuse strain. A band whose top cannot be paid for is
-   * not a band — the pool has to reach the top of it for the rule to mean
-   * anything.
-   */
-  let vitals = { health: MAX_HEALTH, maxHealth: MAX_HEALTH, mana: 130, maxMana: 130 };
+  // A fresh mage starts at the base cap; effects may raise or lower maxMana.
+  let vitals = { health: MAX_HEALTH, maxHealth: MAX_HEALTH, mana: BASE_MAX_MANA, maxMana: BASE_MAX_MANA };
   // Seconds since the last damage taken. Drives the out-of-combat regeneration,
   // which only starts after a quiet spell.
   let sinceHurt = Infinity;
@@ -570,15 +566,30 @@ export function createHud() {
 
     setVitals(next) {
       vitals = { ...vitals, ...next };
+      vitals.maxMana = Math.max(1, Number(vitals.maxMana) || BASE_MAX_MANA);
+      vitals.mana = Math.min(vitals.maxMana, Math.max(0, Number(vitals.mana) || 0));
       renderVitals();
     },
 
-    /** Spend mana; returns false when there isn't enough. */
+    /** Change the cap; optionally refill to it, otherwise clamp current mana. */
+    setMaxMana(next, { refill = false } = {}) {
+      vitals.maxMana = Math.max(1, Number(next) || BASE_MAX_MANA);
+      vitals.mana = refill ? vitals.maxMana : Math.min(vitals.maxMana, vitals.mana);
+      renderVitals();
+      return vitals.maxMana;
+    },
+
+    set maxMana(next) {
+      this.setMaxMana(next);
+    },
+
+    /** Spend mana; depletion is permitted and reported for the caller to penalize. */
     spendMana(amount) {
-      if (vitals.mana < amount) return false;
-      vitals.mana = Math.max(0, vitals.mana - amount);
+      const step = manaSpendStep(vitals.mana, amount, { max: vitals.maxMana });
+      if (!step.allowed) return false;
+      vitals.mana = step.remaining;
       renderVitals(false, true);
-      return true;
+      return step;
     },
 
     restoreMana(amount) {
@@ -670,6 +681,8 @@ export function createHud() {
     const b = a.breakdown;
     const parts = [];
     parts.push({ key: 'length', label: 'words', value: a.wordCount });
+    const extraMana = chantManaSurcharge(el.chantInput.value);
+    if (extraMana) parts.push({ key: 'mana', label: 'chant mana', value: `+${extraMana}` });
     if (b.element > 0.02) {
       parts.push({ key: 'element', label: a.element, value: `+${b.element.toFixed(2)}` });
     }

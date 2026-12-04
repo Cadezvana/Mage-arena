@@ -30,9 +30,8 @@ import {
   manaCostFor,
   ULTIMATE_COST_BY_SCHOOLS,
   LOCKOUT_BY_SCHOOLS,
-  manaGateFor,
-  MANA_REQUIREMENT,
-  MANA_OVERUSE_FLOOR,
+  manaSpendStep,
+  BASE_MAX_MANA,
 } from '../src/mana.js';
 
 // ---------------------------------------------------------------------------
@@ -193,32 +192,20 @@ test('out-of-range school counts clamp instead of costing nothing', () => {
 });
 
 // ---------------------------------------------------------------------------
-// The mana gate — over the requirement is refused, inside the band is strain
+// Mana can be overdrawn, but exhaustion applies when the pool runs dry.
 // ---------------------------------------------------------------------------
-
-test('the requirement is 130 and the overuse floor is 100', () => {
-  assert.equal(MANA_REQUIREMENT, 130);
-  assert.equal(MANA_OVERUSE_FLOOR, 100);
+test('mana spending allows overreach and detects depletion', () => {
+  assert.equal(BASE_MAX_MANA, 100);
+  assert.deepEqual(manaSpendStep(100, 99), { allowed: true, remaining: 1, exhausted: false });
+  assert.deepEqual(manaSpendStep(100, 100), { allowed: true, remaining: 0, exhausted: true });
+  assert.deepEqual(manaSpendStep(100, 135), { allowed: true, remaining: 0, exhausted: true });
+  assert.deepEqual(manaSpendStep(40, 41), { allowed: true, remaining: 0, exhausted: true });
 });
 
-test('the mana gate refuses past the requirement and strains inside the band', () => {
-  assert.equal(manaGateFor(1), 'ok');
-  assert.equal(manaGateFor(99), 'ok', 'just under the floor is ordinary');
-  assert.equal(manaGateFor(99.9), 'ok');
-  assert.equal(manaGateFor(100), 'overuse', 'the floor itself is inside the band');
-  assert.equal(manaGateFor(114), 'overuse', 'a seven-power consecutive cast strains');
-  assert.equal(manaGateFor(130), 'overuse', 'the requirement itself is still castable');
-  assert.equal(manaGateFor(130.5), 'blocked', 'a hair over the line is refused');
-  assert.equal(manaGateFor(135), 'blocked', 'a max-power consecutive cast never works');
-  assert.equal(manaGateFor(999), 'blocked');
-});
-
-test('the mana gate treats nonsense as ordinary, not as a refusal', () => {
-  // The payment check downstream turns a broken figure into its own refusal;
-  // the gate's job is the band, and it does not second-guess the arithmetic.
-  assert.equal(manaGateFor(NaN), 'ok');
-  assert.equal(manaGateFor(undefined), 'ok');
-  assert.equal(manaGateFor('not a number'), 'ok');
+test('invalid mana costs and a cast lock are refused', () => {
+  assert.equal(manaSpendStep(100, NaN).allowed, false);
+  assert.equal(manaSpendStep(100, -1).allowed, false);
+  assert.equal(manaSpendStep(100, 1, { castLocked: true }).allowed, false);
 });
 
 test('a non-ultimate is still priced from its own mana, not the table', () => {

@@ -12,6 +12,7 @@
  * self-buff, so it has no projectile and grants regeneration instead.
  */
 import { ELEMENT_INFO } from './magic.js';
+import { namedSpellIn } from './spellbook.js';
 
 /**
  * `kind: 'bolt'` spells fly from the wand and detonate.
@@ -23,8 +24,10 @@ export const BASIC_SPELLS = [
     name: 'Fireball',
     element: 'fire',
     kind: 'bolt',
-    // The words that summon it by name in a chant.
-    words: ['fireball', 'fire ball'],
+    // The words that summon it by name in a chant. "Firebolt" is the
+    // joined form players type when they hear the name as one word; both
+    // habits are first-class names, not tolerated misses.
+    words: ['fireball', 'fire ball', 'firebolt', 'fire bolt'],
     damage: 34,
     mana: 8,
     cooldown: 1.1,
@@ -84,7 +87,11 @@ export const BASIC_SPELLS = [
     name: 'Heal',
     element: 'light',
     kind: 'regen',
-    words: ['heal', 'healing', 'mend', 'regenerate'],
+    // The verb forms are the same instruction. "Heals" and "healed" are
+    // what a player types when they are asking for the effect rather than
+    // the name; "unhealed" still matches nothing because it is a longer
+    // word that merely contains this one.
+    words: ['heal', 'healing', 'heals', 'healed', 'mend', 'regenerate'],
     damage: 0,
     mana: 20,
     cooldown: 6,
@@ -106,29 +113,34 @@ export function basicById(id) {
 /**
  * Pick the basic spell a chant is asking for by name, or null.
  *
- * Longer phrases are tested first so "water ball" is not read as a stray
- * "water" before its own two-word name gets a chance.
+ * Longer phrases win so "water ball" is not read as a stray "water" before
+ * its own two-word name gets a chance. That ordering now lives inside the
+ * spellbook matcher, which is why this delegates to it instead of keeping
+ * its own exact-only scan.
+ *
+ * The old scan matched whole words exactly and nothing else, so a basic
+ * spell was the only spell in the game that a single typo made uncastable:
+ * "firebal", "watre ball" and "wind cuttr" all matched nothing while the
+ * same slips on a tree name ("heavens gaet", "sancturay") were forgiven.
+ * The five basics are the spells a new player types first, and the ones
+ * they type most, so they are the worst place for that gap. Delegating
+ * gives them the same transposition, vowel-slip and one-edit forgiveness
+ * the tree already has, with the same guards — "wheel" still matches
+ * nothing because it does not start the way "heal" does, and "fireballing"
+ * still matches nothing because it is three edits away, not one.
  */
 export function basicForChant(text) {
-  const haystack = String(text || '').toLowerCase().replace(/[^a-z\s]/g, ' ');
-  const flat = haystack.replace(/\s+/g, ' ').trim();
-  if (!flat) return null;
-
-  const candidates = [];
-  for (const spell of BASIC_SPELLS) {
-    for (const word of spell.words) {
-      candidates.push({ spell, word });
-    }
-  }
-  candidates.sort((a, b) => b.word.length - a.word.length);
-
-  for (const { spell, word } of candidates) {
-    // Word-boundary match, so "healing" does not fire on "wheel" and
-    // "rock throw" does not fire on "rockthrown".
-    const re = new RegExp(`(^|\\s)${word.replace(/ /g, '\\s+')}(\\s|$)`);
-    if (re.test(flat)) return spell;
-  }
-  return null;
+  const raw = String(text || '');
+  if (!raw.trim()) return null;
+  const catalogue = BASIC_SPELLS.map((sp) => ({
+    id: sp.id,
+    name: sp.name,
+    tier: 'basic',
+    element: sp.element,
+    aliases: sp.words.filter((w) => w !== sp.name.toLowerCase()),
+  }));
+  const found = namedSpellIn(raw, catalogue);
+  return found ? basicById(found.spell.id) : null;
 }
 
 /**

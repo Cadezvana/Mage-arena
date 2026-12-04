@@ -9,6 +9,7 @@ import { buildField, buildManaZone } from './fieldfx.js';
 import { ELEMENT_INFO } from './magic.js';
 import { blockedAtHeight } from './cover.js';
 import { SUBSTANCES, substanceOf, impactPaletteFor } from './substance.js';
+import { projectileShapeFor } from './projectile-shapes.js';
 import { zoneShape, zoneEffectAt, dueGrants, zoneColor } from './skills/ancients.js';
 
 // ---------------------------------------------------------------------------
@@ -1270,6 +1271,82 @@ const MOTIF_RULES = [
   [/gate|portal|rift|pillar|column|beacon|monolith|cairn|grave|tomb|ossuary|judgement|judgment|wrath|retribution/, 'pillar'],
 ];
 
+/** A luminous sun with a separate rotating corona and a solid warm core. */
+function buildShapeSun(sub) {
+  const group = new THREE.Group();
+  const core = new THREE.Mesh(new THREE.SphereGeometry(0.29, 16, 12),
+    standardMat({ color: sub.core, emissive: sub.emissive, emissiveIntensity: 1.5, roughness: 0.35 }));
+  group.add(core);
+  const corona = new THREE.Group();
+  group.add(corona);
+  for (let i = 0; i < 12; i++) {
+    const a = i * Math.PI / 6;
+    const ray = new THREE.Mesh(new THREE.ConeGeometry(0.065, i % 2 ? 0.24 : 0.38, 5),
+      additiveMat({ color: i % 2 ? sub.glow : sub.accent, opacity: 0.72 }));
+    ray.position.set(Math.cos(a) * 0.4, Math.sin(a) * 0.4, 0);
+    ray.rotation.z = a - Math.PI / 2;
+    corona.add(ray);
+  }
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.39, 0.015, 6, 36), additiveMat({ color: sub.accent, opacity: 0.65 }));
+  ring.rotation.x = 0.7;
+  group.add(ring);
+  return { group, animate(t) { corona.rotation.z = t * 0.7; ring.rotation.y = t * 0.8; core.scale.setScalar(1 + 0.05 * Math.sin(t * 8)); } };
+}
+
+/** A heavy falling stone with a bright, tapered wake. Local +Z is forward. */
+function buildShapeMeteor(sub) {
+  const group = new THREE.Group();
+  group.userData.faceVelocity = true;
+  const stone = new THREE.Mesh(new THREE.IcosahedronGeometry(0.3, 1),
+    standardMat({ color: sub.core, emissive: sub.emissive, emissiveIntensity: 1, roughness: sub.roughness, flatShading: true }));
+  group.add(stone);
+  for (let i = 0; i < 3; i++) {
+    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.19 - i * 0.045, 0.75 + i * 0.14, 7),
+      additiveMat({ color: i ? sub.glow : sub.accent, opacity: 0.3 + i * 0.12 }));
+    tail.rotation.x = Math.PI / 2;
+    tail.position.z = -0.48 - i * 0.12;
+    group.add(tail);
+  }
+  return { group, animate(t) { stone.rotation.set(t * 1.3, t * 2, t * 0.7); } };
+}
+
+/** A blade distinct from the narrow lance, with a guard and a bright central ridge. */
+function buildShapeSword(sub) {
+  const group = new THREE.Group();
+  group.userData.faceVelocity = true;
+  const blade = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.95, 4),
+    standardMat({ color: sub.core, emissive: sub.emissive, emissiveIntensity: 1, metalness: 0.55, roughness: 0.3, flatShading: true }));
+  blade.rotation.x = Math.PI / 2;
+  blade.position.z = 0.16;
+  group.add(blade);
+  const guard = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.045, 0.06), additiveMat({ color: sub.accent, opacity: 0.9 }));
+  guard.position.z = -0.3;
+  group.add(guard);
+  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 0.28, 6), standardMat({ color: sub.core, metalness: 0.5 }));
+  grip.rotation.x = Math.PI / 2;
+  grip.position.z = -0.46;
+  group.add(grip);
+  return { group, animate(t) { guard.material.opacity = 0.65 + 0.25 * Math.abs(Math.sin(t * 6)); } };
+}
+
+/** Petals orbit a small heart rather than using another spherical projectile. */
+function buildShapeBlossom(sub) {
+  const group = new THREE.Group();
+  group.userData.faceVelocity = true;
+  const petals = new THREE.Group();
+  group.add(petals);
+  for (let i = 0; i < 6; i++) {
+    const a = i * Math.PI / 3;
+    const petal = new THREE.Mesh(new THREE.SphereGeometry(0.13, 8, 6), additiveMat({ color: i % 2 ? sub.glow : sub.accent, opacity: 0.65 }));
+    petal.scale.set(0.5, 1.65, 0.3);
+    petal.position.set(Math.sin(a) * 0.22, Math.cos(a) * 0.22, 0);
+    petal.rotation.z = -a;
+    petals.add(petal);
+  }
+  group.add(new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 6), additiveMat({ color: sub.core, opacity: 0.95 })));
+  return { group, animate(t) { petals.rotation.z = t * 1.2; } };
+}
+
 /** shape kind -> builder, for the branches `buildSubstanceBolt` dispatches to. */
 const SHAPE_BUILDERS_BY_KIND = {
   vortex: buildShapeVortex,
@@ -1287,37 +1364,11 @@ const SHAPE_BUILDERS_BY_KIND = {
   eye: buildShapeEye,
   hourglass: buildShapeHourglass,
   lance: buildShapeLance,
+  sun: buildShapeSun,
+  meteor: buildShapeMeteor,
+  sword: buildShapeSword,
+  blossom: buildShapeBlossom,
 };
-
-/**
- * The name's promise, as an ordered list of first-match-wins rules.
- *
- * Order is the design: the most specific noun wins. "Solar Lance" is a lance
- * that happens to be solar, so `lance` sits above `sun`; "Crystal Barbs" are
- * crystal, so `crystal` sits above `barb`; "Cyclone Wall" is a cyclone, not a
- * wall, so `cyclone` sits above `wall`. A name that matches nothing falls
- * through to the substance's own silhouette, and then to the plain orb.
- */
-const BOLT_SHAPE_RULES = [
-  [/lance|spear|javelin|dart|harpoon|arrow|bolt of/, 'lance'],
-  [/hurricane|tornado|cyclone|twister|maelstrom|whirlwind|vortex|whirl|storm|tempest|blizzard|gale|supercell/, 'vortex'],
-  [/gate|portal|rift|maw/, 'portal'],
-  [/moon|lunar|eclipse|crescent|sickle|penumbra|umbra|night/, 'crescent'],
-  [/nova|supernova|sun|solar|star|flare|radiance|constellation|stell|judgement|judgment|zenith|corona/, 'star'],
-  [/tid|wave|surge|torrent|deluge|flood|riptide|tsunami/, 'wave'],
-  [/whip|lash|chain|cascade/, 'chainshot'],
-  [/crystal|prism|geode|glass|diamond|mirror|obsidian|gem/, 'crystals'],
-  [/spike|fang|barb|thorn|needle|quake|tremor|seismic|fault|fissure|orogeny/, 'spikes'],
-  [/swarm|mote|spark|hail|locust|moth|spore/, 'swarm'],
-  [/ward|shield|veil|aegis|barrier|bulwark|canopy|rampart|fortress|sanctuary|shell|wall|cage|prison|screen|mantle|shroud|cloak|hide|skin/, 'wardplate'],
-  [/pulse|heart|resonance|clap|boom|pressure|drain|siphon/, 'pulse'],
-  [/wing|feather|plume|seraph|angel|ascend|rebirth|phoenix/, 'wings'],
-  [/bone|skull|skeleton|ossuary|fossil|cairn|grave|tomb|relic|wither|rot|blight|hex|ruin/, 'bones'],
-  [/eye|gaze|vigil|overseer/, 'eye'],
-  [/hourglass|eternal|aeon|chrono|time|moment/, 'hourglass'],
-  [/lightning|thunder|static|arc|jolt|ionis|ioniz|electro/, 'arc'],
-  [/shard|splinter|slash|cut|blade|edge|saber|sword/, 'shard'],
-];
 
 /**
  * The travelling body of a bolt, built from its substance.
@@ -1400,6 +1451,7 @@ export function buildSubstanceBolt(sub, shape = 'orb') {
     // every element can fly any of them.
     const made = SHAPE_BUILDERS_BY_KIND[shapeKind](sub);
     body = made.group;
+    group.userData.faceVelocity = !!body.userData.faceVelocity;
     animateBody = made.animate;
   } else {
     // The default: an irregular crystal core inside a soft shell.
@@ -1516,25 +1568,7 @@ export function buildSubstanceBolt(sub, shape = 'orb') {
  */
 export function boltBodyFor(spell) {
   const sub = spell && spell.substance ? spell.substance : null;
-  const name = String((spell && spell.name) || '').toLowerCase();
-  let shape = 'orb';
-  /*
-   * The name gets the first word, in the order the rules are written: a
-   * "Solar Lance" flies as a lance, not as a sun, and "Crystal Barbs" fly as
-   * crystal, not as barbs. A name that promises nothing specific falls
-   * through to what the substance is made of — rocky stuff is a lump, ice is
-   * a splinter — and a substance that says nothing at all is an orb.
-   */
-  for (const [re, kind] of BOLT_SHAPE_RULES) {
-    if (re.test(name)) {
-      shape = kind;
-      break;
-    }
-  }
-  if (shape === 'orb') {
-    if (sub && (sub.rocky || sub.id === 'earth')) shape = 'rock';
-    else if (sub && sub.shards) shape = 'shard';
-  }
+  const shape = projectileShapeFor(spell?.name, sub);
   return buildSubstanceBolt(sub || SUBSTANCES[0], shape);
 }
 
@@ -1700,7 +1734,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
    *   knows which contact claims are *its* business. `null` in single player.
    * @returns {object} the projectile
    */
-  function cast({ element, elements, delivery, power, damage, origin, direction, speed, title, analysis, spellId, ownerId = null, homing = null }) {
+  function cast({ element, elements, delivery, power, damage, origin, direction, speed, title, analysis, spellId, ownerId = null, homing = null, radiusScale = 1 }) {
     const info = ELEMENT_INFO[element] || ELEMENT_INFO.arcane;
     /*
      * A spell may override its element's visual when its name promises a shape
@@ -1726,6 +1760,8 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
     } else {
       visual = (BUILDERS[element] || buildFireBolt)();
     }
+    const hitboxScale = Math.max(0.1, Number(radiusScale) || 1);
+    visual.group.scale.multiplyScalar(hitboxScale);
     visual.group.position.copy(origin);
     /*
      * A shape with a front — a portal ring, a ward plate, a lance tip, a pair
@@ -1774,14 +1810,14 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
         ? { target: homing.target, turn: homing.turn || 1.3, ttl: homing.ttl || 1.1, t: 0 }
         : null,
       // A blade is wider than a bolt is round; the builder decides its own girth.
-      radius: visual.hitRadius || radius,
+      radius: (visual.hitRadius || radius) * hitboxScale,
       /*
        * A slash is a plane, not a sphere, and the collision test below reads
        * this to decide how wide across the path it reaches. It is the same
        * number the crescent was built with, so the drawn blade and the hitbox
        * cannot disagree.
        */
-      halfWidth: visual.halfWidth || 0,
+      halfWidth: (visual.halfWidth || 0) * hitboxScale,
       spellId: spellId || null,
       // The schools this spell belongs to, which for a fusion is more than one.
       // Carried on the projectile so the hit can tell the status system exactly
@@ -1798,9 +1834,9 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
        * bursts in a circle; a blade hits everything it swept through, so its
        * impact reach is scaled by the blade's half-span.
        */
-      radiusDamage: visual.halfWidth
+      radiusDamage: (visual.halfWidth
         ? (2.2 + power * 0.85) + visual.halfWidth * 1.6
-        : 2.2 + power * 0.85,
+        : 2.2 + power * 0.85) * hitboxScale,
       wobble: Math.random() * Math.PI * 2,
     };
     projectiles.push(projectile);
@@ -3563,6 +3599,20 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
    *
    * @returns {number} how many targets were struck
    */
+  // Hits are still resolved by the original ray. This is a visual-only,
+  // short-lived traveller so named abilities show their promised silhouette.
+  function launchAbilityVisual(title, sub, origin, direction, distance) {
+    const visual = boltBodyFor({ name: title, substance: sub });
+    visual.group.position.copy(origin).addScaledVector(direction, 1.1);
+    if (visual.group.userData.faceVelocity) {
+      visual.group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), direction);
+    }
+    scene.add(visual.group);
+    abilities.push({ kind: 'named-projectile', group: visual.group, visual,
+      direction: direction.clone(), distance: Math.max(1, distance - 1.1),
+      life: 0, maxLife: 0.5 });
+  }
+
   function strike({
     element,
     elements,
@@ -3582,6 +3632,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
     life = 0,
     tier = null,
     circle = null,
+    radiusScale = 1,
   }) {
     /*
      * The colour a shaped spell draws in comes from its *substance* when it has
@@ -3611,6 +3662,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
      * gate that pursues, rather than a monument to wherever the crosshair
      * happened to be when the chant finished.
      */
+    radius *= Math.max(0.1, Number(radiusScale) || 1);
     const skyForm = !!archetype && (archetype.form === 'pillar' || archetype.form === 'rain');
     const grandTier =
       tier === 'ultimate' || tier === 'ancient' || tier === 'transformation';
@@ -3780,7 +3832,12 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
        */
       case 'bolt': {
         const length = Math.max(6, Math.min(range, 48));
-        hitRay(origin2, aim, length, 1.6, (target, point) => smite(target, damage, point));
+        let visualDistance = 0;
+        hitRay(origin2, aim, length, 1.6, (target, point) => {
+          visualDistance = Math.max(visualDistance, point.clone().sub(origin2).dot(aim));
+          smite(target, damage, point);
+        });
+        launchAbilityVisual(title, sub || substanceOf(title, element, ''), origin2, aim, visualDistance || length);
 
         // A thin streak along the ray, so the shot is legible for one frame.
         const streakGeo = new THREE.CylinderGeometry(0.05, 0.015, length, 5, 1, true);
@@ -4034,10 +4091,13 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
         for (let i = -1; i <= 1; i++) {
           const spread = aim.clone();
           spread.applyAxisAngle(new THREE.Vector3(0, 1, 0), i * 0.05);
-          hitRay(origin2, spread, shardLen, 0.8, (target, point) =>
-            smite(target, damage / 2.6, point),
-          );
+          let visualDistance = 0;
+          hitRay(origin2, spread, shardLen, 0.8, (target, point) => {
+            visualDistance = Math.max(visualDistance, point.clone().sub(origin2).dot(spread));
+            smite(target, damage / 2.6, point);
+          });
 
+          launchAbilityVisual(title || 'spear', sub || substanceOf(title, element, ''), origin2, spread, visualDistance || shardLen);
           const geo = new THREE.CylinderGeometry(0.1, 0.01, 2.4, 5, 1, true);
           geo.translate(0, 1.2, 0);
           const shard = new THREE.Mesh(geo, additiveMat({ color: shardPal.glow ?? info.accent, opacity: 0.95 }));
@@ -4162,7 +4222,12 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
       a.life += dt;
       let dead = false;
 
-      if (a.kind === 'slash') {
+      if (a.kind === 'named-projectile') {
+        const step = Math.min(dt, Math.max(0, a.maxLife - (a.life - dt)));
+        a.group.position.addScaledVector(a.direction, a.distance * step / a.maxLife);
+        a.visual.update(a.life);
+        if (a.life >= a.maxLife) dead = true;
+      } else if (a.kind === 'slash') {
         a.travelled += a.speed * dt;
         a.group.position.addScaledVector(a.direction, a.speed * dt);
         /*
@@ -4297,6 +4362,16 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
           scene.remove(a.group);
           // The beam owns three tube geometries and materials of its own; a
           // single `remove` would leak all of them per cast.
+          if (a.kind === 'named-projectile' || a.kind === 'line') {
+            const geometries = new Set();
+            const materials = new Set();
+            a.group.traverse((part) => {
+              if (part.geometry) geometries.add(part.geometry);
+              if (part.material) for (const mat of (Array.isArray(part.material) ? part.material : [part.material])) materials.add(mat);
+            });
+            geometries.forEach((geometry) => geometry.dispose());
+            materials.forEach((material) => material.dispose());
+          }
           if (a.parts) {
             for (const part of a.parts) {
               part.mesh.geometry.dispose();

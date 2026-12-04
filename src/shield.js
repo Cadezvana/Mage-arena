@@ -13,6 +13,17 @@ import * as THREE from 'three';
 
 /** How much of an incoming hit the raised shield turns aside. */
 export const SHIELD_REDUCTION = 0.5;
+/** Mana spent per second while the guard is held. */
+export const SHIELD_HOLD_MANA_PER_SECOND = 2;
+/** Five mana is spent per ten damage actually turned aside. */
+export const SHIELD_BLOCK_MANA_PER_TEN_DAMAGE = 5;
+
+/** Mana cost for holding the guard and absorbing a measured amount of damage. */
+export function shieldManaCost(dt, blockedDamage = 0) {
+  const seconds = Math.max(0, Number(dt) || 0);
+  const blocked = Math.max(0, Number(blockedDamage) || 0);
+  return seconds * SHIELD_HOLD_MANA_PER_SECOND + blocked * SHIELD_BLOCK_MANA_PER_TEN_DAMAGE / 10;
+}
 
 /**
  * 1 when nothing is raised, 0.5 when the shield is up.

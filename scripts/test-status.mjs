@@ -177,7 +177,7 @@ test('every declared effect is reachable and well formed', () => {
     assert.ok(def.duration > 0, `${id} expires`);
     assert.ok(def.maxStacks >= 1, `${id} can be applied at all`);
     assert.ok(
-      def.tick || def.slow || def.gravity || def.vulnerability || def.manaTax || def.healingCut,
+      def.tick || def.slow || def.gravity || def.vulnerability || def.manaTax || def.healingCut || def.castLock || def.visionCut || def.regenCut,
       `${id} does something`,
     );
     // No effect may be applied and then do nothing at all.
@@ -557,53 +557,46 @@ test('you cannot be pushed out of a wall you are standing above', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Mana Overuse — the strain of casting past the safe line
+// Mana depletion: four separately timed effects.
 // ---------------------------------------------------------------------------
-
-test('mana overuse is ten seconds, one stack, and deals no damage of its own', () => {
-  const def = EFFECTS.overuse;
-  assert.ok(def, 'the effect exists');
-  assert.equal(def.duration, 10, 'ten seconds of strain');
-  assert.equal(def.maxStacks, 1, 'one mistake at a time');
-  assert.equal(def.tick, 0, 'it hurts nothing by itself');
+test('mana depletion applies four distinct single-stack effects', () => {
+  const st = createStatus();
+  st.applyManaDepletion();
+  for (const id of ['castlock', 'strainSlow', 'strainVision', 'strainVuln']) {
+    assert.ok(st.has(id), id);
+    assert.equal(st.stacks(id), 1);
+  }
+  assert.equal(st.canCast(), false);
+  assert.equal(st.speedScale(), 0.75);
+  assert.equal(st.visionScale(), 0.8);
+  assert.equal(st.damageTakenScale(), 1.1);
 });
 
-test('overuse runs at 0.7x speed, +20% damage taken, half regen, half vision', () => {
+test('mana depletion effects expire on their own schedules', () => {
   const st = createStatus();
-  assert.equal(st.speedScale(), 1, 'nothing on, full speed');
-  assert.equal(st.vulnerability(), 0);
-  assert.equal(st.regenScale(), 1);
+  st.applyManaDepletion();
+  st.tick(3.1);
+  assert.equal(st.canCast(), true);
+  assert.equal(st.speedScale(), 0.75);
+  st.tick(1);
+  assert.equal(st.speedScale(), 1);
+  st.tick(1);
   assert.equal(st.visionScale(), 1);
-  st.apply('overuse');
-  assert.ok(Math.abs(st.speedScale() - 0.7) < 1e-9, '0.7x speed');
-  assert.ok(Math.abs(st.vulnerability() - 0.2) < 1e-9, '+20% damage taken');
-  assert.ok(Math.abs(st.regenScale() - 0.5) < 1e-9, '0.5x mana regen');
-  assert.ok(Math.abs(st.visionScale() - 0.5) < 1e-9, '0.5x vision');
+  assert.equal(st.damageTakenScale(), 1.1);
+  st.tick(2);
+  assert.equal(st.damageTakenScale(), 1);
 });
 
-test('overuse expires after ten seconds and lifts every multiplier', () => {
+test('reapplying mana depletion refreshes rather than stacking', () => {
   const st = createStatus();
-  st.apply('overuse');
-  const first = st.tick(9.9);
-  assert.equal(first.expired.length, 0, 'still on at 9.9 seconds');
-  const second = st.tick(0.2);
-  assert.ok(second.expired.includes('overuse'), 'gone past ten seconds');
-  assert.equal(st.speedScale(), 1, 'speed is whole again');
-  assert.equal(st.vulnerability(), 0, 'the guard is back');
-  assert.equal(st.regenScale(), 1, 'the well runs free again');
-  assert.equal(st.visionScale(), 1, 'and the fog lifts');
-});
-
-test('a second overuse cast refreshes the ten seconds, it does not stack', () => {
-  const st = createStatus();
-  st.apply('overuse');
-  st.tick(5);
-  st.apply('overuse');
-  assert.equal(st.stacks('overuse'), 1, 'still one stack — the cap holds');
-  st.tick(9);
-  assert.ok(st.has('overuse'), 'the refresh bought the full duration again');
-  st.tick(1.5);
-  assert.ok(!st.has('overuse'), 'and then it lapses');
+  st.applyManaDepletion();
+  st.tick(2);
+  st.applyManaDepletion();
+  assert.equal(st.stacks('castlock'), 1);
+  st.tick(2);
+  assert.equal(st.canCast(), false);
+  st.tick(1.1);
+  assert.equal(st.canCast(), true);
 });
 
 test('the old ground-plane helpers still exist and still work', () => {
