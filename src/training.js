@@ -70,7 +70,7 @@ export function createTraining() {
         .map((e) => {
           const info = ELEMENT_INFO[e.element] || ELEMENT_INFO.arcane;
           const strength = e.strength != null ? `×${e.strength.toFixed(2)}` : '';
-          const tag = e.miss ? 'missed' : e.bare ? 'bare · half' : strength;
+          const tag = e.miss ? 'missed' : e.bare ? ['short', strength].filter(Boolean).join(' · ') : strength;
           const extra = e.targets > 1 ? ` · ${e.targets} targets` : '';
           return `
             <li class="tr-row${e.miss ? ' is-miss' : ''}" style="--el:${info.css}">
@@ -91,7 +91,7 @@ export function createTraining() {
       const last = entries.find((e) => !e.miss);
       if (!last) critEl.textContent = 'Cast something to begin.';
       else if (best > 0 && last.damage >= best) critEl.textContent = 'Your strongest cast yet.';
-      else if (last.bare) critEl.textContent = 'Bare name — half strength. Try a whole line.';
+      else if (last.bare) critEl.textContent = 'Short chant — try a longer line.';
       else critEl.textContent = `${Math.round((last.damage / Math.max(1, best)) * 100)}% of your best cast.`;
     }
   }

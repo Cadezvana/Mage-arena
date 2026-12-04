@@ -1,4 +1,5 @@
 import { deliveryOf } from '../spellbook.js';
+import { abilityRoles } from './roles.js';
 import { CONSTRUCTS } from '../constructs.js';
 import { moveKind, moveVector } from '../movement.js';
 /**
@@ -229,6 +230,7 @@ export function createAbilityPanel({ progression, index, colorOf, onChange }) {
      *
      * The flavour stays, set quieter, above the mechanical line.
      */
+    pop.append(el('p', 'ab-role', `Role hints · ${abilityRoles(node).join(' / ')}`));
     if (node.desc) pop.append(el('p', 'ab-desc', node.desc));
     if (node.combat) {
       pop.append(el('h3', 'ab-mechanics-title', 'Spell lore'));

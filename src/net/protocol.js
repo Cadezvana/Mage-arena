@@ -32,7 +32,7 @@
  * round-trip in the way, while health still lives on the server.
  */
 
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 
 /** Message types, as sent over the wire. */
 export const MSG = {
@@ -52,6 +52,7 @@ export const MSG = {
   ROOM: 'room', // room snapshot: id, host, members
   SNAPSHOT: 'snapshot', // everyone else's position, ~15/s
   DAMAGE: 'damage', // authoritative damage to you
+  HIT_CONFIRMED: 'hit-confirmed', // damage actually accepted by the server
   KILL: 'kill',
   ERROR: 'error',
   PONG: 'pong',
@@ -102,13 +103,7 @@ export function spawnPoint(slot, count = 2) {
   };
 }
 
-/**
- * The arena is a place, not a series of rounds.
- *
- * There is no prep phase, no round clock and no "last mage standing": everyone
- * who enters the same public room is fighting in one shared space, and a death
- * is a two-and-a-half-second pause, not an elimination.
- */
+/** Server-controlled preparation and intermission lengths. */
 export const RESPAWN_DELAY = 2.5; // retained for older clients
 export const PREP_SECONDS = 10;
 export const ROUND_END_SECONDS = 5;
@@ -203,15 +198,14 @@ export function sanitizeState(raw) {
   };
 }
 
-/**
- * Is a claimed hit allowed, given when this attacker last landed one?
- *
- * The window is deliberately generous relative to the fastest spell in the
- * basic kit (0.7 s cooldown): a client that is 200 ms out of date is not a
- * cheater, and a duel against a laggy opponent that refuses all hits is worse
- * than one that occasionally allows a fast one.
- */
-export function hitAllowed(lastHitAt, now, minGap = 0.35) {
-  if (!Number.isFinite(lastHitAt)) return true;
-  return now - lastHitAt >= minGap;
+/** Rate-limit malicious hit floods without discarding normal simultaneous hits. */
+export const HIT_BURST = 64;
+export const HIT_REFILL_PER_SECOND = 32;
+export function takeHitToken(bucket, now) {
+  const elapsed = Math.max(0, now - bucket.hitTokenAt);
+  bucket.hitTokens = Math.min(HIT_BURST, bucket.hitTokens + elapsed * HIT_REFILL_PER_SECOND);
+  bucket.hitTokenAt = Math.max(bucket.hitTokenAt, now);
+  if (bucket.hitTokens < 1) return false;
+  bucket.hitTokens -= 1;
+  return true;
 }
