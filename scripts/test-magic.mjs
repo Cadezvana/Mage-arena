@@ -830,6 +830,7 @@ test('cosmetics never touch a gameplay number', () => {
     'robeDark',
     'sigil',
     'trim',
+    'wandShape',
     'wood',
   ]);
   // And every value is a colour or a shape name — never a number that could be
@@ -837,6 +838,7 @@ test('cosmetics never touch a gameplay number', () => {
   const look = resolveLook({ hat: 'crown', robe: 'ember', wand: 'frost', aura: 'voidwake' });
   assert.equal(typeof look.hat, 'string');
   assert.equal(typeof look.aura, 'string');
+  assert.equal(typeof look.wandShape, 'string');
   for (const key of ['hatColor', 'hatAccent', 'robe', 'robeDark', 'trim', 'wood', 'binding', 'sigil', 'auraColor', 'auraAccent']) {
     assert.equal(typeof look[key], 'number', `${key} should be a colour`);
   }

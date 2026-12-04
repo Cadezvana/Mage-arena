@@ -34,6 +34,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import {
   ARENA_LIMIT,
+  MAX_ARENA_PLAYERS,
   MAX_NAME_LENGTH,
   MSG,
   PROTOCOL_VERSION,
@@ -159,7 +160,7 @@ const rooms = new Map();
  */
 const PUBLIC_ROOM_CODE = 'ARENA';
 const PUBLIC_ROOM_NAME = 'The Arena';
-const MAX_PLAYERS = 8;
+const MAX_PLAYERS = MAX_ARENA_PLAYERS;
 
 const ADMIN_NAME = 'monochromebutterfly';
 

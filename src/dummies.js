@@ -148,7 +148,7 @@ function createDummy(x, z, index) {
   };
   state.setHealthVisible(false);
 
-  state.update = (dt, cameraPos, elapsed, minions = []) => {
+  state.update = (dt, cameraPos, elapsed, minions = [], canAttack = true) => {
     if (!state.alive) {
       state.deadTimer -= dt;
       const k = Math.max(0, Math.min(1, state.deadTimer / 0.5));
@@ -200,7 +200,7 @@ function createDummy(x, z, index) {
       if (distance < reach) { reach = distance; victim = minion; }
     }
     state.lunge = Math.max(0, state.lunge - dt * 4);
-    if (reach < ATTACK_RANGE) {
+    if (canAttack && reach < ATTACK_RANGE) {
       state.attackCd -= dt;
       if (state.attackCd <= 0) {
         state.attackCd = ATTACK_INTERVAL;
@@ -264,9 +264,9 @@ export function createDummies(scene) {
 
   return {
     list: dummies,
-    update(dt, cameraPos, elapsed, minions = []) {
+    update(dt, cameraPos, elapsed, minions = [], { canAttack = true } = {}) {
       if (!enabled) return;
-      for (const d of dummies) d.update(dt, cameraPos, elapsed, minions);
+      for (const d of dummies) d.update(dt, cameraPos, elapsed, minions, canAttack);
     },
     /**
      * Every swing that has landed since the last drain.

@@ -1,16 +1,16 @@
 import { CONSTRUCTS } from './constructs.js';
-import { damageShare } from './damage-budget.js';
-/** Consecutive retains its visual power, but shares one damage budget. */
+/** Echo visuals retain half of the main circle's power. */
 export const CONSECUTIVE_POWER = 0.5;
 
-/** Split total damage between the main cast and its scheduled echoes. */
+/** Each echo deals 40% of the main cast's damage, rounded to whole damage. */
+export const CONSECUTIVE_DAMAGE = 0.4;
+
+/** The main cast keeps its damage; each scheduled echo gets its own share. */
 export function consecutiveDamage(total, echoCount) {
   const n = Math.max(0, Math.floor(Number(echoCount) || 0));
   const value = Number.isFinite(Number(total)) ? Math.max(0, Math.round(Number(total))) : 0;
-  if (!n) return { main: value, echoes: [] };
-  const main = Math.ceil(value / 2);
-  const remainder = value - main;
-  return { main, echoes: Array.from({ length: n }, (_, i) => damageShare(remainder, n, i)) };
+  const echo = Math.round(value * CONSECUTIVE_DAMAGE);
+  return { main: value, echoes: Array.from({ length: n }, () => echo) };
 }
 
 /** The whole volley plays out across this many seconds. */
@@ -84,7 +84,7 @@ export function consecutivePlan({ power, manaCost } = {}) {
  * The first bolt leaves 0.45 s after the release (with a hair of jitter so two
  * casts never sync), then another every `CONSECUTIVE_CADENCE` seconds,
  * alternating left and right, until the window is up. That is a stream of
- * seven echoes sharing the remaining damage — consecutive in the literal sense of the word —
+ * seven echoes, each dealing 40% of the main cast’s damage —
  * and the last one always lands inside the window.
  *
  * @param {{ random?: () => number }} [opts]

@@ -12,6 +12,7 @@
 import * as THREE from 'three';
 import { castGesture } from './cast-feedback.js';
 import { buildHand } from './hand.js';
+import { createWandModel } from './wand-model.js';
 
 // Camera-space placement. The model is built at ~0.33m tall and then scaled
 // down, so it reads as a wand held at arm's length rather than a staff.
@@ -31,8 +32,6 @@ const AIM_POS = new THREE.Vector3(0.2, -0.26, -0.52);
 const REST_ROT = new THREE.Euler(-0.18, 0.2, 0.72);
 const AIM_ROT = new THREE.Euler(-0.05, 0.06, 0.34);
 
-const SHAFT_LEN = 0.3;
-
 export function createWand(camera) {
   const root = new THREE.Group();
   root.position.copy(REST_POS);
@@ -40,18 +39,8 @@ export function createWand(camera) {
   root.scale.setScalar(WAND_SCALE);
   camera.add(root);
 
-  // ---------------------------------------------------------------- handle
-  // Lathe profile: a slightly waisted grip that tapers toward the tip.
-  const profile = [];
-  const segs = 14;
-  for (let i = 0; i <= segs; i += 1) {
-    const t = i / segs;
-    const r = 0.0055 + 0.0035 * Math.sin(t * Math.PI * 1.05) + 0.0018 * (1 - t) ** 3;
-    profile.push(new THREE.Vector2(r, t * SHAFT_LEN));
-  }
-  const wood = new THREE.MeshStandardMaterial({ color: 0x5b3a26, roughness: 0.68, metalness: 0.04 });
-  const shaft = new THREE.Mesh(new THREE.LatheGeometry(profile, 12), wood);
-  root.add(shaft);
+  let model = createWandModel();
+  root.add(model.group);
 
   // The hand that holds it, parented to the shaft so it inherits every sway.
   // `forearm` runs down past the grip and off the bottom of the screen, which
@@ -78,60 +67,7 @@ export function createWand(camera) {
   hand.scale.setScalar(1.28);
   root.add(hand);
 
-  // Leather grip band at the base.
-  const leather = new THREE.MeshStandardMaterial({ color: 0x2e1d14, roughness: 0.95 });
-  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.0078, 0.0074, 0.075, 12), leather);
-  grip.position.y = 0.045;
-  root.add(grip);
-
-  const brass = new THREE.MeshStandardMaterial({
-    color: 0xc9a86a,
-    roughness: 0.28,
-    metalness: 0.9,
-  });
-
-  // Two narrow brass ferrules.
-  for (const y of [0.088, 0.004]) {
-    const band = new THREE.Mesh(new THREE.TorusGeometry(0.0082, 0.0014, 6, 16), brass);
-    band.rotation.x = Math.PI / 2;
-    band.position.y = y;
-    root.add(band);
-  }
-
-  // ---------------------------------------------------------------- crown
-  // A brass collar at the head, plus three short prongs cradling the crystal.
-  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.0092, 0.0078, 0.016, 12), brass);
-  collar.position.y = SHAFT_LEN - 0.004;
-  root.add(collar);
-
-  const TIP_Y = SHAFT_LEN + 0.026;
-  for (let i = 0; i < 3; i += 1) {
-    const a = (i / 3) * Math.PI * 2 + Math.PI / 6;
-    const prong = new THREE.Mesh(new THREE.CylinderGeometry(0.0022, 0.0032, 0.034, 6), brass);
-    prong.position.set(Math.cos(a) * 0.0075, SHAFT_LEN + 0.016, Math.sin(a) * 0.0075);
-    // Splay outward from the collar.
-    prong.rotation.z = -Math.cos(a) * 0.3;
-    prong.rotation.x = Math.sin(a) * 0.3;
-    root.add(prong);
-  }
-
-  // --------------------------------------------------------------- crystal
-  // Small, faceted, and emissive. Kept physically tiny so it never blooms into
-  // a white blob up close.
   const neutral = new THREE.Color(0xbfefff);
-  const crystalMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    emissive: neutral.clone(),
-    emissiveIntensity: 0.7,
-    roughness: 0.08,
-    metalness: 0.0,
-    transparent: true,
-    opacity: 0.92,
-  });
-  const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.0135, 0), crystalMat);
-  crystal.position.y = TIP_Y;
-  crystal.scale.set(1, 1.55, 1);
-  root.add(crystal);
 
   // A small additive sprite for the glow — a sprite reads far better than a
   // sphere, and never eats the whole frame.
@@ -164,13 +100,13 @@ export function createWand(camera) {
       depthTest: false,
     }),
   );
-  glow.position.y = TIP_Y;
+  glow.position.copy(model.tip);
   glow.scale.setScalar(0.055);
   root.add(glow);
 
   // A close, weak light so the wand tints its own surroundings.
   const light = new THREE.PointLight(0x9fe8ff, 0.4, 1.5, 2);
-  light.position.y = TIP_Y;
+  light.position.copy(model.tip);
   root.add(light);
 
   // ----------------------------------------------------------------- state
@@ -188,17 +124,18 @@ export function createWand(camera) {
   return {
     group: root,
 
-    /**
-     * Repaint the wand from a resolved cosmetic look.
-     *
-     * Wood and grip only. The brass ferrules and the crystal are the wand's
-     * construction, and the crystal already takes the colour of whatever is
-     * being channelled, so neither belongs to the cosmetic.
-     */
+    /** Rebuild only when the silhouette changes; repaint without reallocating. */
     applyLook(look) {
       if (!look) return;
-      if (typeof look.wood === 'number') wood.color.setHex(look.wood);
-      if (typeof look.binding === 'number') leather.color.setHex(look.binding);
+      const shape = look.wandShape || 'classic';
+      if (shape !== model.shape) {
+        root.remove(model.group);
+        model.dispose();
+        model = createWandModel(shape, look);
+        root.add(model.group);
+        glow.position.copy(model.tip);
+        light.position.copy(model.tip);
+      } else model.recolor(look);
     },
 
     /** elementInfo from magic.js, or null for the neutral arcane look. */
@@ -245,9 +182,9 @@ export function createWand(camera) {
       tint.lerp(targetTint, Math.min(1, dt * 6));
       const pulse = 1 + Math.sin(t * 2.9) * 0.12 + charge * 0.55;
 
-      crystalMat.emissive.copy(tint);
-      crystalMat.emissiveIntensity = (0.55 + charge * 1.1) * glowStrength;
-      crystalMat.color.copy(tint).lerp(white, 0.55);
+      model.crystal.emissive.copy(tint);
+      model.crystal.emissiveIntensity = (0.55 + charge * 1.1) * glowStrength;
+      model.crystal.color.copy(tint).lerp(white, 0.55);
 
       glow.material.color.copy(tint);
       glow.material.opacity = Math.min(0.8, (0.3 + charge * 0.38) * glowStrength) * pulse;

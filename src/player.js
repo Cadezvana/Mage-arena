@@ -247,7 +247,21 @@ export function createPlayer(camera, domElement) {
     const gravityScale = (player.modifiers?.gravity?.() ?? 1);
     player.velocity.y -= GRAVITY * gravityScale * dt;
 
+    const previousFeet = player.position.y - EYE_HEIGHT;
     player.position.addScaledVector(player.velocity, dt);
+
+    // Land before resolving horizontal walls: otherwise a descending capsule
+    // crosses a platform top and the side solver ejects it before floor probing.
+    // Only surfaces crossed from above qualify, so this cannot climb a wall.
+    if (player.velocity.y <= 0) {
+      const floor = player.getHeight(player.position.x, player.position.z, previousFeet + 0.001) - EYE_HEIGHT;
+      const feet = player.position.y - EYE_HEIGHT;
+      if (floor <= previousFeet + 0.001 && feet <= floor) {
+        player.position.y = floor + EYE_HEIGHT;
+        player.velocity.y = 0;
+        player.onGround = true;
+      }
+    }
 
     // Keep the player inside the arena grounds.
     const maxRadius = 118;
@@ -427,6 +441,8 @@ export function createPlayer(camera, domElement) {
   player.reset = (position = new THREE.Vector3(0, EYE_HEIGHT, 9.5), yaw = Math.PI) => {
     player.position.copy(position);
     player.position.y = player.getHeight(position.x, position.z);
+    lastSafe.x = player.position.x; lastSafe.z = player.position.z;
+    releaseAll();
     player.velocity.set(0, 0, 0);
     player.yaw = yaw;
     player.pitch = -0.03;
