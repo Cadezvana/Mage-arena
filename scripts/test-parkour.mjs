@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { createParkour, shouldShowSoloPractice, parkourBearing, parkourLayout, PARKOUR_STAGES, CHECKPOINT_INTERVAL } from '../src/parkour.js';
+import { createParkour, shouldShowSoloPractice, parkourBearing, parkourLayout, PARKOUR_STAGES, CHECKPOINT_INTERVAL, PARKOUR_SECTIONS } from '../src/parkour.js';
 import { ARENA_BOUNDARY_RADIUS, PLAYER_BOUNDARY_RADIUS, clampArenaPosition } from '../src/arena-bounds.js';
 import { performMove, previewMove } from '../src/movement.js';
 import { activeWalls, createCover, surfaceAt, blockedAtHeight, wallContains, circleCastAt, depenetrateAt, blockedAt } from '../src/cover.js';
@@ -35,25 +35,55 @@ assert.equal(activeWalls().length, 0);
 course.setEnabled(true);
 assert.equal(activeWalls().length, PARKOUR_STAGES);
 assert.equal(course.group.visible, true);
-assert.ok(course.layout.at(-1).top > 90, 'course reaches space');
+assert.ok(course.layout.at(-1).top > 105, 'the higher course reaches space');
+assert.ok(course.layout.at(-1).top + EYE_HEIGHT + 2 < 120, 'summit and jumping remain within network height limits');
 assert.ok(course.layout[0].top - Math.max(0, groundHeight(course.layout[0].x, course.layout[0].z)) < .2, 'start is at ground level');
-assert.ok(course.group.children.length < 20, 'platforms are batched for rendering');
+assert.ok(course.group.children.length <= 20, 'platforms are batched for rendering');
 assert.deepEqual(parkourLayout(42), parkourLayout(42), 'seeded generation is reproducible');
 assert.notDeepEqual(parkourLayout(42), parkourLayout(43), 'different seeds vary the course');
 assert.deepEqual(new Set(course.layout.map(p => p.shape)), new Set(['square', 'diamond', 'plank', 'disc']));
+assert.equal(PARKOUR_SECTIONS.length, 4);
+assert.deepEqual(new Set(course.layout.map(p => p.section)), new Set([0, 1, 2, 3]));
+assert.ok(course.layout.some(p => p.moving));
+for (let section = 0; section < 4; section++) assert.ok(course.group.getObjectByName(`parkour-emblem-${section}`));
+assert.ok(course.group.getObjectByName('parkour-next-halo'));
+assert.ok(course.group.getObjectByName('parkour-summit-crown'));
 const ordinary = course.layout.filter(p => p.stage > 1 && !p.checkpoint);
 const area = p => p.shape === 'disc' ? Math.PI * (p.w / 2) ** 2 : p.w * p.d;
 const mean = list => list.reduce((sum, p) => sum + area(p), 0) / list.length;
 assert.ok(mean(ordinary.slice(-20)) < mean(ordinary.slice(0, 20)) * .65, 'landing areas shrink substantially toward the end');
 assert.ok(course.layout.at(-1).top - course.layout.at(-2).top > course.layout[2].top - course.layout[1].top, 'rises grow toward the end');
 assert.ok(course.group.getObjectByName('parkour-band-0-disc'));
+// Measure real edge-to-edge gaps, not just center spacing, so oversized
+// platforms cannot accidentally turn the long jumps back into a staircase.
+function courseGaps(layout) {
+  return layout.slice(1).map((b, index) => {
+    const a = layout[index], dx = b.x - a.x, dz = b.z - a.z, distance = Math.hypot(dx, dz);
+    const ux = dx / distance, uz = dz / distance;
+    const edge = (p, direction) => {
+      let lo = 0, hi = Math.max(p.w, p.d);
+      for (let n = 0; n < 20; n++) {
+        const mid = (lo + hi) / 2;
+        if (wallContains(p, p.x + direction * ux * mid, p.z + direction * uz * mid)) lo = mid; else hi = mid;
+      }
+      return lo;
+    };
+    return distance - edge(a, 1) - edge(b, -1);
+  });
+}
+const gaps = courseGaps(course.layout);
+assert.ok(gaps.reduce((a, b) => a + b, 0) / gaps.length > 3.5, 'average edge gap is substantially longer');
+assert.ok(gaps.every(gap => gap > .6), 'every platform has a visible gap');
 
 for (const [i, p] of course.layout.entries()) {
   assert.equal(p.h, .32);
   assert.ok(Math.hypot(p.x, p.z) + Math.hypot(p.w, p.d) / 2 < PLAYER_BOUNDARY_RADIUS, 'the complete platform is inside the border');
   assert.ok(Math.abs(surfaceAt(p.x, p.z, p.top + .001) - p.top) < 1e-9);
   assert.equal(blockedAtHeight(p.x, p.top - .1, p.z), p, 'slab is solid at its own height');
-  if (i) assert.ok(p.top > course.layout[i - 1].top, 'course rises');
+  if (i) {
+    const rise = p.top - course.layout[i - 1].top;
+    assert.ok(rise >= .78 && rise <= 1.13, 'every jump rises higher while remaining within jumping range');
+  }
 }
 const first = course.layout[0];
 const upper = course.layout.at(-1);
@@ -63,6 +93,19 @@ assert.ok(course.group.getObjectByName('parkour-start-beacon'));
 assert.ok(course.group.getObjectByName('parkour-checkpoints'));
 const player = createPlayer(new THREE.PerspectiveCamera(), {});
 player.collider = collider;
+// C only sprints when the solo course enables it; it must not change online
+// or training movement, and does not occupy Shift (the chant key).
+function speedWithC(enabled) {
+  player.parkourSprint = enabled;
+  player.reset(new THREE.Vector3(0, 0, 0), 0);
+  key('keydown', 'KeyW'); key('keydown', 'KeyC');
+  for (let frame = 0; frame < 30; frame++) player.update(1 / 120);
+  const speed = Math.hypot(player.velocity.x, player.velocity.z);
+  key('keyup', 'KeyW'); key('keyup', 'KeyC');
+  return speed;
+}
+assert.ok(speedWithC(true) > speedWithC(false) * 1.5, 'C sprint is gated to solo practice');
+player.parkourSprint = true;
 // Start is accessible directly from the grass.
 player.reset(new THREE.Vector3(first.x - 4, 0, first.z), -Math.PI / 2);
 player.position.y = Math.max(0, groundHeight(player.position.x, player.position.z)) + EYE_HEIGHT;
@@ -76,8 +119,9 @@ for (let frame = 0; frame < 240; frame++) {
 key('keyup', 'KeyW');
 assert.ok(onFirst, 'the ground-level start is walkable');
 // Every generated jump is exercised from rest with the real controller, starting
-// within the footprint and steering toward the next platform without buffs.
-function exerciseJumps(generated, seed) {
+// within the footprint, sprinting with C and steering toward the next platform
+// without buffs. In-game Shift opens the chant composer, so cannot be used here.
+function exerciseJumps(generated, seed, dt = 1 / 120) {
   for (let i = 0; i < generated.layout.length - 1; i++) {
     const a = generated.layout[i], b = generated.layout[i + 1];
     const dx = b.x - a.x, dz = b.z - a.z, len = Math.hypot(dx, dz);
@@ -89,34 +133,115 @@ function exerciseJumps(generated, seed) {
       if (wallContains(a, a.x - ux * mid, a.z - uz * mid)) lo = mid; else hi = mid;
     }
     const start = lo * .65;
-    player.reset(new THREE.Vector3(a.x - ux * start, 0, a.z - uz * start), Math.atan2(-dx, -dz));
-    player.position.y = a.top + EYE_HEIGHT;
-    player.syncCollisionOrigin();
-    key('keydown', 'KeyW');
-    let landed = false, jumped = false;
-    for (let frame = 0; frame < 200; frame++) {
-      if (!jumped && (player.position.x - a.x) * ux + (player.position.z - a.z) * uz >= .15) {
-        key('keydown', 'Space'); jumped = true;
+    let landed = false;
+    for (const release of [.5, .7, .9, 1.1, 1.3, 1.5, 1.7, 1.9, 2.1, 2.3, 2.5, 2.7]) {
+      player.reset(new THREE.Vector3(a.x - ux * start, 0, a.z - uz * start), Math.atan2(-dx, -dz));
+      player.position.y = a.top + EYE_HEIGHT;
+      player.syncCollisionOrigin();
+      key('keydown', 'KeyW'); key('keydown', 'KeyC');
+      let jumped = false;
+      for (let frame = 0; frame < 200; frame++) {
+        if (!jumped && (player.position.x - a.x) * ux + (player.position.z - a.z) * uz >= lo * .45) {
+          key('keydown', 'Space'); jumped = true;
+        }
+        player.update(dt);
+        if (Math.hypot(player.position.x - b.x, player.position.z - b.z) < release) key('keyup', 'KeyW');
+        if (player.onGround && Math.abs(player.position.y - EYE_HEIGHT - b.top) < .03 && wallContains(b, player.position.x, player.position.z)) {
+          key('keyup', 'KeyW'); key('keyup', 'Space'); key('keyup', 'KeyC');
+          for (let n = 0; n < Math.ceil(.3 / dt); n++) player.update(dt);
+          landed = player.onGround && Math.abs(player.position.y - EYE_HEIGHT - b.top) < .03 &&
+            wallContains(b, player.position.x, player.position.z);
+          break;
+        }
       }
-      player.update(1 / 120);
-      if (Math.hypot(player.position.x - b.x, player.position.z - b.z) < 1.1) key('keyup', 'KeyW');
-      if (player.onGround && Math.abs(player.position.y - EYE_HEIGHT - b.top) < .03 && wallContains(b, player.position.x, player.position.z)) {
-        landed = true; break;
-      }
+      key('keyup', 'KeyW'); key('keyup', 'Space'); key('keyup', 'KeyC');
+      if (landed) break;
     }
-    key('keyup', 'KeyW'); key('keyup', 'Space');
-    assert.ok(landed, `seed ${seed}: stage ${i + 1} (${a.shape}) to ${i + 2} (${b.shape}) is reachable and standable`);
+    assert.ok(landed, `seed ${seed}: stage ${i + 1} (${a.shape}) to ${i + 2} (${b.shape}) is reachable; from ${a.x.toFixed(2)},${a.z.toFixed(2)} to ${b.x.toFixed(2)},${b.z.toFixed(2)}, at ${player.position.x.toFixed(2)},${player.position.z.toFixed(2)}, y ${player.position.y.toFixed(2)} expected ${b.top.toFixed(2)}`);
   }
 }
 exerciseJumps(course, 42);
+exerciseJumps(course, 42, 1 / 30);
 course.setEnabled(false);
 for (const seed of [...Array.from({ length: 40 }, (_, i) => i), 123, 999, 0xffffffff]) {
   const generated = createParkour(new THREE.Scene(), { seed });
   generated.setEnabled(true);
+  assert.ok(courseGaps(generated.layout).reduce((a, b) => a + b, 0) / (PARKOUR_STAGES - 1) > 3.4,
+    `seed ${seed}: average gap stays long`);
+  for (const p of generated.layout) {
+    assert.ok(Math.hypot(p.originX, p.originZ) + Math.hypot(p.w, p.d) / 2 + (p.moving ? .4 : 0) < PLAYER_BOUNDARY_RADIUS,
+      `seed ${seed}: stage ${p.stage} remains inside the arena throughout its motion`);
+  }
   exerciseJumps(generated, seed);
   generated.setEnabled(false);
 }
 course.setEnabled(true);
+// Moving platforms update the shared collider and rendered instance together,
+// carry a standing player, and remain completable at several animation phases.
+const moving = course.layout.find(p => p.moving);
+player.reset(new THREE.Vector3(moving.x, 0, moving.z), 0);
+player.position.y = moving.top + EYE_HEIGHT; player.syncCollisionOrigin();
+const before = { x: moving.x, z: moving.z };
+const oldPlayer = player.position.clone();
+course.update(.5, player, EYE_HEIGHT);
+assert.ok(Math.hypot(moving.x - before.x, moving.z - before.z) > .001, 'stone actually moves');
+assert.ok(Math.abs(player.position.x - oldPlayer.x - (moving.x - before.x)) < 1e-9);
+assert.ok(Math.abs(player.position.z - oldPlayer.z - (moving.z - before.z)) < 1e-9);
+assert.equal(blockedAtHeight(moving.x, moving.top - .1, moving.z), moving, 'collider moves with the stone');
+player.update(1 / 120);
+assert.ok(player.onGround && Math.abs(player.position.y - EYE_HEIGHT - moving.top) < .03, 'carried player remains grounded');
+player.onGround = false;
+const airborne = player.position.clone();
+course.update(.25, player, EYE_HEIGHT);
+assert.deepEqual(player.position, airborne, 'airborne players are not dragged by a stone');
+const movingMesh = course.group.getObjectByName('parkour-band-2-disc');
+const matching = course.layout.filter(p => p.section === 2 && p.shape === 'disc').indexOf(moving);
+const matrix = new THREE.Matrix4(); movingMesh.getMatrixAt(matching, matrix);
+const rendered = new THREE.Vector3().setFromMatrixPosition(matrix);
+assert.ok(Math.hypot(rendered.x - moving.x, rendered.z - moving.z) < 1e-5, 'instance matches collision position');
+for (const seed of [3, 42, 999]) {
+  const dynamic = createParkour(new THREE.Scene(), { seed });
+  for (const i of dynamic.layout.map((p, i) => p.moving ? [i - 1, i] : []).flat()) {
+    for (const phase of [0, 1.7, 3.4]) {
+      let landed = false;
+      for (const release of [.7, 1.1, 1.5, 1.9, 2.3, 2.7]) {
+        dynamic.setEnabled(false); dynamic.setEnabled(true); dynamic.update(phase, null, EYE_HEIGHT);
+        const a = dynamic.layout[i], b = dynamic.layout[i + 1];
+        const dx = b.x - a.x, dz = b.z - a.z, length = Math.hypot(dx, dz), ux = dx / length, uz = dz / length;
+        let lo = 0, hi = Math.max(a.w, a.d);
+        for (let n = 0; n < 20; n++) {
+          const mid = (lo + hi) / 2;
+          if (wallContains(a, a.x - ux * mid, a.z - uz * mid)) lo = mid; else hi = mid;
+        }
+        player.reset(new THREE.Vector3(a.x - ux * lo * .65, 0, a.z - uz * lo * .65), Math.atan2(-dx, -dz));
+        player.position.y = a.top + EYE_HEIGHT; player.syncCollisionOrigin();
+        key('keydown', 'KeyW'); key('keydown', 'KeyC'); let jumped = false;
+        for (let frame = 0; frame < 200; frame++) {
+          dynamic.update(1 / 60, player, EYE_HEIGHT);
+          if (!jumped && (player.position.x - a.x) * ux + (player.position.z - a.z) * uz >= lo * .45) {
+            key('keydown', 'Space'); jumped = true;
+          }
+          player.update(1 / 60);
+          if (Math.hypot(player.position.x - b.x, player.position.z - b.z) < release) key('keyup', 'KeyW');
+          if (player.onGround && Math.abs(player.position.y - EYE_HEIGHT - b.top) < .03 && wallContains(b, player.position.x, player.position.z)) {
+            key('keyup', 'KeyW'); key('keyup', 'Space'); key('keyup', 'KeyC');
+            for (let n = 0; n < 18; n++) {
+              dynamic.update(1 / 60, player, EYE_HEIGHT); player.update(1 / 60);
+            }
+            landed = player.onGround && Math.abs(player.position.y - EYE_HEIGHT - b.top) < .03 &&
+              wallContains(b, player.position.x, player.position.z);
+            break;
+          }
+        }
+        key('keyup', 'KeyW'); key('keyup', 'Space'); key('keyup', 'KeyC');
+        if (landed) break;
+      }
+      assert.ok(landed, `seed ${seed} moving jump ${i + 1} to ${i + 2}, phase ${phase}`);
+    }
+  }
+  dynamic.setEnabled(false);
+}
+course.setEnabled(false); course.setEnabled(true);
 // Round stones are solid on the sides and tops, but their empty bounding-box
 // corners are not invisible platforms or walls.
 const round = course.layout.find(p => p.shape === 'disc' && p.top > 20);

@@ -24,7 +24,7 @@ import { createMagicCircle } from './circle.js';
 import { createSpellSystem } from './spells.js';
 import { createPlayer, EYE_HEIGHT } from './player.js';
 import { createDummies } from './dummies.js';
-import { createParkour, shouldShowSoloPractice, parkourBearing } from './parkour.js';
+import { createParkour, shouldShowSoloPractice, parkourBearing, PARKOUR_SECTIONS } from './parkour.js';
 import { PLAYER_BOUNDARY_RADIUS } from './arena-bounds.js';
 import { selectHomingTarget, HOMING_TURN, HOMING_TTL } from './homing.js';
 import { createHud } from './hud.js';
@@ -2200,7 +2200,9 @@ function updateParkourGuide() {
   const bearing = parkourBearing(player.position, player.yaw, parkour.layout[next]);
   parkourArrow.style.transform = `rotate(${bearing.angle}rad)`;
   const label = stage >= 0 ? `stage ${stage + 1}/${parkour.layout.length}` : `${Math.round(bearing.distance)} m to start`;
-  parkourDistance.textContent = parkour.checkpoint > 0 ? `${label} · R: checkpoint` : label;
+  const section = PARKOUR_SECTIONS[parkour.layout[next].section];
+  const checkpoint = parkour.checkpoint > 0 ? ' · R: checkpoint' : '';
+  parkourDistance.textContent = `${label} · ${section.name}: ${section.hint} · Hold C to sprint, Space to jump${checkpoint}`;
 }
 
 /** Elimination lasts until the server starts the next round. */
@@ -4266,6 +4268,8 @@ function animate() {
 
   // Player
   player.enabled = !hud.typing && !state.paused && state.started;
+  player.parkourSprint = state.soloPractice && parkour.enabled;
+  if (state.soloPractice && !state.paused) parkour.update(dt, player, EYE_HEIGHT);
   player.update(dt);
   if (state.soloPractice && parkour.updateCheckpoint(player.position, player.onGround, EYE_HEIGHT)) {
     hud.toast(`Checkpoint ${parkour.checkpoint + 1} reached · press R to return`, 'good', 3000);

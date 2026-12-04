@@ -70,6 +70,8 @@ export function createPlayer(camera, domElement) {
     bobPhase: 0,
     stepDistance: 0,
     enabled: true,
+    // C is a solo-course sprint, leaving Shift available for chanting.
+    parkourSprint: false,
     sensitivity: 0.0021,
     invertY: false,
     fovBase: 74,
@@ -216,7 +218,8 @@ export function createPlayer(camera, domElement) {
     }
 
     const moving = desired.lengthSq() > 0.0001;
-    const sprinting = held.has('ShiftLeft') || held.has('ShiftRight');
+    const sprinting = held.has('ShiftLeft') || held.has('ShiftRight') ||
+      (player.parkourSprint && held.has('KeyC'));
     /*
      * Speed comes through a hook so buffs and debuffs can bend it without the
      * controller knowing what a Tailwind is. It composes: `modifiers.speed` is
