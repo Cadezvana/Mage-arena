@@ -27,6 +27,9 @@ import { createMultiplayer } from './net/client.js';
 import { createArenaUi } from './net/arena-ui.js';
 import { createChat } from './chat.js';
 import { createAccounts, parseChatLine, ADMIN_POWERS } from './accounts.js';
+import { NATURAL_STATS, NATURAL_SKILL_POINTS, normalizeNaturalBuild, naturalStatValue, TUTORIAL_STEPS, affinityBonus } from './player-profile.js';
+import './profile.css';
+import './profile-wheel.css';
 import {
   STARTING_HP as ARENA_HP, spawnPoint,
   fragmentsForLevel,
@@ -45,7 +48,7 @@ import { createAudio } from './audio.js';
 import { createWand } from './wand.js';
 import { buildCharacter } from './character.js';
 import { analyzeChant, ELEMENT_INFO } from './magic.js';
-import { chantStrength, countLines } from './chant-power.js';
+import { chantStrength, countLines, chantManaSurcharge, ultimateChantMultiplier } from './chant-power.js';
 import { createSlots, slotForKey } from './slots.js';
 import { boundSpells, namedSpellIn, passiveNamedIn, recommendSpells, DELIVERY_LABEL } from './spellbook.js';
 import {
@@ -55,8 +58,9 @@ import {
   ultimateCosts,
   BASE_REGEN,
   CAST_SILENCE,
-  manaGateFor,
-  MANA_REQUIREMENT,
+  BASE_MAX_MANA,
+  maxManaFor,
+  manaSpendStep,
 } from './mana.js';
 import { checkChant, schoolsRequired, linesRequired } from './chant-rules.js';
 import {
@@ -69,7 +73,7 @@ import {
 } from './consecutive.js';
 import { moveKind, performMove, buildRift, previewMove } from './movement.js';
 import { substanceOf } from './substance.js';
-import { createShield, damageMultiplier } from './shield.js';
+import { createShield, damageMultiplier, shieldManaCost } from './shield.js';
 import {
   createStatus,
   createBuffs,
@@ -229,6 +233,10 @@ function nameCatalogue() {
     tier: 'buff',
     element: def.school,
     selfBuff: def.id,
+    // The joined name said with its space. Without this the composer
+    // painted "tailwind" and ignored "tail wind", so the spaced form
+    // never reached `exact` and Shift would not submit it.
+    aliases: def.id === 'tailwind' ? ['tail wind'] : [],
   }));
   return [...basics, ...buffs, ...spellbook];
 }
@@ -475,7 +483,7 @@ const playerBuffs = createBuffs();
  * effect system and a pile of special cases.
  */
 player.modifiers = {
-  speed: () => playerStatus.speedScale() * playerBuffs.speedScale(),
+  speed: () => playerStatus.speedScale() * playerBuffs.speedScale() * naturalBonuses().moveScale,
   /*
    * Hover belongs here, not in a separate flag: "how fast do I fall" is one
    * question with two contributors. `fallScale` was being computed and exposed
@@ -645,7 +653,7 @@ const net = createMultiplayer({
       hp: Math.round(hud.vitals.health),
       // Declared while the strain runs: the server takes 20% more damage off
       // this mage for as long as the flag is true. Strictly a cost to us.
-      overuse: playerStatus.has('overuse'),
+      overuse: playerStatus.has('strainVuln') || playerStatus.vulnerability() > 0,
     };
   },
   onCast: (msg) => {
@@ -1017,9 +1025,23 @@ const FIRE_COOLDOWN = 0.42;
  * the numbers; this is just the hand-off into the status bag, which is what
  * makes the HUD chip, the fog and the regen rate all follow one another.
  */
-function applyManaOveruse() {
-  playerStatus.apply('overuse', { source: 'mana' });
-  hud.toast('Mana Overuse — spent past the safe line for 10 seconds', 'warn', 2200, 'mana-overuse');
+function applyManaDepletion() {
+  playerStatus.applyManaDepletion({ source: 'mana' });
+  hud.toast('Mana depleted — your magic leaves you exposed', 'warn', 2200, 'mana-depletion');
+}
+
+function spendManaForCast(amount) {
+  const spent = hud.vitals.spendMana(amount);
+  if (!spent || !spent.allowed) return false;
+  if (spent.exhausted) applyManaDepletion();
+  return spent;
+}
+
+function refuseIfCastLocked() {
+  if (playerStatus.canCast()) return false;
+  hud.toast(`Unable to cast · ${playerStatus.castLockRemaining().toFixed(1)}s`, 'warn', 900, 'cast-locked');
+  audio.deny();
+  return true;
 }
 
 /**
@@ -1123,7 +1145,7 @@ function recallSlot(index) {
   if (card.basicId) {
     const spell = BASIC_SPELLS.find((sp) => sp.id === card.basicId);
     if (spell && spell.kind === 'regen') {
-      if (castBasic(spell)) {
+      if (castBasic(spell, { chantText: card.text, strength: chantStrength(card.text, { named: true }) })) {
         activeSlot = index;
         slots.take(index);
         activeSlot = -1;
@@ -1177,6 +1199,9 @@ function recallSlot(index) {
  */
 function abilityAnalysis(spell, text) {
   const strength = chantStrength(text, { named: true });
+  if (spell.type === 'ultimate' || spell.tier === 'ultimate') {
+    strength.multiplier = ultimateChantMultiplier(strength.multiplier);
+  }
   const info = ELEMENT_INFO[spell.element] || ELEMENT_INFO.arcane;
   const raw = String(text || '').trim();
   return {
@@ -1653,6 +1678,8 @@ function submitChant(text) {
        */
       const buff = channelBuffFor(passive.node);
       if (buff) {
+        const surcharge = chantManaSurcharge(raw);
+        if (surcharge && (refuseIfCastLocked() || !spendManaForCast(surcharge))) return null;
         playerBuffs.applyDynamic?.(buff);
         hud.toast(`${buff.name} · channelled ×8s`, buff.school, 2400);
         audio.cast(buff.school, 0.75);
@@ -1684,6 +1711,8 @@ function submitChant(text) {
   const selfBuff = buffsFor({ title: raw.trim(), element: null });
   if (selfBuff.length && !named && !ability) {
     const first = BUFFS[selfBuff[0]];
+    const surcharge = chantManaSurcharge(raw);
+    if (surcharge && (refuseIfCastLocked() || !spendManaForCast(surcharge))) return null;
     playerBuffs.apply(selfBuff[0]);
     hud.toast(`${first.name} · ${first.blurb}`, first.school, 2200);
     audio.cast(first.school, 0.6);
@@ -1729,6 +1758,8 @@ function submitChant(text) {
       endChant({ keepWords: true });
       return null;
     }
+    const surcharge = chantManaSurcharge(raw);
+    if (surcharge && refuseIfCastLocked()) return null;
     const zone = spells.raiseZone({
       elements: verdict.elements,
       position: player.position,
@@ -1748,6 +1779,7 @@ function submitChant(text) {
       endChant({ keepWords: true });
       return null;
     }
+    if (surcharge) spendManaForCast(surcharge);
     const names = verdict.elements.map((el) => ELEMENT_INFO[el]?.name || el).join(' + ');
     const css = ELEMENT_INFO[verdict.elements[0]]?.css || '#cfd8ff';
     hud.toast(`MANA ZONE · ${names} · ${zone.shape.radius.toFixed(0)}m for ${Math.round(zone.maxLife)}s`, 'good', 3000);
@@ -1942,6 +1974,12 @@ function substanceForRemote(msg) {
  * flips `arenaActive` does any of this.
  */
 function enterArena() {
+  if (!accounts.active) {
+    hud.showStartScreen(true);
+    if (accountNote) accountNote.textContent = 'Enter a name before joining the arena.';
+    accountNameInput?.focus();
+    return false;
+  }
   state.arenaActive = true;
   state.arenaDead = false;
   state.paused = false;
@@ -2113,6 +2151,7 @@ function updateArenaHud() {
 
 function fireHeldSpell() {
   if (state.castCooldown > 0) return;
+  if (refuseIfCastLocked()) return;
   const analysis = state.heldSpell;
   if (!analysis) {
     /*
@@ -2150,6 +2189,7 @@ function fireHeldSpell() {
       const carried = analysis.strength != null ? { multiplier: analysis.strength, bare: analysis.bare, lines: 1, words: 0, lineMultiplier: analysis.strength, keywordMultiplier: 1, keywords: [] } : null;
       const fired = castBasic(spell, {
         strength: carried,
+        chantText: state.lastSubmittedText,
         /*
          * Read from the chant's own words, because a basic spell never reaches
          * the chant path that would otherwise have decided this. The card keeps
@@ -2215,7 +2255,7 @@ function fireHeldSpell() {
    * you had walked out of it.
    */
   const zonePower = spells.zoneAt?.(player.position)?.powerScale || 1;
-  const damage = Math.round(analysis.damage * bonuses.damage * playerBuffs.powerScale() * zonePower);
+  const damage = Math.round(analysis.damage * bonuses.damage * playerBuffs.powerScale() * naturalBonuses().outputScale * profileAffinityScale(analysis.elements || [analysis.element]) * zonePower);
 
   // Mana cost scales with how much power the chant actually carried, plus any
   // Shock still ringing in your nerves.
@@ -2233,7 +2273,7 @@ function fireHeldSpell() {
    */
   const consecutive = wantsConsecutive(analysis.words?.join(' ') || '');
   const plan = consecutive ? consecutivePlan({ power, manaCost }) : null;
-  const charge = plan ? plan.totalCost : manaCost;
+  const charge = (plan ? plan.totalCost : manaCost) + chantManaSurcharge(state.lastSubmittedText);
   /*
    * The mana gate runs before a single point is spent, because the rule is
    * about the *spell*, not the wallet: a chant that asks for more than the
@@ -2241,30 +2281,12 @@ function fireHeldSpell() {
    * the floor and the requirement the spell is castable — at a price: the
    * ten-second strain below.
    */
-  const gate = manaGateFor(charge);
-  if (gate === 'blocked') {
-    hud.toast(
-      `Mana requirement not met — ${charge} is over the ${MANA_REQUIREMENT} limit`,
-      'warn',
-      1600,
-      'mana-blocked',
-    );
+  const spent = spendManaForCast(charge);
+  if (!spent) {
+    hud.toast('Cast refused', 'warn', 900, 'mana');
     audio.deny();
-    state.castCooldown = 0.3;
-    return;
+    return false;
   }
-  if (!hud.vitals.spendMana(charge)) {
-    hud.toast(
-      consecutive ? `Not enough mana — ${plan.totalCost} for a consecutive cast` : 'Not enough mana',
-      'warn',
-      900,
-      'mana',
-    );
-    audio.deny();
-    state.castCooldown = 0.3;
-    return;
-  }
-  if (gate === 'overuse') applyManaOveruse();
   /*
    * Casting stops regeneration for two seconds.
    *
@@ -2327,6 +2349,7 @@ function fireHeldSpell() {
     origin,
     direction,
     homing,
+    radiusScale: naturalBonuses().manaControlScale,
     speed: element === 'earth' ? 27 : element === 'air' ? 40 : 33,
     title: analysis.title,
     analysis,
@@ -2481,12 +2504,21 @@ function inSmallCentreCircle(point) {
 function homingFor(target) {
   if (!target || !target.alive) return null;
   const chest = target.position.clone().setY(target.position.y + 1.2);
-  if (!inSmallCentreCircle(chest)) return null;
-  return { target, turn: 1.3, ttl: 1.1 };
+  /*
+   * Training dummies are deliberately stationary and much wider than the tiny
+   * reticle leash was designed for. The aim-assist chooser has already selected
+   * the dummy the player is aiming toward, so permit that chosen training target
+   * to receive the leash even when its centre falls just outside the precision
+   * ring; live arena targets still require the original centre-circle aim.
+   */
+  const isTrainingDummy = training.active && dummies.list.includes(target);
+  if (!isTrainingDummy && !inSmallCentreCircle(chest)) return null;
+  return { target, turn: 1.4 * naturalBonuses().homingScale, ttl: 1.1 };
 }
 
 function fireAbility(analysis) {
   if (state.paused || !state.started) return false;
+  if (refuseIfCastLocked()) return false;
   const spell = analysis.spellbookSpell;
   if (!spell) return false;
 
@@ -2510,7 +2542,7 @@ function fireAbility(analysis) {
    * you had walked out of it.
    */
   const zonePower = spells.zoneAt?.(player.position)?.powerScale || 1;
-  const damage = Math.round(analysis.damage * bonuses.damage * playerBuffs.powerScale() * zonePower);
+  const damage = Math.round(analysis.damage * bonuses.damage * playerBuffs.powerScale() * naturalBonuses().outputScale * profileAffinityScale(analysis.elements || [analysis.element]) * zonePower);
   /*
    * Ultimate cost is fixed, not discounted.
    *
@@ -2531,29 +2563,16 @@ function fireAbility(analysis) {
    */
   const ult = isUltimate ? ultimateCosts(schools.length) : null;
   const manaCost = isUltimate
-    ? ult.cost
-    : Math.max(1, Math.round(spell.mana * bonuses.manaCost * (1 + playerStatus.manaTax())));
+    ? ult.cost + chantManaSurcharge(state.lastSubmittedText)
+    : Math.max(1, Math.round(spell.mana * bonuses.manaCost * (1 + playerStatus.manaTax()))) + chantManaSurcharge(state.lastSubmittedText);
   // The same gate as every other cast: over the requirement is refused by
   // rule, and the 100–130 band is castable at the price of the strain.
-  const gate = manaGateFor(manaCost);
-  if (gate === 'blocked') {
-    hud.toast(
-      `Mana requirement not met — ${manaCost} is over the ${MANA_REQUIREMENT} limit`,
-      'warn',
-      1600,
-      'mana-blocked',
-    );
+  const spent = spendManaForCast(manaCost);
+  if (!spent) {
+    hud.toast('Cast refused', 'warn', 900, 'mana');
     audio.deny();
-    state.castCooldown = 0.3;
     return false;
   }
-  if (!hud.vitals.spendMana(manaCost)) {
-    hud.toast('Not enough mana', 'warn', 900, 'mana');
-    audio.deny();
-    state.castCooldown = 0.3;
-    return false;
-  }
-  if (gate === 'overuse') applyManaOveruse();
   /*
    * Every cast silences regeneration for two seconds; an ultimate silences it for
    * longer. `beginLockout` keeps the *larger* of the two, so an ultimate's four
@@ -2567,7 +2586,7 @@ function fireAbility(analysis) {
     hud.toast(`Ultimate · no mana recovery for ${ult.lockout}s`, 'warn', 2000);
   }
 
-  state.abilityCooldowns[spell.id] = now + spell.cooldown;
+  state.abilityCooldowns[spell.id] = now + spell.cooldown * (1 - affinityBonus(readPlayerProfile().affinities || [], spell.elements || [spell.element]));
   const info = ELEMENT_INFO[spell.element] || ELEMENT_INFO.arcane;
 
   /*
@@ -2616,6 +2635,7 @@ function fireAbility(analysis) {
           origin: at.clone().setY(at.y + 1.0),
           direction: player.getAimDirection(),
           radius: Math.max(2.5, spell.radius || 3),
+          radiusScale: naturalBonuses().manaControlScale,
           range: 3,
           title: spell.name,
           spellId: spell.id,
@@ -2682,6 +2702,7 @@ function fireAbility(analysis) {
       origin,
       direction,
       radius: spell.radius,
+      radiusScale: naturalBonuses().manaControlScale,
       range: spell.range,
       title: spell.name,
       spellId: spell.id,
@@ -2776,8 +2797,9 @@ function fireAbility(analysis) {
  * are the floor the skill tree is built on, so they must always work, and they
  * must never be lost by spending a card or cancelling a chant.
  */
-function castBasic(spell, { quiet = false, strength = null, consecutive = false } = {}) {
+function castBasic(spell, { quiet = false, strength = null, consecutive = false, chantText = '' } = {}) {
   if (!spell || state.paused || !state.started) return false;
+  if (refuseIfCastLocked()) return false;
   const carriedStrength = strength;
 
   const now = state.time;
@@ -2806,36 +2828,20 @@ function castBasic(spell, { quiet = false, strength = null, consecutive = false 
    * get them free by saying a cheap spell's name.
    */
   const plan = consecutive ? consecutivePlan({ power: analysis.power, manaCost }) : null;
-  const charge = plan ? plan.totalCost : manaCost;
+  const charge = (plan ? plan.totalCost : manaCost) + chantManaSurcharge(chantText);
 
   // The gate, as on every other path: refused over the requirement, strained
   // inside the band.
-  const gate = manaGateFor(charge);
-  if (gate === 'blocked') {
-    hud.toast(
-      `Mana requirement not met — ${charge} is over the ${MANA_REQUIREMENT} limit`,
-      'warn',
-      1600,
-      'mana-blocked',
-    );
+  const spent = spendManaForCast(charge);
+  if (!spent) {
+    hud.toast('Cast refused', 'warn', 900, 'mana');
     audio.deny();
     return false;
   }
-  if (!hud.vitals.spendMana(charge)) {
-    hud.toast(
-      consecutive ? `Not enough mana — ${plan.totalCost} for a consecutive cast` : 'Not enough mana',
-      'warn',
-      900,
-      'mana',
-    );
-    audio.deny();
-    return false;
-  }
-  if (gate === 'overuse') applyManaOveruse();
   // A basic spell is cheap, not free: it silences regeneration like any other.
   beginLockout(manaState, CAST_SILENCE);
 
-  state.basicCooldowns[spell.id] = now + spell.cooldown;
+  state.basicCooldowns[spell.id] = now + spell.cooldown * (1 - affinityBonus(readPlayerProfile().affinities || [], [spell.element]));
 
   // ------------------------------------------------------------ healing
   if (spell.kind === 'regen') {
@@ -2895,6 +2901,7 @@ function castBasic(spell, { quiet = false, strength = null, consecutive = false 
     origin,
     direction,
     homing,
+    radiusScale: naturalBonuses().manaControlScale,
     speed: spell.speed,
     title: spell.name,
     spellId: spell.id,
@@ -3523,6 +3530,12 @@ canvas.addEventListener('click', () => {
  * dummies rather than at the arena's edge.
  */
 function startGame({ mode = 'arena' } = {}) {
+  if (!accounts.active) {
+    hud.showStartScreen(true);
+    if (accountNote) accountNote.textContent = 'Enter a name before starting a game.';
+    accountNameInput?.focus();
+    return false;
+  }
   syncSkillCounters();
   audio.resume();
   audio.ui();
@@ -3722,6 +3735,140 @@ function refreshAccountUi() {
   if (active) grantAdminPowers();
 }
 
+const setupOverlay = document.getElementById('profile-setup');
+const wheelRoot = document.getElementById('natural-wheel');
+const affinityRoot = document.getElementById('affinity-picks');
+const remainingLabel = document.getElementById('natural-remaining');
+const setupContinue = document.getElementById('profile-continue');
+const tutorialOverlay = document.getElementById('tutorial-screen');
+const tutorialCopy = document.getElementById('tutorial-copy');
+let setupBuild = {};
+let setupAffinities = [];
+let selectedNaturalStat = 'health';
+let tutorialIndex = 0;
+const profileStorageKey = 'mage-arena.player-profile.v1';
+
+function readPlayerProfile() {
+  try {
+    const profile = JSON.parse(accounts.storage()?.getItem(profileStorageKey) || 'null') || {};
+    profile.affinities = Array.isArray(profile.affinities) ? profile.affinities.slice(0, 1) : [];
+    return profile;
+  } catch {
+    return { affinities: [] };
+  }
+}
+function writePlayerProfile(profile) {
+  try { accounts.storage()?.setItem(profileStorageKey, JSON.stringify(profile)); } catch { /* local storage may be unavailable */ }
+}
+function renderProfileSetup() {
+  if (!wheelRoot || !affinityRoot) return;
+  setupBuild = normalizeNaturalBuild(setupBuild);
+  const spent = Object.values(setupBuild).reduce((a, b) => a + b, 0);
+  const icons = { health: '♥', agility: '⌁', manaOutput: '✦', manaCapacity: '◈', regeneration: '⟳', manaControl: '◎' };
+  wheelRoot.innerHTML = Object.entries(NATURAL_STATS).map(([key, stat]) => {
+    const count = setupBuild[key] || 0;
+    return `<article class="natural-stat ${selectedNaturalStat === key ? 'is-selected' : ''}" data-stat-card="${key}"><button type="button" class="natural-select" data-select-stat="${key}" aria-pressed="${selectedNaturalStat === key}"><span class="stat-glyph" aria-hidden="true">${icons[key]}</span><b>${stat.label}</b><small>Lv. ${count}</small></button><div class="wheel-counter"><button type="button" data-stat="${key}" data-delta="-1" aria-label="Remove a ${stat.label} point" ${count ? '' : 'disabled'}>−</button><strong>${count}</strong><button type="button" data-stat="${key}" data-delta="1" aria-label="Add a ${stat.label} point" ${spent >= NATURAL_SKILL_POINTS ? 'disabled' : ''}>+</button></div></article>`;
+  }).join('');
+  remainingLabel.textContent = `${NATURAL_SKILL_POINTS - spent}`;
+  const stat = NATURAL_STATS[selectedNaturalStat];
+  const allocated = setupBuild[selectedNaturalStat] || 0;
+  const total = naturalStatValue(selectedNaturalStat, allocated);
+  const next = naturalStatValue(selectedNaturalStat, allocated + 1) - total;
+  const currentBase = selectedNaturalStat === 'health' ? 200 : selectedNaturalStat === 'manaCapacity' ? BASE_MAX_MANA : selectedNaturalStat === 'regeneration' ? 3.5 : selectedNaturalStat === 'agility' ? 100 : 100;
+  const formatBonus = (amount) => {
+    if (selectedNaturalStat === 'health') return `+${Math.round(amount)} HP`;
+    if (selectedNaturalStat === 'manaCapacity') return `+${Math.round(amount)} MANA`;
+    if (selectedNaturalStat === 'agility') return `+${(amount * 100).toFixed(1)}% move · +${(amount * 40).toFixed(1)}% jump`;
+    if (selectedNaturalStat === 'manaControl') return `+${(amount * 100).toFixed(1)}% hitbox · +${(amount * 80).toFixed(1)}% homing`;
+    return `+${(amount * 100).toFixed(1)}%`;
+  };
+  const value = formatBonus(total);
+  const nextValue = formatBonus(next);
+  const currentLabel = selectedNaturalStat === 'health' ? 'Maximum health' : selectedNaturalStat === 'manaCapacity' ? 'Maximum mana' : selectedNaturalStat === 'agility' ? 'Movement & jump' : selectedNaturalStat === 'regeneration' ? 'Health & mana recovery' : selectedNaturalStat === 'manaControl' ? 'Hitbox size & homing' : 'Spell damage & effects';
+  const inspector = document.getElementById('stat-inspector-content');
+  if (inspector) inspector.innerHTML = `<div class="inspector-title"><span class="stat-glyph" aria-hidden="true">${icons[selectedNaturalStat]}</span><div><h3>${stat.label}</h3><small>Natural level ${allocated + 1}</small></div></div><p class="inspector-description">${stat.detail}. Every point is permanent, with diminishing returns for each later investment.</p><div class="inspector-values"><div><span>Current ${currentLabel}</span><b>${selectedNaturalStat === 'health' || selectedNaturalStat === 'manaCapacity' ? Math.round(currentBase + total) : value}</b></div><div><span>Next level</span><b>${nextValue}</b></div></div><p class="inspector-total">Allocated benefit <strong>${value}</strong></p>`;
+  affinityRoot.innerHTML = Object.entries(ELEMENT_INFO).filter(([key]) => key !== 'arcane').map(([key, info]) => `<button type="button" data-affinity="${key}" aria-pressed="${setupAffinities.includes(key)}">${info.name}</button>`).join('');
+  setupContinue.disabled = spent !== NATURAL_SKILL_POINTS || setupAffinities.length === 0;
+}
+function openProfileSetup() {
+  const profile = readPlayerProfile();
+  if (profile.naturalBuild && Array.isArray(profile.affinities) && profile.affinities.length) return false;
+  setupBuild = normalizeNaturalBuild(profile.naturalBuild || {});
+  setupAffinities = Array.isArray(profile.affinities) ? profile.affinities.slice(0, 1) : [];
+  renderProfileSetup();
+  setupOverlay?.classList.remove('hidden');
+  return true;
+}
+function finishTutorial() {
+  const profile = readPlayerProfile();
+  profile.tutorialComplete = true;
+  writePlayerProfile(profile);
+  tutorialOverlay?.classList.add('hidden');
+}
+
+function naturalBonuses() {
+  const build = normalizeNaturalBuild(readPlayerProfile().naturalBuild || {});
+  return {
+    maxHealth: 200 + naturalStatValue('health', build.health),
+    moveScale: 1 + naturalStatValue('agility', build.agility),
+    jumpScale: 1 + naturalStatValue('agility', build.agility) * 0.4,
+    outputScale: 1 + naturalStatValue('manaOutput', build.manaOutput),
+    maxMana: BASE_MAX_MANA + naturalStatValue('manaCapacity', build.manaCapacity),
+    regenScale: 1 + naturalStatValue('regeneration', build.regeneration),
+    manaControlScale: 1 + naturalStatValue('manaControl', build.manaControl),
+    homingScale: 1 + naturalStatValue('manaControl', build.manaControl) * 0.8,
+  };
+}
+
+function profileAffinityScale(elements) {
+  const profile = readPlayerProfile();
+  return 1 + affinityBonus(profile.affinities || [], elements || []);
+}
+function beginTutorial() {
+  tutorialIndex = 0;
+  const show = () => {
+    const step = TUTORIAL_STEPS[tutorialIndex];
+    if (!step) return finishTutorial();
+    document.getElementById('tutorial-title').textContent = step.title;
+    tutorialCopy.textContent = `${tutorialIndex + 1} / ${TUTORIAL_STEPS.length} — ${step.body}`;
+    document.getElementById('tutorial-next').textContent = tutorialIndex === TUTORIAL_STEPS.length - 1 ? 'Finish' : 'Next';
+    tutorialOverlay?.classList.remove('hidden');
+  };
+  show();
+  document.getElementById('tutorial-next')?.addEventListener('click', () => { tutorialIndex += 1; show(); });
+  document.getElementById('tutorial-skip')?.addEventListener('click', finishTutorial);
+}
+wheelRoot?.addEventListener('click', (event) => {
+  const selector = event.target.closest('button[data-select-stat]');
+  if (selector) {
+    selectedNaturalStat = selector.dataset.selectStat;
+    renderProfileSetup();
+    return;
+  }
+  const button = event.target.closest('button[data-stat]');
+  if (!button) return;
+  const key = button.dataset.stat;
+  selectedNaturalStat = key;
+  setupBuild[key] = Math.max(0, (setupBuild[key] || 0) + Number(button.dataset.delta));
+  renderProfileSetup();
+});
+affinityRoot?.addEventListener('click', (event) => {
+  const button = event.target.closest('button[data-affinity]');
+  if (!button) return;
+  const key = button.dataset.affinity;
+  setupAffinities = [key];
+  renderProfileSetup();
+});
+setupContinue?.addEventListener('click', () => {
+  const profile = readPlayerProfile();
+  profile.naturalBuild = normalizeNaturalBuild(setupBuild);
+  profile.affinities = [...setupAffinities];
+  profile.tutorialComplete = false;
+  writePlayerProfile(profile);
+  setupOverlay?.classList.add('hidden');
+  beginTutorial();
+});
+
 function submitAccountName() {
   const raw = accountNameInput ? accountNameInput.value : '';
   const name = String(raw || '').trim();
@@ -3747,6 +3894,7 @@ function submitAccountName() {
   refreshAccountUi();
   refreshSpellbook();
   hud.setNameSources?.(nameCatalogue());
+  openProfileSetup();
   return true;
 }
 
@@ -3790,6 +3938,7 @@ document.addEventListener('pointerdown', (e) => {
 }, true);
 
 refreshAccountUi();
+if (accounts.active) openProfileSetup();
 
 document.getElementById('start-button').addEventListener('click', () => {
   /*
@@ -3932,7 +4081,7 @@ function animate() {
        * the fire ate you. Small sips are also exactly what a DoT should look
        * like: a slow drain rather than a metronome.
        */
-      hud.vitals.damage(ticked.damage * playerBuffs.damageTakenScale());
+      hud.vitals.damage(ticked.damage * playerBuffs.damageTakenScale() * playerStatus.damageTakenScale());
     }
     for (const id of ticked.expired) {
       hud.toast(`${EFFECTS[id].name} faded`, 'info', 900);
@@ -3998,7 +4147,15 @@ function animate() {
    * Damage is halved by `damageMultiplier`, which is the single place the 50%
    * lives; the flare below is only feedback.
    */
-  const shieldUp = state.shieldHeld && !hud.typing && !state.paused && state.started;
+  let shieldUp = state.shieldHeld && !hud.typing && !state.paused && state.started;
+  if (shieldUp) {
+    const holdSpend = hud.vitals.spendMana(shieldManaCost(dt));
+    if (!holdSpend || holdSpend.exhausted) {
+      state.shieldHeld = false;
+      shieldUp = false;
+      hud.toast('Shield dropped · not enough mana', 'warn', 1100, 'shield-mana');
+    }
+  }
   shield.update(shieldUp, dt);
 
   // Keep the guard readout in step with the physical key.
@@ -4025,7 +4182,21 @@ function animate() {
    * strongest wins, so two overlapping zones do not stack into immunity.
    */
   const playerZone = spells.zoneAt?.(player.position) || { damageScale: 1 };
+  let shieldCanBlock = shield.blocking;
   for (const hit of dummies.drainHits()) {
+    const shieldWasBlocking = shieldCanBlock;
+    const shieldScale = damageMultiplier(shieldWasBlocking);
+    const buffDamageScale = playerBuffs.damageTakenScale?.() ?? 1;
+    const statusDamageScale = playerStatus.damageTakenScale();
+    if (shieldWasBlocking) {
+      const blockedDamage = hit.damage * (1 - shieldScale) * playerZone.damageScale * buffDamageScale * statusDamageScale;
+      const blockSpend = hud.vitals.spendMana(shieldManaCost(0, blockedDamage));
+      if (!blockSpend || blockSpend.exhausted) {
+        state.shieldHeld = false;
+        shieldCanBlock = false;
+        hud.toast('Shield broken · not enough mana', 'warn', 1100, 'shield-mana');
+      }
+    }
     /*
      * Two different defences, applied in the order that makes them two
      * mechanics rather than one.
@@ -4040,8 +4211,7 @@ function animate() {
      * guard and zone first). A percentage reduction can never do that — it makes
      * the number smaller without ever fully standing between the blow and you.
      */
-    const scaled = hit.damage * damageMultiplier(shield.blocking) * playerZone.damageScale
-      * playerBuffs.damageTakenScale?.();
+    const scaled = hit.damage * shieldScale * playerZone.damageScale * buffDamageScale;
     const soak = playerBuffs.absorbDamage ? playerBuffs.absorbDamage(scaled) : { absorbed: 0, overflow: scaled, broken: [] };
     const taken = soak.overflow;
 
@@ -4061,8 +4231,8 @@ function animate() {
       audio.impact('earth', 0.4, 0);
     }
 
-    hud.vitals.damage(taken);
-    if (shield.blocking) {
+    hud.vitals.damage(taken * playerStatus.damageTakenScale());
+    if (shieldWasBlocking) {
       shield.deflect();
       // A short, bright chime and a nudge on the screen: the blow was felt but
       // not taken, and that difference has to be audible and visible.

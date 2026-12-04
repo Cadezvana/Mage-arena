@@ -58,44 +58,72 @@ export const ULTIMATE_COST = 99;
 export const CAST_SILENCE = 2;
 
 /**
- * The hard requirement: a spell that costs more than this does not work at
- * all. It is not a payment problem — the pool could be full and the spell
- * still refuses — it is the rule itself: nothing in the kit may reach past
- * 130 mana, and the caster is told exactly that.
+ * The base mana cap every mage starts with.
+ *
+ * The maximum itself is variable — buffs, passives, or mode rules may raise or
+ * lower a mage's `maxMana` at runtime — while `BASE_MAX_MANA` is the resting
+ * ceiling of 100 that a fresh pool is built from.
  */
-export const MANA_REQUIREMENT = 130;
+export const BASE_MAX_MANA = 100;
 
 /**
- * The floor of the overuse band. A spell costing between this and
- * `MANA_REQUIREMENT` (both ends included) can be cast — at a price: the
- * caster lands *Mana Overuse* for ten seconds. See `OVERUSE_DURATION`.
+ * Resolve a variable mana cap from the base pool, a multiplier, and a flat
+ * bonus. Floored at 1 so a degenerate modifier never produces a zero-width bar.
+ *
+ * @param {{ base?: number, scale?: number, bonus?: number }} [opts]
+ * @returns {number}
  */
-export const MANA_OVERUSE_FLOOR = 100;
-
-/** How long the strain of one overuse cast lasts, in seconds. */
-export const OVERUSE_DURATION = 10;
+export function maxManaFor({ base = BASE_MAX_MANA, scale = 1, bonus = 0 } = {}) {
+  const b = Number.isFinite(Number(base)) && Number(base) > 0 ? Number(base) : BASE_MAX_MANA;
+  const s = Number.isFinite(Number(scale)) && Number(scale) > 0 ? Number(scale) : 1;
+  const add = Number.isFinite(Number(bonus)) ? Number(bonus) : 0;
+  return Math.max(1, Math.round(b * s + add));
+}
 
 /**
- * The mana gate, as one pure function.
+ * Mana depletion / overreach penalties when a mage spends their mana to 0 or
+ * casts a spell past their mana capability:
  *
- *   cost > 130            → 'blocked'  — refused, "Mana requirement not met"
- *   100 ≤ cost ≤ 130      → 'overuse'  — castable, lands the ten-second strain
- *   anything else         → 'ok'
+ *   - 0.75× movement speed for 4 seconds
+ *   - Inability to cast for 3 seconds
+ *   - 1.1× damage taken for 7 seconds
+ *   - 0.8× vision range for 5 seconds
+ */
+export const MANA_DEPLETION_SPEED_SCALE = 0.75;
+export const MANA_DEPLETION_SPEED_DURATION = 4;
+export const MANA_DEPLETION_CAST_LOCK_DURATION = 3;
+export const MANA_DEPLETION_DAMAGE_TAKEN = 1.1;
+export const MANA_DEPLETION_DAMAGE_DURATION = 7;
+export const MANA_DEPLETION_VISION_SCALE = 0.8;
+export const MANA_DEPLETION_VISION_DURATION = 5;
+
+/**
+ * Spend mana for a cast and decide whether the cast triggers mana depletion.
  *
- * The cost handed in is the *charged* figure — after passives, the Shock tax
- * and the consecutive surcharge — because that is what the spell actually
- * takes from the bar. A non-finite cost is not a spell anybody can cast, and
- * it is treated as ordinary rather than refused here: the payment check
- * downstream already turns it into a refusal.
+ * A mage who is not currently cast-locked may cast even when the spell drains
+ * their pool to 0 or costs more than their current / maximum mana capability.
+ * Doing so empties the bar to 0 and flags `exhausted: true`, which lands the
+ * four staggered depletion debuffs (0.75× movement for 4s, inability to cast
+ * for 3s, 1.1× damage taken for 7s, and 0.8× vision for 5s).
  *
+ * @param {number} current
  * @param {number} cost
- * @returns {'ok' | 'overuse' | 'blocked'}
+ * @param {{ max?: number, castLocked?: boolean }} [opts]
+ * @returns {{ allowed: boolean, reason?: string, remaining: number, exhausted: boolean }}
  */
-export function manaGateFor(cost) {
+export function manaSpendStep(current, cost, { max = BASE_MAX_MANA, castLocked = false } = {}) {
+  const cur = Math.max(0, Number(current) || 0);
+  const cap = Math.max(1, Number(max) || BASE_MAX_MANA);
   const c = Number(cost);
-  if (!Number.isFinite(c) || c < MANA_OVERUSE_FLOOR) return 'ok';
-  if (c > MANA_REQUIREMENT) return 'blocked';
-  return 'overuse';
+  if (castLocked) {
+    return { allowed: false, reason: 'cast-locked', remaining: cur, exhausted: false };
+  }
+  if (!Number.isFinite(c) || c < 0) {
+    return { allowed: false, reason: 'invalid', remaining: cur, exhausted: false };
+  }
+  const exhausted = c >= cur || c > cap;
+  const remaining = exhausted ? 0 : Math.max(0, cur - c);
+  return { allowed: true, remaining, exhausted };
 }
 
 /**

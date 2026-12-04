@@ -178,6 +178,18 @@ export function countLines(text) {
     .filter((line) => line.trim().length > 0).length;
 }
 
+/** Each nonempty line with more than five words adds one mana to the cast. */
+export function chantManaSurcharge(text) {
+  return String(text || '').split(/\r?\n/).reduce((total, line) =>
+    total + ((line.match(/[A-Za-z]+(?:['’][A-Za-z]+)*/g) || []).length > 5 ? 1 : 0), 0);
+}
+
+/** Ultimates retain their base strength but gain only half of extra chant power. */
+export function ultimateChantMultiplier(multiplier) {
+  const value = Math.max(0, Number(multiplier) || 0);
+  return value <= 1 ? value : 1 + (value - 1) * 0.5;
+}
+
 /**
  * How much a keyword is worth.
  *

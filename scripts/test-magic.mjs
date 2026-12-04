@@ -21,7 +21,7 @@ import {
   stepRegen,
   regenDone,
 } from '../src/basics.js';
-import { SHIELD_REDUCTION, damageMultiplier } from '../src/shield.js';
+import { SHIELD_REDUCTION, damageMultiplier, SHIELD_HOLD_MANA_PER_SECOND, SHIELD_BLOCK_MANA_PER_TEN_DAMAGE, shieldManaCost } from '../src/shield.js';
 import { CAST_TIME, castTimeFor, castPose, castStage, sprintBreaksCast, isMajorCast } from '../src/casttime.js';
 import {
   COSMETICS,
@@ -46,12 +46,13 @@ import {
 } from '../src/wardrobe.js';
 import { regenStep, REGEN_PER_SECOND, REGEN_DELAY, MAX_HEALTH } from '../src/hud.js';
 import { RITUAL_BY_TIER, ritualForTier, hasRitual } from '../src/fieldfx.js';
-import { chantStrength, keywordMultiplier, countLines, powerWordsIn, BARE_CHANT } from '../src/chant-power.js';
+import { chantStrength, keywordMultiplier, countLines, powerWordsIn, BARE_CHANT, chantManaSurcharge, ultimateChantMultiplier } from '../src/chant-power.js';
 import { spellFromNode, namedSpellIn, boundSpells, recommendSpells, deliveryOf, DELIVERY, spellNameMatches, partialSpellName, schoolsOf } from '../src/spellbook.js';
 import { substanceOf, SUBSTANCES, IMPACT_PALETTES, impactPaletteFor } from '../src/substance.js';
 import { blockedAt, blockedAtHeight, segmentHit, COVER } from '../src/cover.js';
 import { TREE } from '../src/skills/index.js';
-import { createBuffs, channelBuffFor } from '../src/status.js';
+import { projectileShapeFor } from '../src/projectile-shapes.js';
+import { createBuffs, channelBuffFor, buffsFor } from '../src/status.js';
 import { createProgression } from '../src/skills/engine.js';
 
 let passed = 0;
@@ -544,6 +545,58 @@ test('basic spell names only match whole words', () => {
   assert.equal(basicForChant('unhealed wounds'), null);
   assert.equal(basicForChant(''), null);
   assert.equal(basicForChant(null), null);
+});
+
+test('a basic spell answers to its other spellings and to a single typo', () => {
+  /*
+   * The basics were the only spells in the game that a single typo made
+   * uncastable: the old scan matched whole words exactly and nothing else,
+   * so "firebal" and "watre ball" matched nothing while the same slips on
+   * a tree name were forgiven. They now share the tree's forgiveness, and
+   * the joined forms a player types when they hear the name as one word
+   * are first-class names.
+   */
+  const cases = [
+    ['fireball', 'fireball'],
+    ['fire ball', 'fireball'],
+    ['firebolt', 'fireball'],
+    ['fire bolt', 'fireball'],
+    ['firebal', 'fireball'],
+    ['fire balll', 'fireball'],
+    ['water ball', 'waterball'],
+    ['waterball', 'waterball'],
+    ['watre ball', 'waterball'],
+    ['water balll', 'waterball'],
+    ['rock throw', 'rockthrow'],
+    ['rockthrow', 'rockthrow'],
+    ['rock thow', 'rockthrow'],
+    ['wind cutter', 'windcutter'],
+    ['windcutter', 'windcutter'],
+    ['wind cuttr', 'windcutter'],
+    ['heal', 'heal'],
+    ['healing', 'heal'],
+    ['heals', 'heal'],
+    ['healed', 'heal'],
+    ['heel', 'heal'],
+  ];
+  for (const [chant, id] of cases) {
+    assert.equal(basicForChant(chant)?.id, id, chant);
+  }
+});
+
+test('a self-buff answers to its spaced and hyphenated names', () => {
+  /*
+   * "Tailwind" is one word in the table and two words in the mouth. The
+   * exact check demanded the table's spelling, so "tail wind" matched
+   * nothing here and nothing in the composer either. Hyphens and doubled
+   * spaces are not part of a buff name.
+   */
+  assert.deepEqual(buffsFor({ title: 'tailwind', element: null }), ['tailwind']);
+  assert.deepEqual(buffsFor({ title: 'tail wind', element: null }), ['tailwind']);
+  assert.deepEqual(buffsFor({ title: 'tail-wind', element: null }), ['tailwind']);
+  assert.deepEqual(buffsFor({ title: 'Tail Wind', element: null }), ['tailwind']);
+  assert.deepEqual(buffsFor({ title: 'golden canopy', element: null }), ['golden']);
+  assert.deepEqual(buffsFor({ title: 'stone-skin', element: null }), ['stoneskin']);
 });
 
 test('two-word names are matched before their shorter parts', () => {
@@ -1331,6 +1384,14 @@ test('the shield blocks exactly half of incoming damage', () => {
   assert.equal(damageMultiplier(true), 0.5);
 });
 
+test('holding the shield costs 2 mana per second and blocked damage costs 5 per 10', () => {
+  assert.equal(SHIELD_HOLD_MANA_PER_SECOND, 2);
+  assert.equal(SHIELD_BLOCK_MANA_PER_TEN_DAMAGE, 5);
+  assert.equal(shieldManaCost(3), 6);
+  assert.equal(shieldManaCost(0, 10), 5);
+  assert.equal(shieldManaCost(1, 20), 12);
+});
+
 test('a lowered shield blocks nothing', () => {
   assert.equal(damageMultiplier(false), 1);
 });
@@ -1375,6 +1436,127 @@ test('a chant naming a bound ability finds it', () => {
   assert.ok(found, 'the ability is recognised inside a sentence');
   assert.equal(found.spell.id, 'air-gust');
   assert.equal(namedSpellIn('nothing here', spells), null);
+});
+
+test('chant mana adds one for each line longer than five words', () => {
+  assert.equal(chantManaSurcharge(''), 0);
+  assert.equal(chantManaSurcharge('one two three four five'), 0);
+  assert.equal(chantManaSurcharge('one two three four five six'), 1);
+  assert.equal(chantManaSurcharge('one two three four five six seven eight nine'), 1);
+  assert.equal(chantManaSurcharge('one two three four five six\nshort line\none two three four five six'), 2);
+  assert.equal(chantManaSurcharge("one, two! three four five fireball\r\n\n"), 1);
+});
+
+test('ultimates keep base power but grow more slowly from ranks and chants', () => {
+  const ultimate = { id: 'test-ult', name: 'Ultimate', type: 'ultimate', tier: 'ultimate', effect: { damage: 100 } };
+  const normal = { ...ultimate, id: 'test-basic', type: 'active', tier: 'basic' };
+  assert.equal(spellFromNode(ultimate, { rank: 1 }).damage, 100);
+  assert.equal(spellFromNode(ultimate, { rank: 3 }).damage, 118);
+  assert.equal(spellFromNode(normal, { rank: 3 }).damage, 136);
+  assert.equal(ultimateChantMultiplier(0.62), 0.62);
+  assert.equal(ultimateChantMultiplier(1), 1);
+  assert.equal(ultimateChantMultiplier(3), 2);
+});
+
+test('projectile models follow the spell name rather than just its element', () => {
+  assert.equal(projectileShapeFor('Solar Lance'), 'lance');
+  assert.equal(projectileShapeFor('Second Sun'), 'sun');
+  assert.equal(projectileShapeFor('Meteor'), 'meteor');
+  assert.equal(projectileShapeFor('Crystal Sword'), 'sword');
+  assert.equal(projectileShapeFor('Lotus Blossom'), 'blossom');
+  assert.equal(projectileShapeFor('Perfect Storm'), 'vortex');
+  assert.equal(projectileShapeFor('unknown', { rocky: true }), 'rock');
+});
+
+test('pressure jet, US spelling, and the tree title all summon Pressurised Jet', () => {
+  const node = TREE.__index.nodes.get('water-pressurised-jet');
+  assert.ok(node, 'the water skill tree contains the jet');
+  const spells = [spellFromNode(node, { rank: 1 })];
+  for (const chant of ['pressure jet', 'pressurized jet', 'pressurised jet']) {
+    assert.equal(namedSpellIn(chant, spells)?.spell.id, 'water-pressurised-jet', chant);
+  }
+});
+
+test('every British spelling in the tree also answers in American', () => {
+  /*
+   * The tree is written in British English and a player who learned English
+   * in the United States types the American form without thinking about it.
+   * The fuzzy pass forgave the one-letter difference when the chant was cast,
+   * but the composer paints exact names only, so "judgment" lit nothing and
+   * Shift would not submit it. The swap is registered as an exact term, so
+   * both spellings are the same name everywhere.
+   */
+  const cases = [
+    ['water-pressurised-jet', ['pressurised jet', 'pressurized jet', 'pressure jet']],
+    ['fire-water-4', ['pressurised veil', 'pressurized veil', 'pressure veil']],
+    ['light-judgement', ['judgement', 'judgment']],
+    ['light-judgement-day', ['judgement day', 'judgment day']],
+    ['earth-light-2', ['judgement stone', 'judgment stone']],
+    ['light-dark-2', ['judgement and curse', 'judgment and curse']],
+    ['fire-air-3', ['ionised air', 'ionized air']],
+  ];
+  for (const [id, chants] of cases) {
+    const node = TREE.__index.nodes.get(id);
+    assert.ok(node, `the tree contains ${id}`);
+    const spells = [spellFromNode(node, { rank: 1 })];
+    for (const chant of chants) {
+      assert.equal(namedSpellIn(chant, spells)?.spell.id, id, chant);
+      // The composer paints exact names, so the variant has to be exact too.
+      assert.equal(spellNameMatches(chant, spells).length, 1, `${chant} should paint as a name`);
+    }
+  }
+});
+
+test('a name with glue words answers without the glue', () => {
+  /*
+   * "Of", "the" and "and" are not identity. The matcher used to squeeze out
+   * only a medial "of", which left "plague the deep" as the short form — so
+   * "plague deep" matched nothing, "ossuary deep" fell through to the
+   * shorter Ossuary, and "judgement curse" fell through to Judgement.
+   * Every filler dropped on its own and all together are first-class names.
+   */
+  const cases = [
+    ['dark-plague-of-the-deep', ['plague of the deep', 'plague of deep', 'plague deep']],
+    ['earth-dark-6', ['ossuary of the deep', 'ossuary of deep', 'ossuary deep']],
+    ['light-dark-2', ['judgement and curse', 'judgement curse', 'judgment curse']],
+    ['triple-perfect-storm-eye', ['eye of the perfect storm', 'eye of perfect storm', 'eye perfect storm']],
+    ['dark-heart-of-night', ['heart of night', 'heart night']],
+    ['dark-mark-of-rot', ['mark of rot', 'mark rot']],
+  ];
+  for (const [id, chants] of cases) {
+    const node = TREE.__index.nodes.get(id);
+    assert.ok(node, `the tree contains ${id}`);
+    const spells = [spellFromNode(node, { rank: 1 })];
+    for (const chant of chants) {
+      assert.equal(namedSpellIn(chant, spells)?.spell.id, id, chant);
+      assert.equal(spellNameMatches(chant, spells).length, 1, `${chant} should paint as a name`);
+    }
+  }
+  // The shorter neighbours are not stolen: typed alone they still win.
+  const all = [...TREE.__index.nodes.values()]
+    .filter((n) => n.type === 'active' || n.type === 'ultimate')
+    .map((n) => spellFromNode(n, { rank: 1 }));
+  assert.equal(namedSpellIn('ossuary', all)?.spell.id, 'earth-dark-4');
+  assert.equal(namedSpellIn('judgement', all)?.spell.id, 'light-judgement');
+  assert.equal(namedSpellIn('perfect storm', all)?.spell.id, 'water-air-6');
+});
+
+test('a longer word that merely contains a name is not that name', () => {
+  /*
+   * The joined match used to search the squashed chant without boundaries,
+   * so "amanazone" reached Mana Zone and "fireballing" reached Fireball.
+   * A joined name is a whole word the player typed without its space, never
+   * a proper substring of a longer word.
+   */
+  const all = [...TREE.__index.nodes.values()]
+    .filter((n) => n.type === 'active' || n.type === 'ultimate')
+    .map((n) => spellFromNode(n, { rank: 1 }));
+  assert.equal(namedSpellIn('amanazone', all), null);
+  assert.equal(namedSpellIn('the manazoned era', all), null);
+  assert.equal(namedSpellIn('fireballing', all), null);
+  // And the honest joined forms still work in both directions.
+  assert.equal(namedSpellIn('manazone', all)?.spell.id, 'ancient-mana-zone');
+  assert.equal(namedSpellIn('heavensgate', all)?.spell.id, 'triple-heavens-gate');
 });
 
 test('binding a node is what puts a spell in the book', () => {

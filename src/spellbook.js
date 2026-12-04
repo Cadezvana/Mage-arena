@@ -115,12 +115,25 @@ export const DELIVERY_LABEL = {
  * name is always matched regardless.
  */
 const ALIASES = {
-  'fire-fireball': ['fire ball', 'firebolt'],
+  'fire-fireball': ['fire ball', 'firebolt', 'fire bolt'],
   'fire-spark': ['spark', 'mote'],
   'water-whip': ['surge', 'tide lash'],
-  'air-wind-cutter': ['wind cutter', 'cutter', 'gale slash'],
-  'earth-rock-throw': ['rock throw', 'stone throw', 'hurl rock'],
+  // The tree renamed the basic's Wind Cutter to Cutting Wind, but players
+  // still type the basic's name for it — and the basic is checked first, so
+  // this alias only ever fires for a mage who has actually bound Cutting
+  // Wind. The old id (`air-wind-cutter`) matched nothing and is gone.
+  'air-cutting-wind': ['wind cutter', 'cutter', 'gale slash'],
   'fire-ember-lash': ['ember whip', 'lash'],
+  // The tree uses British spelling, while players commonly say the shorter
+  // pressure-jet name or type its American spelling.
+  'water-pressurised-jet': ['pressure jet', 'pressurized jet', 'pressurised water jet', 'pressurized water jet'],
+  // The veil's short name drops the whole adjective, the way the jet's does.
+  // The American spelling comes from the systematic swap below; this entry
+  // is only for the clipped form the swap cannot invent.
+  'fire-water-4': ['pressure veil'],
+  // The possessive s is the one letter nobody says. The elision below gives
+  // "heavens gate"; this is the same name without the s at all.
+  'triple-heavens-gate': ['heaven gate'],
 };
 
 /** Every school id, in the order the tree lists them. */
@@ -216,7 +229,7 @@ export function spellFromNode(node, { rank = 1, mastery = 0 } = {}) {
   const e = node.effect || {};
   const r = Math.max(1, Math.round(rank));
   // Ranks past the first are a modest, honest bonus rather than a new spell.
-  const rankDamage = 1 + (r - 1) * 0.18;
+  const rankDamage = 1 + (r - 1) * (node.type === 'ultimate' || node.tier === 'ultimate' ? 0.09 : 0.18);
   const rankCooldown = Math.max(0.35, 1 - (r - 1) * 0.06);
   // Mastery in the node's schools sharpens it further, so the tree and the
   // spellbook point in the same direction.
@@ -345,6 +358,125 @@ export function passiveNamedIn(text, progression) {
 }
 
 /**
+ * British and American spellings of the same word.
+ *
+ * The tree is written in British English — Pressurised, Judgement, Ionised —
+ * and a player who learned English in the United States types the American
+ * form without thinking about it. The fuzzy pass below already forgives the
+ * one-letter difference when the chant is *cast* (judgment is one deletion
+ * from judgement), but the composer paints exact names only, so the American
+ * spelling lit nothing and Shift would not submit it. Registering the swap
+ * as an exact term makes the two spellings the same name everywhere, which
+ * is what they are.
+ *
+ * Whole words only. A substring swap would turn "promise" into "promize"
+ * and "surprise" into "surprize", neither of which is a spell; the list is
+ * the words that actually occur in spell names, plus the -ised family that
+ * the generic rule below covers.
+ */
+const SPELLING_PAIRS = [
+  ['pressurised', 'pressurized'],
+  ['judgement', 'judgment'],
+  ['ionised', 'ionized'],
+  ['armour', 'armor'],
+  ['behaviour', 'behavior'],
+  ['colour', 'color'],
+  ['centre', 'center'],
+  ['favour', 'favor'],
+  ['honour', 'honor'],
+  ['labour', 'labor'],
+  ['organised', 'organized'],
+  ['realised', 'realized'],
+  ['utilised', 'utilized'],
+  ['defence', 'defense'],
+  ['licence', 'license'],
+  ['sulphur', 'sulfur'],
+  ['smoulder', 'smolder'],
+  ['mould', 'mold'],
+  ['fibre', 'fiber'],
+  ['litre', 'liter'],
+  ['metre', 'meter'],
+  ['theatre', 'theater'],
+  ['grey', 'gray'],
+];
+
+/**
+ * The same phrase in the other spelling, or null when it has no swap.
+ *
+ * Both directions are generated: the tree is British today, but a future
+ * node written in American English should be reachable in British too.
+ * The generic -ised/-ising/-isation rule covers verbs the list does not
+ * name (organised, realising, organisation); bare -ise is deliberately
+ * excluded because "promise" and "surprise" end in -ise without being
+ * -ise verbs.
+ */
+function spellingVariant(term) {
+  // One direction only. Converting British to American and then back in
+  // the same pass would undo itself — "pressurised" would become
+  // "pressurized" and then "pressurised" again — so the direction is
+  // chosen by which spelling the term is already in.
+  const toAmerican = (t) => {
+    let out = t;
+    for (const [uk, us] of SPELLING_PAIRS) {
+      out = out.replace(new RegExp(`\\b${uk}\\b`, 'g'), us);
+    }
+    // The -ised family, applied to whole words only. A word already in
+    // the list above has been swapped; this catches the rest.
+    return out
+      .replace(/\b(\w+)ised\b/g, '$1ized')
+      .replace(/\b(\w+)ising\b/g, '$1izing')
+      .replace(/\b(\w+)isation\b/g, '$1ization');
+  };
+  const toBritish = (t) => {
+    let out = t;
+    for (const [uk, us] of SPELLING_PAIRS) {
+      out = out.replace(new RegExp(`\\b${us}\\b`, 'g'), uk);
+    }
+    return out
+      .replace(/\b(\w+)ized\b/g, '$1ised')
+      .replace(/\b(\w+)izing\b/g, '$1ising')
+      .replace(/\b(\w+)ization\b/g, '$1isation');
+  };
+  const american = toAmerican(term);
+  if (american !== term) return american;
+  const british = toBritish(term);
+  if (british !== term) return british;
+  return null;
+}
+
+/**
+ * The same name with its filler words dropped, in every combination.
+ *
+ * "Of", "the" and "and" are glue, not identity: nobody chants "plague of
+ * the deep" when "plague deep" is what they mean, and "judgement curse"
+ * is the name without the conjunction. The matcher used to squeeze out
+ * only a medial "of", which left "plague the deep" as the short form —
+ * so "plague deep" matched nothing and "ossuary deep" fell through to
+ * the shorter Ossuary. Generating each filler dropped on its own and all
+ * of them together makes every honest short form a first-class name.
+ *
+ * "Your" is not filler. "Your Shadow" without "your" is "shadow", which
+ * is also the start of Shadow Bolt and Shadow Step, so dropping it would
+ * hand the player a different spell.
+ */
+function fillerVariants(spoken) {
+  const out = new Set();
+  const drop = (re) => spoken.replace(re, ' ').replace(/\s+/g, ' ').trim();
+  const noOf = drop(/\bof\b/g);
+  const noThe = drop(/\bthe\b/g);
+  const noAnd = drop(/\band\b/g);
+  const noAll = drop(/\b(of|the|and|a|an)\b/g);
+  for (const v of [noOf, noThe, noAnd, noAll]) {
+    if (v && v !== spoken) out.add(v);
+  }
+  // A leading article is dropped on its own as well, so "the hollow crown"
+  // and "hollow crown" are both names even before the medial rules run.
+  const noLead = spoken.replace(/^(the|a|an)\s+/, '');
+  if (noLead && noLead !== spoken) out.add(noLead);
+  return out;
+}
+
+/**
  * Build a matcher for one spell name.
  *
  * Word-boundary matching over a normalised string, longest alias first, so
@@ -365,14 +497,20 @@ function matcherFor(spell) {
   for (const alias of spell.aliases || []) raw.add(alias.toLowerCase());
 
   /*
-   * A leading article is not part of the name.
+   * A leading article is not part of the name, and neither is the glue
+   * inside it.
    *
    * "The Hollow Crown" is a spell called Hollow Crown with a definite article
    * in front of it, and nobody types the article: "hollow crown" was the
    * natural chant and it matched nothing, because the only registered phrase
    * was the full title. Each term is therefore also registered without its
-   * leading "the"/"a"/"an", and with a medial "of" squeezed out, so the
-   * short form is a first-class name rather than a tolerated miss.
+   * leading "the"/"a"/"an", and with its medial filler squeezed out — "of",
+   * "the" and "and" each on their own and all together — so every honest
+   * short form ("plague deep", "judgement curse", "eye perfect storm") is a
+   * first-class name rather than a tolerated miss. The American spelling of
+   * the same name is registered alongside it for the same reason: "judgment"
+   * is not a typo for "judgement", it is the same name in the other
+   * spelling, and the composer should paint it as one.
    */
   const terms = new Set();
   for (const term of raw) {
@@ -404,11 +542,16 @@ function matcherFor(spell) {
       .replace(/\s*&\s*/g, ' and ')
       .replace(/\s+/g, ' ')
       .trim();
-    terms.add(spoken);
-    const short = spoken
-      .replace(/^(the|a|an)\s+/, '')
-      .replace(/\s+of\s+/g, ' ');
-    if (short && short !== spoken) terms.add(short);
+    // The name in both spellings, each with its filler dropped. Composing
+    // the two is what reaches "judgment curse" — the American spelling of
+    // the short form — without a hand-written entry for every combination.
+    const bases = [spoken];
+    const swapped = spellingVariant(spoken);
+    if (swapped) bases.push(swapped);
+    for (const base of bases) {
+      terms.add(base);
+      for (const short of fillerVariants(base)) terms.add(short);
+    }
   }
   /*
    * Every term also matches with its spaces *removed*.
@@ -709,8 +852,17 @@ function termScore(flat, squashed, term) {
    *
    * Scored below an exact phrase because it is the coarser reading, but well
    * above a fuzzy one because every letter is right.
+   *
+   * A longer word that merely contains the name is not the name. Searching
+   * the squashed string alone let "amanazone" reach Mana Zone and
+   * "fireballing" reach Fireball, which is the same failure the composer's
+   * exact matcher already refuses. The joined name has to be a whole word
+   * the player typed — either the whole chant squashed, or one of its
+   * words whole — never a proper substring of a longer word.
    */
   if (termSquashed.length >= 5 && squashed.includes(termSquashed)) {
+    const contained = typedWords.some((w) => w !== termSquashed && w.includes(termSquashed));
+    if (!contained) {
     /*
      * A joined match on a *shorter* squashed chant is the weaker reading.
      *
@@ -722,6 +874,7 @@ function termScore(flat, squashed, term) {
      */
     const joinedCoverage = termSquashed.length / Math.max(termSquashed.length, squashed.length);
     return 700 + termSquashed.length * 8 + Math.round(joinedCoverage * 220);
+    }
   }
 
   /*

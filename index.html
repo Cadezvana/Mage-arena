@@ -215,7 +215,7 @@
           <div class="chant-shell">
             <div class="chant-rail">
               <span class="chant-glyph" id="sigil">✧</span>
-              <span class="chant-hint" id="chant-status">Name a spell — release Shift to bind, click to cast</span>
+              <span class="chant-hint" id="chant-status">Name a spell — release Shift to bind, click to cast · lines over 5 words cost +1 mana</span>
               <span id="rhyme-flash" class="rhyme-chip">rhyme</span>
             </div>
 
@@ -325,6 +325,39 @@
         sit above the canvas and take the pointer normally.
       -->
               <!-- =========================== START SCREEN ======================== -->
+              <div id="profile-setup" class="overlay-screen hidden" aria-modal="true" role="dialog" aria-labelledby="profile-setup-title">
+                <section class="profile-card profile-build-card">
+                  <header class="profile-heading">
+                    <p class="tp-eyebrow">Your first build · one-time choices</p>
+                    <h2 id="profile-setup-title">Awaken your natural gifts</h2>
+                    <p>Shape your mage before entering the arena. Your starting choices are permanent; natural points cannot be earned again.</p>
+                  </header>
+                  <div class="profile-layout">
+                    <div class="wheel-column">
+                      <div class="wheel-points"><span aria-hidden="true">✦</span><b>Natural Skill Points:</b><strong id="natural-remaining">7</strong></div>
+                      <div id="natural-wheel" class="natural-wheel" aria-label="Natural skill point allocation"></div>
+                      <p class="diminish-note">Each point starts at its listed base, then the gain falls by 12.5% per rank to its minimum · affinities are separate</p>
+                    </div>
+                    <aside class="stat-inspector" aria-live="polite">
+                      <div id="stat-inspector-content"></div>
+                      <div class="affinity-block">
+                        <h3>Element affinity</h3>
+                        <p>Choose exactly one element affinity. It empowers matching spells, with a smaller bonus for multi-element casts.</p>
+                        <div id="affinity-picks" class="affinity-picks"></div>
+                      </div>
+                      <button id="profile-continue" class="acct-button" disabled>Apply &amp; continue</button>
+                    </aside>
+                  </div>
+                </section>
+              </div>
+              <div id="tutorial-screen" class="overlay-screen hidden" aria-modal="true" role="dialog" aria-labelledby="tutorial-title">
+                <section class="profile-card tutorial-card">
+                  <p class="tp-eyebrow">Mage Arena field guide</p>
+                  <h2 id="tutorial-title">Your first lesson</h2>
+                  <p id="tutorial-copy"></p>
+                  <div class="tutorial-controls"><button id="tutorial-skip" class="link-button">Skip tutorial</button><button id="tutorial-next" class="acct-button">Next</button></div>
+                </section>
+              </div>
               <div id="start-screen" class="overlay-screen">
                 <div class="title-page">
                   <!-- Left: the wordmark and the way in. -->

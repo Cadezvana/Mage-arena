@@ -136,32 +136,72 @@ export const EFFECTS = {
     blurb: 'Wounds that will not close',
   },
   /*
-   * Mana Overuse — not something a spell does to you, but something *you* do
-   * to yourself by casting past the safe line: a spell that costs between 100
-   * and 130 mana lands here for ten seconds. The strain is fourfold — the
-   * body slows (0.7× speed), the eyes dim (0.5× vision), the guard is spent
-   * (+20% damage taken, applied by the server, which owns health), and the
-   * well runs dry (0.5× mana regen). One stack, always: casting over the line
-   * twice in ten seconds is the same mistake, not a double one.
+   * Mana Depletion — the four staggered consequences of spending mana to 0 or
+   * casting a spell past the mage's mana capability:
+   *
+   *   - `castlock`:     inability to cast for 3 seconds
+   *   - `strainSlow`:   0.75× movement speed for 4 seconds (`slow: 0.25`)
+   *   - `strainVision`: 0.8× vision range for 5 seconds (`visionCut: 0.2`)
+   *   - `strainVuln`:   1.1× damage taken for 7 seconds (`vulnerability: 0.1`)
+   *
+   * Kept as four single-stack effects rather than one bundled timer because
+   * each consequence has its own clock (3s, 4s, 5s, 7s) and lifts on its own
+   * schedule.
    */
-  overuse: {
-    id: 'overuse',
-    name: 'Mana Overuse',
-    glyph: '💫',
+  castlock: {
+    id: 'castlock',
+    name: 'Mana Lock',
+    glyph: '🔒',
     school: 'arcane',
-    color: '#b98cff',
-    duration: 10,
+    color: '#ff6b8a',
+    duration: 3,
     tick: 0,
     maxStacks: 1,
-    slow: 0.3,
-    vulnerability: 0.2,
-    regenCut: 0.5,
-    visionCut: 0.5,
-    blurb: 'Spent past the safe line',
+    castLock: true,
+    blurb: 'Inability to cast for 3s',
+  },
+  strainSlow: {
+    id: 'strainSlow',
+    name: 'Mana Drag',
+    glyph: '⏳',
+    school: 'arcane',
+    color: '#b98cff',
+    duration: 4,
+    tick: 0,
+    maxStacks: 1,
+    slow: 0.25,
+    blurb: '0.75× movement for 4s',
+  },
+  strainVision: {
+    id: 'strainVision',
+    name: 'Mana Haze',
+    glyph: '👁',
+    school: 'arcane',
+    color: '#8fa8ff',
+    duration: 5,
+    tick: 0,
+    maxStacks: 1,
+    visionCut: 0.2,
+    blurb: '0.8× vision for 5s',
+  },
+  strainVuln: {
+    id: 'strainVuln',
+    name: 'Mana Exposed',
+    glyph: '💫',
+    school: 'arcane',
+    color: '#d78cff',
+    duration: 7,
+    tick: 0,
+    maxStacks: 1,
+    vulnerability: 0.1,
+    blurb: '1.1× damage taken for 7s',
   },
 };
 
 export const EFFECT_IDS = Object.keys(EFFECTS);
+
+/** The four effects applied together when a mage drains their mana to 0 or casts past capability. */
+export const MANA_DEPLETION_IDS = ['castlock', 'strainSlow', 'strainVision', 'strainVuln'];
 
 /**
  * Which spells inflict what.
@@ -433,6 +473,46 @@ export function createStatus(host = {}) {
         if (def.vulnerability) extra += def.vulnerability * active[id].stacks;
       }
       return extra;
+    },
+
+    /** Multiplier on incoming damage from status vulnerability (1.1 when Mana Exposed runs). */
+    damageTakenScale() {
+      return 1 + status.vulnerability();
+    },
+
+    /**
+     * Apply the four staggered mana-depletion debuffs at once:
+     * 3s cast lock, 4s 0.75× movement, 5s 0.8× vision, 7s 1.1× damage taken.
+     */
+    applyManaDepletion({ source = 'mana' } = {}) {
+      for (const id of MANA_DEPLETION_IDS) {
+        status.apply(id, { stacks: 1, source });
+      }
+      return MANA_DEPLETION_IDS.map((id) => active[id]);
+    },
+
+    /** True while an active effect forbids casting (`castlock` for 3 seconds). */
+    isCastLocked() {
+      for (const id of Object.keys(active)) {
+        if (EFFECTS[id]?.castLock) return true;
+      }
+      return false;
+    },
+
+    /** True when the creature is free to cast. */
+    canCast() {
+      return !status.isCastLocked();
+    },
+
+    /** Remaining seconds of inability to cast, or 0 when free. */
+    castLockRemaining() {
+      let rem = 0;
+      for (const id of Object.keys(active)) {
+        if (EFFECTS[id]?.castLock) {
+          rem = Math.max(rem, active[id].remaining || 0);
+        }
+      }
+      return rem;
     },
 
     /** Extra mana cost, as a fraction. */
@@ -766,12 +846,22 @@ export function buffsFor({ spellId, title, element } = {}) {
     'stone skin': 'stoneskin',
     'frozen hide': 'frozenhide',
     'wind screen': 'windscreen',
+    'golden canopy': 'golden',
     tailwind: 'tailwind',
+    // The joined name said with its space. "Tailwind" is one word in the
+    // table and two words in the mouth, and the exact check used to demand
+    // the table's spelling — so the spaced form matched nothing here and
+    // nothing in the composer either.
+    'tail wind': 'tailwind',
     hover: 'hover',
     focus: 'focus',
     ward: 'ward',
   };
-  const exact = byExact[trimmed.toLowerCase()];
+  // Hyphens and doubled spaces are not part of a buff name. Normalising
+  // them here means "stone-skin" and "Stone  Skin" are the same request
+  // as "stone skin" without a hand-written entry for every separator.
+  const normalised = trimmed.toLowerCase().replace(/-/g, ' ').replace(/\s+/g, ' ').trim();
+  const exact = byExact[normalised];
   if (exact && (!element || BUFFS[exact])) {
     /*
      * An exact name is a *request*, but only when the chant is about that
@@ -783,7 +873,7 @@ export function buffsFor({ spellId, title, element } = {}) {
     return [...out];
   }
 
-  if (/tailwind|gale|gust|wind.*behind|haste|quick/i.test(name) && element === 'air') out.add('tailwind');
+  if (/tail\s*wind|tailwind|gale|gust|wind.*behind|haste|quick/i.test(name) && element === 'air') out.add('tailwind');
   if (/hover|levitat|float|drifting|feather/i.test(name)) out.add('hover');
   if (/focus|clarity|insight|concentrat|attun|mind/i.test(name)) out.add('focus');
 

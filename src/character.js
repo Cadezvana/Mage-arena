@@ -209,6 +209,32 @@ export function buildCharacter() {
   chest.scale.set(1, 1, 0.87);
   root.add(chest);
 
+  // Raised fastening and fine embroidery sit just ahead of the chest panel,
+  // separated from the cloth rather than sharing its surface (no z-fighting).
+  const brooch = new THREE.Mesh(new THREE.OctahedronGeometry(0.035, 0), trimMat);
+  brooch.position.set(0, 1.18, 0.229);
+  brooch.scale.set(0.8, 1.25, 0.4);
+  root.add(brooch);
+  for (const side of [-1, 1]) {
+    const x = side * 0.085;
+    const points = [[1.00, 0.228], [1.08, 0.235], [1.16, 0.244]].map(([y, r]) =>
+      new THREE.Vector3(x, y, Math.sqrt(r * r - x * x) * 0.87 + 0.008));
+    const seam = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 12, 0.004, 5), trimMat);
+    root.add(seam);
+  }
+
+  // Embroidered seams follow the flare of the skirt, set just off the
+  // curved surface so they remain visible without flickering through the robe.
+  for (const side of [-1, 1]) {
+    const points = [[0.08, 0.339], [0.24, 0.305], [0.4, 0.291],
+      [0.52, 0.286], [0.68, 0.265], [0.8, 0.237]].map(([y, r]) => {
+      const x = side * 0.1;
+      return new THREE.Vector3(x, y, Math.sqrt(r * r - x * x) * 0.86 + 0.009);
+    });
+    const seam = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 24, 0.0035, 5), trimMat);
+    root.add(seam);
+  }
+
   // Belt, cinched at the narrowest point.
   const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.206, 0.206, 0.082, 18), beltMat);
   belt.position.y = 0.9;
@@ -393,6 +419,14 @@ export function buildCharacter() {
   collar.scale.set(1, 1, 0.92);
   head.add(collar);
 
+  // Small ears give the head a readable profile beneath open headwear.
+  for (const side of [-1, 1]) {
+    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.026, 10, 8), skinMat);
+    ear.position.set(side * 0.144, -0.012, 0);
+    ear.scale.set(0.65, 1.25, 0.62);
+    head.add(ear);
+  }
+
   const faceMat = new THREE.MeshStandardMaterial({ color: 0x2a1a14, roughness: 0.6 });
   /*
    * The eyes are an almond of skin-tone lid set into a dark socket, with a small
@@ -536,12 +570,11 @@ export function buildCharacter() {
 
   function clearHat() {
     while (hatGroup.children.length) {
-      const child = hatGroup.children.pop();
-      child.geometry?.dispose?.();
-      // Materials are shared within one build, so dispose once per material.
-      const mat = child.material;
-      if (mat && !hatMats.includes(mat)) mat.dispose?.();
+      const child = hatGroup.children[0];
+      hatGroup.remove(child);
+      child.traverse((part) => part.geometry?.dispose());
     }
+    for (const mat of new Set(hatMats)) mat.dispose();
     hatMats = [];
     hatCloth = [];
     hatMetal = [];
@@ -1154,11 +1187,11 @@ export function buildCharacter() {
   let auraMats = [];
   function clearAura() {
     while (auraGroup.children.length) {
-      const child = auraGroup.children.pop();
-      child.geometry?.dispose?.();
-      const mat = child.material;
-      if (mat && !auraMats.includes(mat)) mat.dispose?.();
+      const child = auraGroup.children[0];
+      auraGroup.remove(child);
+      child.traverse((part) => part.geometry?.dispose());
     }
+    for (const mat of new Set(auraMats)) mat.dispose();
     auraMats = [];
   }
 
@@ -1276,7 +1309,7 @@ export function buildCharacter() {
 
       case 'sunhaze': {
         for (let i = 0; i < 3; i++) {
-          const ring = new THREE.Mesh(new THREE.TorusGeometry(0.3 + i * 0.13, 0.02, 6, 40), i === 1 ? hot : cool);
+          const ring = new THREE.Mesh(new THREE.TorusGeometry(0.39 + i * 0.13, 0.02, 6, 40), i === 1 ? hot : cool);
           ring.position.y = 0.7 + i * 0.34;
           ring.rotation.x = Math.PI / 2;
           auraGroup.add(ring);
@@ -1301,7 +1334,10 @@ export function buildCharacter() {
       const c = auraGroup.children[i];
       // Each ring breathes on its own phase so the aura never pulses in unison.
       const bob = Math.sin(t * 1.1 + i * 0.9);
-      if (c.geometry?.type === 'TorusGeometry') c.position.y += bob * 0.0009;
+      if (c.geometry?.type === 'TorusGeometry') {
+        c.userData.baseY ??= c.position.y;
+        c.position.y = c.userData.baseY + bob * 0.012;
+      }
       c.scale.setScalar(1 + bob * 0.012);
     }
   }
