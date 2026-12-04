@@ -1,3 +1,6 @@
+import { deliveryOf } from '../spellbook.js';
+import { CONSTRUCTS } from '../constructs.js';
+import { moveKind, moveVector } from '../movement.js';
 /**
  * MAGE ARENA — the ability popup.
  *
@@ -31,6 +34,7 @@ const TIER_LABEL = {
   master: 'Master',
   ultimate: 'Ultimate',
   transformation: 'Transformation',
+  ancient: 'Ancient',
 };
 
 /**
@@ -41,6 +45,7 @@ const TIER_LABEL = {
  * rather than shown as a placeholder.
  */
 export function statRows(node) {
+  if (node.type === 'passive') return [];
   const e = node.effect || {};
   const rows = [];
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -53,6 +58,34 @@ export function statRows(node) {
   if (num(e.duration) && e.duration > 0) rows.push(['Duration', `${e.duration}s`]);
   if (e.status) rows.push(['Effect', e.status]);
   return rows;
+}
+
+/** Actual delivery rules, kept alongside the authored flavour and numeric stats. */
+export function mechanicsFor(node) {
+  const construct = CONSTRUCTS[node.id];
+  if (node.ancient) return 'Chant five lines and five keywords, naming at least one element. The domain boosts and protects its caster, damages enemies, and grants spells while active.';
+  if (construct?.kind === 'wall') return 'Creates a temporary solid wall in front of you. It blocks movement and projectiles; constructs are available in the practice yard only.';
+  if (construct) return `Summons ${construct.count} ${construct.kind}${construct.count === 1 ? '' : 's'} to seek nearby enemies. Their attacks share this cast’s damage per target; summons can be destroyed and are available in the practice yard only.`;
+  if (node.type === 'passive' || node.type === 'transformation') return 'Its unlocked stat bonuses apply passively, subject to the game’s passive caps. Transformation-specific active effects are not yet simulated.';
+  const movement = { name: node.name, status: node.effect?.status, blurb: node.desc, detail: node.combat };
+  if (moveKind(movement)) {
+    const vector = moveVector(movement);
+    return vector === 'up' ? 'Launches the caster upward.' : vector === 'behind' ? 'Moves the caster behind the aimed target when one is in range.' : 'Moves the caster in the aimed or movement direction, subject to range and terrain.';
+  }
+  const descriptions = {
+    bolt: 'An aimed strike along a line; enemies in its path can be hit.',
+    slash: 'A travelling horizontal arc hits each enemy it crosses once.',
+    beam: 'A sustained line hits up to four times over 1.6 seconds. Those hits share the listed base damage per target.',
+    spear: 'Three narrow shards fan out. Their hits share the listed base damage per target.',
+    zone: `An aimed field hits on placement and pulses every half second for ${node.effect?.duration || 3.2} seconds. The hits share its listed base damage per target.`,
+    cone: 'Hits enemies in a forward cone; damage falls with distance.',
+    nova: 'Bursts around the caster; damage falls with distance.',
+    chain: 'Jumps between nearby enemies, dealing less damage on later links.',
+    self: 'A self-directed effect. Its active buff or healing depends on the spell.',
+  };
+  if (node.id === 'fire-flame-burst') return 'An immediate eruption at the aimed target, damaging enemies in its area once.';
+  if (node.id === 'fire-fireball') return 'An aimed fireball bursts at its first target, splashing nearby enemies with damage that falls off from the impact.';
+  return descriptions[deliveryOf(node)] || '';
 }
 
 /** A one-line "what kind of thing is this" caption. */
@@ -79,15 +112,11 @@ export function subtitleFor(node, index) {
  */
 export function createAbilityPanel({ progression, index, colorOf, onChange }) {
   const pop = el('div', 'ab-card');
-  /*
-   * A popover is in the top layer, so it paints over the map — but it must not
-   * *catch* clicks meant for it. The card is therefore transparent to the
-   * pointer and only its own controls opt back in. Without this, clicking a
-   * circle that happened to be underneath the card did nothing, which read as
-   * "the second click never registers".
-   */
-  pop.style.pointerEvents = 'none';
-  pop.style.userSelect = 'none';
+  // The top-layer card owns pointer and scroll input; close it to use the map beneath it.
+  pop.style.pointerEvents = 'auto';
+  pop.style.userSelect = 'text';
+  pop.tabIndex = 0;
+  pop.addEventListener('wheel', (event) => event.stopPropagation(), { passive: true });
   const closeBtn = el('button', 'ab-close', '✕');
   closeBtn.type = 'button';
   closeBtn.style.pointerEvents = 'auto';
@@ -164,6 +193,7 @@ export function createAbilityPanel({ progression, index, colorOf, onChange }) {
   function show(node, anchorRect) {
     if (!node) return;
     current = node;
+    pop.scrollTop = 0;
     pop.replaceChildren(closeBtn);
     pop.style.setProperty('--el', colorOf ? colorOf(node) : '#e8cd94');
 
@@ -200,7 +230,16 @@ export function createAbilityPanel({ progression, index, colorOf, onChange }) {
      * The flavour stays, set quieter, above the mechanical line.
      */
     if (node.desc) pop.append(el('p', 'ab-desc', node.desc));
-    if (node.combat) pop.append(el('p', 'ab-combat', node.combat));
+    if (node.combat) {
+      pop.append(el('h3', 'ab-mechanics-title', 'Spell lore'));
+      pop.append(el('p', 'ab-combat', node.combat));
+    }
+    const mechanics = mechanicsFor(node);
+    if (mechanics) {
+      if (!node.ancient && node.type !== 'passive') pop.append(el('p', 'ab-desc', 'Lore may describe effects not yet implemented; the current delivery is listed below.'));
+      pop.append(el('h3', 'ab-mechanics-title', 'How it works'));
+      pop.append(el('p', 'ab-combat', mechanics));
+    }
 
     // ---- base stats --------------------------------------------------------
     const rows = statRows(node);
@@ -211,7 +250,8 @@ export function createAbilityPanel({ progression, index, colorOf, onChange }) {
         dl.append(el('dd', null, v));
       }
       pop.append(dl);
-    } else if (node.passive) {
+    }
+    if (node.passive) {
       const dl = el('dl', 'ab-stats');
       for (const [k, v] of Object.entries(node.passive)) {
         const label = k.replace(/([A-Z])/g, ' $1').replace(/^./, (c) => c.toUpperCase());
@@ -244,6 +284,9 @@ export function createAbilityPanel({ progression, index, colorOf, onChange }) {
         const held = progression.isUnlocked(r);
         req.append(el('span', held ? 'ab-reqline met' : 'ab-reqline', `${held ? '✓' : '·'} ${parent ? parent.name : r}`));
       }
+    }
+    if (!bound && check.blockers?.length) {
+      for (const blocker of check.blockers) req.append(el('span', 'ab-reqline', blocker));
     }
     pop.append(req);
 
@@ -299,9 +342,8 @@ export function createAbilityPanel({ progression, index, colorOf, onChange }) {
   }
 
   function open() {
-    // Re-asserted on every open: nothing about this card may ever intercept a
-    // click intended for the map below it.
-    pop.style.pointerEvents = 'none';
+    // Keep the reading surface interactive on every open.
+    pop.style.pointerEvents = 'auto';
     if (!pop.matches(':popover-open')) {
       // The popover API throws if the element is already showing; the guard
       // above makes that impossible, but the try keeps a re-open safe.

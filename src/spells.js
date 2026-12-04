@@ -1,3 +1,4 @@
+import { damageShare } from './damage-budget.js';
 /**
  * MAGE ARENA — spell projectiles, impacts, and lingering area effects.
  *
@@ -7,7 +8,9 @@
 import * as THREE from 'three';
 import { buildField, buildManaZone } from './fieldfx.js';
 import { ELEMENT_INFO } from './magic.js';
-import { blockedAtHeight } from './cover.js';
+import { blockedAtHeight, activeWalls } from './cover.js';
+import { CONSTRUCTS } from './constructs.js';
+import { groundHeight } from './world.js';
 import { SUBSTANCES, substanceOf, impactPaletteFor } from './substance.js';
 import { projectileShapeFor } from './projectile-shapes.js';
 import { zoneShape, zoneEffectAt, dueGrants, zoneColor } from './skills/ancients.js';
@@ -1347,6 +1350,54 @@ function buildShapeBlossom(sub) {
   return { group, animate(t) { petals.rotation.z = t * 1.2; } };
 }
 
+/** A rune-headed war hammer, held along its flight axis. */
+function buildShapeHammer(sub) {
+  const group = new THREE.Group();
+  group.userData.faceVelocity = true;
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.28, 0.28),
+    standardMat({ color: sub.core, emissive: sub.emissive, emissiveIntensity: 0.85, metalness: 0.5, roughness: 0.35 }));
+  head.position.z = 0.25;
+  group.add(head);
+  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.8, 8),
+    standardMat({ color: sub.glow, emissive: sub.emissive, emissiveIntensity: 0.5 }));
+  handle.rotation.x = Math.PI / 2;
+  handle.position.z = -0.15;
+  group.add(handle);
+  const rune = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.018, 6, 20), additiveMat({ color: sub.accent, opacity: 0.85 }));
+  rune.position.set(0, 0, 0.4);
+  group.add(rune);
+  return { group, animate(t) { rune.rotation.z = t * 2; } };
+}
+
+/** A segmented, weaving serpent of elemental light. */
+function buildShapeSerpent(sub) {
+  const group = new THREE.Group();
+  group.userData.faceVelocity = true;
+  const segments = [];
+  for (let i = 0; i < 7; i++) {
+    const segment = new THREE.Mesh(new THREE.SphereGeometry(0.19 - i * 0.019, 8, 6),
+      additiveMat({ color: i % 2 ? sub.glow : sub.accent, opacity: 0.8 - i * 0.06 }));
+    segment.position.z = 0.3 - i * 0.16;
+    group.add(segment); segments.push(segment);
+  }
+  return { group, animate(t) { segments.forEach((segment, i) => { segment.position.x = Math.sin(t * 7 - i * 0.7) * i * 0.027; }); } };
+}
+
+/** A core and tilted orbiting satellites for celestial projectiles. */
+function buildShapeOrbit(sub) {
+  const group = new THREE.Group();
+  const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.22, 1), additiveMat({ color: sub.core, opacity: 0.95 }));
+  group.add(core);
+  const rings = new THREE.Group(); group.add(rings);
+  for (let i = 0; i < 3; i++) {
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.38 + i * 0.06, 0.012, 5, 40), additiveMat({ color: i % 2 ? sub.accent : sub.glow, opacity: 0.7 }));
+    ring.rotation.set(i * 0.7, i * 0.9, 0); rings.add(ring);
+    const moon = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), additiveMat({ color: sub.accent, opacity: 0.95 }));
+    moon.position.set(0.38 + i * 0.06, 0, 0); ring.add(moon);
+  }
+  return { group, animate(t) { rings.rotation.set(t * 0.6, t * 0.9, t * 0.35); core.rotation.y = t * 1.5; } };
+}
+
 /** shape kind -> builder, for the branches `buildSubstanceBolt` dispatches to. */
 const SHAPE_BUILDERS_BY_KIND = {
   vortex: buildShapeVortex,
@@ -1368,6 +1419,9 @@ const SHAPE_BUILDERS_BY_KIND = {
   meteor: buildShapeMeteor,
   sword: buildShapeSword,
   blossom: buildShapeBlossom,
+  hammer: buildShapeHammer,
+  serpent: buildShapeSerpent,
+  orbit: buildShapeOrbit,
 };
 
 /**
@@ -1688,7 +1742,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
    * @returns {number} the amount actually taken
    */
   const applyHit = (target, amount, meta = {}) => {
-    if (!target || target.alive === false) return 0;
+    if (!target || target.alive === false || !(amount > 0)) return 0;
     if (typeof target.damage === 'function') {
       /*
        * The target owns its mitigation, so it decides the final number. Ask it
@@ -3225,6 +3279,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
       if (dist <= radius) {
         const falloff = 1 - Math.min(1, dist / radius) * 0.55;
         const dmg = p.damage * falloff;
+        if (!(dmg > 0)) continue;
         totalDamage += dmg;
         /*
          * The full spell identity goes with the damage, not just the element.
@@ -3340,7 +3395,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
     }
 
     // Ground
-    if (pos.y <= p.radius * 0.5 + 0.05) {
+    if (pos.y <= groundHeight(pos.x, pos.z) + p.radius * 0.5 + 0.05) {
       return { hit: true, point: pos.clone(), ground: true };
     }
 
@@ -3349,8 +3404,13 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
      * arena has no walls — but the check stays, because `blockedAtHeight` is
      * also how any future scenery would protect anyone standing behind it.
      */
-    const wall = blockedAtHeight(pos.x, pos.y, pos.z);
-    if (wall) return { hit: true, point: pos.clone(), cover: wall };
+    // Sweep the full frame, so fast shots cannot tunnel through thin walls.
+    const steps = Math.max(1, Math.ceil(p.prevPos.distanceTo(pos) / 0.2));
+    for (let i = 1; i <= steps; i++) {
+      const sample = tempVec.copy(p.prevPos).lerp(pos, i / steps);
+      const wall = blockedAtHeight(sample.x, sample.y, sample.z);
+      if (wall) return { hit: true, point: sample.clone(), cover: wall };
+    }
 
     /*
      * Targets.
@@ -3613,6 +3673,60 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
       life: 0, maxLife: 0.5 });
   }
 
+  function spawnConstruct(id, origin, direction, duration, damage) {
+    const def = CONSTRUCTS[id];
+    if (!def) return false;
+    const horizontal = direction.clone().setY(0).normalize();
+    if (!horizontal.lengthSq()) horizontal.set(0, 0, 1);
+    const ground = origin.clone().addScaledVector(horizontal, def.kind === 'wall' ? 5 : 2.4);
+    ground.y = groundHeight(ground.x, ground.z);
+    if (def.kind === 'wall') {
+      const rot = Math.atan2(horizontal.x, horizontal.z);
+      const wall = { x: ground.x, z: ground.z, w: def.width, d: def.depth, h: def.height, rot: -rot };
+      const group = new THREE.Group();
+      group.position.copy(ground);
+      group.rotation.y = rot;
+      const material = new THREE.MeshStandardMaterial({ color: def.color, roughness: 0.9, flatShading: true });
+      const body = new THREE.Mesh(new THREE.BoxGeometry(def.width, def.height, def.depth), material);
+      body.position.y = def.height / 2;
+      body.castShadow = true;
+      group.add(body);
+      // Cap and buttresses are slightly raised above the surface.
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(def.width + 0.1, 0.16, def.depth + 0.12), material);
+      cap.position.y = def.height + 0.04;
+      group.add(cap);
+      scene.add(group);
+      const walls = activeWalls();
+      walls.push(wall);
+      abilities.push({ kind: 'construct-wall', group, wall, walls, life: 0, maxLife: duration || 8 });
+      return true;
+    }
+    // All servants of this cast share one per-target damage budget.
+    const summonLife = Math.max(0.1, Number(duration) || 15);
+    const summonBudget = { hits: new Map(), count: Math.max(1, Math.ceil(summonLife / 1.6)) * def.count };
+    for (let i = 0; i < def.count; i++) {
+      const group = new THREE.Group();
+      const bulky = def.kind === 'golem' || def.kind === 'crystal';
+      const material = new THREE.MeshStandardMaterial({ color: def.kind === 'skeleton' ? 0xe3d9bd : def.kind === 'zombie' ? 0x688365 : def.kind === 'crystal' ? 0x7bcac9 : 0x858078, roughness: 0.85, flatShading: true });
+      const add = (geometry, x, y, z) => { const mesh = new THREE.Mesh(geometry, material); mesh.position.set(x, y, z); mesh.castShadow = true; group.add(mesh); return mesh; };
+      add(new THREE.BoxGeometry(bulky ? 0.75 : 0.4, bulky ? 0.75 : 0.55, bulky ? 0.5 : 0.25), 0, 1.05, 0);
+      add(new THREE.SphereGeometry(bulky ? 0.26 : 0.2, 8, 6), 0, 1.65, 0);
+      for (const side of [-1, 1]) {
+        add(new THREE.BoxGeometry(bulky ? 0.22 : 0.11, 0.6, bulky ? 0.22 : 0.1), side * (bulky ? 0.48 : 0.28), 1.02, 0);
+        add(new THREE.BoxGeometry(bulky ? 0.23 : 0.1, 0.65, bulky ? 0.25 : 0.12), side * (bulky ? 0.19 : 0.12), 0.33, 0);
+      }
+      group.position.copy(ground).add(new THREE.Vector3((i - (def.count - 1) / 2) * 0.8, 0, 0));
+      group.position.y = groundHeight(group.position.x, group.position.z);
+      scene.add(group);
+      const minion = { kind: 'summoned-minion', group, position: group.position, def, hp: def.hp,
+        maxHp: def.hp, element: id.startsWith('dark-') ? 'dark' : 'earth', alive: true, attackCooldown: 0.5, life: 0, maxLife: summonLife,
+        damage: Math.max(0, Math.round(damage ?? def.damage)), budget: summonBudget };
+      minion.takeDamage = (amount) => { minion.hp = Math.max(0, minion.hp - Math.max(0, amount)); minion.alive = minion.hp > 0; };
+      abilities.push(minion);
+    }
+    return true;
+  }
+
   function strike({
     element,
     elements,
@@ -3630,6 +3744,9 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
     // The form the spell's own description promised, and how long to keep it.
     archetype = null,
     life = 0,
+    constructDuration = 0,
+    duration = 0,
+    ownerId = null,
     tier = null,
     circle = null,
     radiusScale = 1,
@@ -3649,6 +3766,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
     let hits = 0;
 
     const aim = direction.clone().normalize();
+    if (CONSTRUCTS[spellId]) return spawnConstruct(spellId, origin, aim, constructDuration || life, damage) ? 1 : 0;
     const origin2 = origin.clone();
     origin2.y = Math.max(origin2.y, 1.1);
 
@@ -3776,7 +3894,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
       if (dealt <= 0) return;
       // The dummy records its own hits so the training readout and the HUD's
       // damage numbers both read the same event.
-      (target.hits || (target.hits = [])).push({ amount: dealt, element, point: point.clone() });
+      (target.receivedHits || (target.receivedHits = [])).push({ amount: dealt, element, point: point.clone() });
       /*
        * And the ground remembers what landed on it. Every delivery that goes
        * through `smite` — a hitscan bolt, a nova arm, a cone, a spear, a chain
@@ -3833,10 +3951,36 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
       case 'bolt': {
         const length = Math.max(6, Math.min(range, 48));
         let visualDistance = 0;
-        hitRay(origin2, aim, length, 1.6, (target, point) => {
-          visualDistance = Math.max(visualDistance, point.clone().sub(origin2).dot(aim));
-          smite(target, damage, point);
-        });
+        if (spellId === 'fire-fireball') {
+          // The skill-tree fireball bursts at its first impact, rather than
+          // silently piercing everything in a straight line with no splash.
+          let impact = null;
+          let nearest = Infinity;
+          hitRay(origin2, aim, length, 1.6, (target, point) => {
+            const along = point.clone().sub(origin2).dot(aim);
+            if (along < nearest) { nearest = along; impact = point.clone(); }
+          });
+          if (impact) {
+            visualDistance = nearest;
+            const reach = radius > 0 ? radius : 2.4;
+            for (const target of targets) {
+              if (!target.alive) continue;
+              const point = flatPoint(target);
+              const dist = point.distanceTo(impact);
+              if (dist <= reach + (target.radius || 0.9)) {
+                const falloff = 1 - Math.min(1, dist / (reach + 0.9)) * 0.55;
+                smite(target, damage * falloff, point);
+              }
+            }
+            spawnFlash(impact, info.color, 1.8);
+            spawnRing(impact, info.accent, reach, 0.5);
+          }
+        } else {
+          hitRay(origin2, aim, length, 1.6, (target, point) => {
+            visualDistance = Math.max(visualDistance, point.clone().sub(origin2).dot(aim));
+            smite(target, damage, point);
+          });
+        }
         launchAbilityVisual(title, sub || substanceOf(title, element, ''), origin2, aim, visualDistance || length);
 
         // A thin streak along the ray, so the shot is legible for one frame.
@@ -3926,10 +4070,21 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
         const halo = tube(0.66, 0.38, info.accent, 0.55);
         const core = tube(0.3, 0.16, info.accent, 1);
         const heart = tube(0.12, 0.05, 0xffffff, 1);
+        // Travelling rings make the stream's direction and sustained power clear.
+        const rings = [];
+        for (let i = 0; i < 6; i++) {
+          const mesh = new THREE.Mesh(new THREE.TorusGeometry(0.52, 0.035, 6, 32),
+            additiveMat({ color: i % 2 ? info.color : info.accent, opacity: 0.7 }));
+          mesh.rotation.x = Math.PI / 2;
+          mesh.position.y = length * (i + 1) / 7;
+          group.add(mesh);
+          rings.push(mesh);
+        }
         scene.add(group);
         abilities.push({
-          kind: 'beam', group, life: 0, maxLife: 0.5, element,
+          kind: 'beam', group, rings, length, life: 0, maxLife: 1.6, element, tickIndex: 1, tickCount: 4, beamTick,
           parts: [
+            ...rings.map((mesh) => ({ mesh, base: 0.7 })),
             { mesh: halo, base: 0.55 },
             { mesh: core, base: 1 },
             { mesh: heart, base: 1 },
@@ -3942,13 +4097,39 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
         lightColor.copy(new THREE.Color(info.accent));
         lightT = 0.45;
 
-        for (const target of targets) {
-          const to = flatPoint(target).sub(origin2);
-          const along = to.dot(aim);
-          if (along < 0 || along > length) continue;
-          const perp = to.clone().addScaledVector(aim, -along).length();
-          if (perp < 1.5 + (target.radius || 0.9)) smite(target, damage, flatPoint(target));
+        function beamTick(index) {
+          // Integer partitions add up to exactly the original total damage.
+          const amount = damageShare(damage, 4, index);
+          if (amount <= 0) return;
+          for (const target of (getTargets ? getTargets() : [])) {
+            if (!target.alive) continue;
+            const to = flatPoint(target).sub(origin2);
+            const along = to.dot(aim);
+            if (along < 0 || along > length) continue;
+            const perp = to.clone().addScaledVector(aim, -along).length();
+            if (perp < 1.5 + (target.radius || 0.9)) smite(target, amount, flatPoint(target));
+          }
+          // Only the caster submits claims; remote visual copies have no ownerId.
+          // Claim the nearest mage so a single tick respects the server's
+          // per-caster hit-rate limit rather than silently dropping extra claims.
+          if (ownerId && onPlayerContact) {
+            let nearest = null;
+            let nearestAlong = Infinity;
+            for (const player of (getPlayers ? getPlayers() : [])) {
+              if (!player || player.isMe || player.id === ownerId || player.alive === false) continue;
+              const centre = player.position.clone().add(new THREE.Vector3(0, (player.height || 1.7) * 0.5, 0));
+              const delta = centre.sub(origin2);
+              const along = delta.dot(aim);
+              if (along < 0 || along > length || along >= nearestAlong) continue;
+              if (delta.addScaledVector(aim, -along).length() <= 1.5 + (player.radius || 0.45)) {
+                nearest = player;
+                nearestAlong = along;
+              }
+            }
+            if (nearest) onPlayerContact(nearest, { ownerId, damage: amount, element, direction: aim });
+          }
         }
+        beamTick(0);
         break;
       }
 
@@ -4042,10 +4223,25 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
         if (bestAlong < Infinity) placeAt = bestAlong;
         const centre = origin2.clone().addScaledVector(aim, placeAt);
         centre.y = groundHeightAt(centre.x, centre.z);
+        if (spellId === 'fire-flame-burst') {
+          // Its description promises an eruption under the target, not a nova
+          // around the caster or a persistent damage-over-time field.
+          spawnRing(centre.clone().setY(centre.y + 0.12), info.color, reach, 0.8, { flat: true, thickness: 0.12 });
+          spawnMotif({ title: 'eruption pillar', element, analysis }, centre, 1.4);
+          for (const target of targets) {
+            if (target.alive && flatPoint(target).setY(0).distanceTo(centre.clone().setY(0)) <= reach + 0.9) {
+              smite(target, damage, flatPoint(target));
+            }
+          }
+          break;
+        }
         spawnRing(centre.clone().setY(centre.y + 0.12), info.color, reach, 1.1, { flat: true, thickness: 0.1 });
+        // Honour authored field duration while retaining one shared budget.
+        const fieldLife = duration > 0 ? duration : 3.2;
+        const fieldTicks = 1 + Math.floor(fieldLife / 0.5);
         abilities.push({
           kind: 'zone', group: null, centre, reach, life: 0,
-          maxLife: 3.2, element, info, tick: 0,
+          maxLife: fieldLife, element, info, tickIndex: 1, tickCount: fieldTicks,
           // A grand sky-form's damage area walks with the column it belongs to.
           tracks: skyGrand,
           /*
@@ -4065,7 +4261,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
 
         for (const target of targets) {
           if (flatPoint(target).setY(0).distanceTo(centre.clone().setY(0)) <= reach + 0.9) {
-            smite(target, damage, flatPoint(target));
+            smite(target, damageShare(damage, fieldTicks, 0), flatPoint(target));
           }
         }
         break;
@@ -4094,7 +4290,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
           let visualDistance = 0;
           hitRay(origin2, spread, shardLen, 0.8, (target, point) => {
             visualDistance = Math.max(visualDistance, point.clone().sub(origin2).dot(spread));
-            smite(target, damage / 2.6, point);
+            smite(target, damageShare(damage, 3, i + 1), point);
           });
 
           launchAbilityVisual(title || 'spear', sub || substanceOf(title, element, ''), origin2, spread, visualDistance || shardLen);
@@ -4216,13 +4412,94 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
     if (a.field && a.field.object) a.field.object.position.copy(from);
   }
 
+  /** Clear active combat effects between authoritative arena rounds. */
+  function clearRound() {
+    clearConstructs();
+    const geometries = new Set(), materials = new Set();
+    const disposeObject = (obj) => {
+      if (!obj) return;
+      obj.parent?.remove(obj);
+      obj.traverse((part) => {
+        if (part.geometry) geometries.add(part.geometry);
+        if (part.material) for (const mat of (Array.isArray(part.material) ? part.material : [part.material])) materials.add(mat);
+      });
+    };
+    for (const projectile of projectiles) disposeObject(projectile.mesh);
+    projectiles.length = 0;
+    for (const ability of abilities) {
+      ability.field?.dispose?.();
+      disposeObject(ability.group);
+      if (ability.parts) for (const part of ability.parts) disposeObject(part.mesh);
+    }
+    abilities.length = 0;
+    for (const zone of zones) zone.visual.dispose();
+    zones.length = 0;
+    zoneEvents.length = 0;
+    zoneHits.length = 0;
+    geometries.forEach((g) => g.dispose());
+    materials.forEach((m) => m.dispose());
+  }
+
+  /** Remove session-owned constructs when leaving the yard or changing mode. */
+  function clearConstructs() {
+    for (let i = abilities.length - 1; i >= 0; i--) {
+      const a = abilities[i];
+      if (a.kind !== 'construct-wall' && a.kind !== 'summoned-minion') continue;
+      if (a.wall) {
+        const wallIndex = a.walls.indexOf(a.wall);
+        if (wallIndex >= 0) a.walls.splice(wallIndex, 1);
+      }
+      a.alive = false;
+      scene.remove(a.group);
+      const geometries = new Set();
+      const materials = new Set();
+      a.group.traverse((part) => {
+        if (part.geometry) geometries.add(part.geometry);
+        if (part.material) for (const mat of (Array.isArray(part.material) ? part.material : [part.material])) materials.add(mat);
+      });
+      geometries.forEach((geometry) => geometry.dispose());
+      materials.forEach((material) => material.dispose());
+      abilities.splice(i, 1);
+    }
+  }
+
   function updateAbilities(dt) {
     for (let i = abilities.length - 1; i >= 0; i--) {
       const a = abilities[i];
       a.life += dt;
       let dead = false;
 
-      if (a.kind === 'named-projectile') {
+      if (a.kind === 'construct-wall') {
+        if (a.life >= a.maxLife) {
+          const index = a.walls.indexOf(a.wall);
+          if (index >= 0) a.walls.splice(index, 1);
+          dead = true;
+        }
+      } else if (a.kind === 'summoned-minion') {
+        const targets = (getTargets ? getTargets() : []).filter((target) => target.alive && (a.budget.hits.get(target) || 0) < a.budget.count);
+        const target = targets.reduce((best, candidate) => !best || candidate.position.distanceToSquared(a.group.position) < best.position.distanceToSquared(a.group.position) ? candidate : best, null);
+        a.attackCooldown -= dt;
+        if (target) {
+          const delta = target.position.clone().sub(a.group.position).setY(0);
+          const distance = delta.length();
+          if (distance > 1.5) {
+            a.group.position.addScaledVector(delta.normalize(), Math.min(distance - 1.5, a.def.speed * dt));
+            a.group.position.y = groundHeight(a.group.position.x, a.group.position.z);
+            a.group.rotation.y = Math.atan2(delta.x, delta.z);
+          } else {
+            if (a.attackCooldown <= 0) {
+              a.attackCooldown = 1.6;
+              const point = target.position.clone().add(new THREE.Vector3(0, 1, 0));
+              const index = a.budget.hits.get(target) || 0;
+              a.budget.hits.set(target, index + 1);
+              const amount = damageShare(a.damage, a.budget.count, index);
+              const dealt = amount > 0 ? applyHit(target, amount, { element: a.element, title: 'Summoned servant', point }) : 0;
+              if (dealt > 0) (target.receivedHits || (target.receivedHits = [])).push({ amount: Math.round(dealt), element: a.element, point });
+            }
+          }
+        }
+        if (a.life >= a.maxLife || !a.alive) { a.alive = false; dead = true; }
+      } else if (a.kind === 'named-projectile') {
         const step = Math.min(dt, Math.max(0, a.maxLife - (a.life - dt)));
         a.group.position.addScaledVector(a.direction, a.distance * step / a.maxLife);
         a.visual.update(a.life);
@@ -4272,7 +4549,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
               delivery: 'slash',
               point: target.position.clone().setY(target.position.y + 1.2),
             });
-            (target.hits || (target.hits = [])).push({
+            (target.receivedHits || (target.receivedHits = [])).push({
               amount: Math.round(dealt), element: a.element,
               point: target.position.clone().setY(target.position.y + 1.2),
             });
@@ -4283,25 +4560,21 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
       } else if (a.kind === 'zone') {
         // A grand sky-form's area walks toward the nearest enemy as it burns.
         if (a.tracks) trackNearest(a, dt);
-        // A field ticks; each tick smites what is standing in it.
-        a.tick += dt;
-        if (a.tick >= 0.5) {
-          a.tick = 0;
-          const targets = getTargets ? getTargets() : [];
-          for (const target of targets) {
-            if (!target.alive) continue;
+        // The initial impact and half-second pulses share one budget.
+        // Consume every due pulse after a slow frame without inventing extras.
+        while (a.tickIndex < a.tickCount && a.life >= a.tickIndex * 0.5) {
+          const amount = damageShare(a.damage, a.tickCount, a.tickIndex++);
+          for (const target of (getTargets ? getTargets() : [])) {
+            if (!target.alive || amount <= 0) continue;
             const p = target.position.clone().setY(0);
             if (p.distanceTo(a.centre.clone().setY(0)) <= a.reach + 0.9) {
-              const dealt = Math.round(applyHit(target, a.damage * 0.22, {
-                element: a.element,
-                title: a.title,
-                spellId: a.spellId,
-                delivery: 'zone',
-                point: target.position.clone().setY(target.position.y + 1.2),
+              const point = target.position.clone().setY(target.position.y + 1.2);
+              const dealt = Math.round(applyHit(target, amount, {
+                element: a.element, title: a.title, spellId: a.spellId,
+                delivery: 'zone', point,
               }));
-              (target.hits || (target.hits = [])).push({
-                amount: dealt, element: a.element,
-                point: target.position.clone().setY(target.position.y + 1.2),
+              if (dealt > 0) (target.receivedHits || (target.receivedHits = [])).push({
+                amount: dealt, element: a.element, point,
               });
             }
           }
@@ -4338,6 +4611,9 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
           dead = true;
         }
       } else if (a.kind === 'beam') {
+        while (a.tickIndex < a.tickCount && a.life >= a.tickIndex * a.maxLife / a.tickCount) {
+          a.beamTick(a.tickIndex++);
+        }
         /*
          * The beam holds at full brightness for the first third of its life,
          * then fades — a lance that blinks out rather than one that dims from
@@ -4348,6 +4624,10 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
         for (const part of a.parts) {
           part.mesh.material.opacity = part.base * hold;
         }
+        a.rings.forEach((ring, i) => {
+          ring.position.y = ((i / a.rings.length + a.life * 0.55) % 1) * a.length;
+          ring.scale.setScalar(0.8 + 0.2 * Math.sin(a.life * 8 + i));
+        });
         if (a.life > a.maxLife) dead = true;
       } else if (a.kind === 'line' || a.kind === 'fan') {
         if (a.group && a.kind !== 'fan') {
@@ -4362,7 +4642,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
           scene.remove(a.group);
           // The beam owns three tube geometries and materials of its own; a
           // single `remove` would leak all of them per cast.
-          if (a.kind === 'named-projectile' || a.kind === 'line') {
+          if (['named-projectile', 'line', 'construct-wall', 'summoned-minion'].includes(a.kind)) {
             const geometries = new Set();
             const materials = new Set();
             a.group.traverse((part) => {
@@ -4422,6 +4702,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
       // The elements decide the domain's *motion*, not just its colour: a fire
       // domain burns at the rim, a water domain churns, earth barely moves.
       elements: shape.elements,
+      groundOffsetAt: (x, z) => groundHeightAt(centre.x + x, centre.z + z) - centre.y,
     });
     visual.object.position.copy(centre);
     scene.add(visual.object);
@@ -4554,6 +4835,9 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
     },
     /** Shaped abilities in flight — exposed so probes can read their hitbox. */
     abilities,
+    minions: () => abilities.filter((a) => a.kind === 'summoned-minion' && a.alive),
+    clearConstructs,
+    clearRound,
     cast,
     strike,
     update,
@@ -4567,7 +4851,5 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
 
 /** Ground height, mirrored from world.js without importing the whole sky. */
 function groundHeightAt(x, z) {
-  const d = Math.hypot(x, z);
-  if (d < 24) return 0;
-  return Math.min(2.4, (d - 24) * 0.06);
+  return groundHeight(x, z);
 }

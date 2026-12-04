@@ -148,7 +148,7 @@ function createDummy(x, z, index) {
   };
   state.setHealthVisible(false);
 
-  state.update = (dt, cameraPos, elapsed) => {
+  state.update = (dt, cameraPos, elapsed, minions = []) => {
     if (!state.alive) {
       state.deadTimer -= dt;
       const k = Math.max(0, Math.min(1, state.deadTimer / 0.5));
@@ -192,14 +192,21 @@ function createDummy(x, z, index) {
     // cycle. The lunge is purely cosmetic; the damage is reported in `hits`
     // for the caller to apply, so all the damage maths stays in one place.
     const toPlayer = cameraPos.clone().setY(group.position.y);
-    const reach = toPlayer.distanceTo(group.position);
+    let reach = toPlayer.distanceTo(group.position);
+    let victim = null;
+    for (const minion of minions) {
+      if (!minion.alive) continue;
+      const distance = Math.hypot(minion.position.x - group.position.x, minion.position.z - group.position.z);
+      if (distance < reach) { reach = distance; victim = minion; }
+    }
     state.lunge = Math.max(0, state.lunge - dt * 4);
     if (reach < ATTACK_RANGE) {
       state.attackCd -= dt;
       if (state.attackCd <= 0) {
         state.attackCd = ATTACK_INTERVAL;
         state.lunge = 1;
-        state.hits.push({
+        if (victim) victim.takeDamage(ATTACK_DAMAGE);
+        else state.hits.push({
           index: state.index,
           damage: ATTACK_DAMAGE,
           from: group.position.clone(),
@@ -256,8 +263,8 @@ export function createDummies(scene) {
 
   return {
     list: dummies,
-    update(dt, cameraPos, elapsed) {
-      for (const d of dummies) d.update(dt, cameraPos, elapsed);
+    update(dt, cameraPos, elapsed, minions = []) {
+      for (const d of dummies) d.update(dt, cameraPos, elapsed, minions);
     },
     /**
      * Every swing that has landed since the last drain.
@@ -266,6 +273,13 @@ export function createDummies(scene) {
      * pushed by anything else — a scripted test, a future trap — survives the
      * frame instead of being wiped before the game loop reads it.
      */
+    drainDamage() {
+      const out = [];
+      for (const dummy of dummies) {
+        if (dummy.receivedHits?.length) out.push(...dummy.receivedHits.splice(0));
+      }
+      return out;
+    },
     drainHits() {
       const out = [];
       for (const d of dummies) {

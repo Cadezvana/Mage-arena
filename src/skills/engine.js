@@ -541,7 +541,7 @@ export function createProgression({
    */
   function grantCharacterXp(amount) {
     if (!(amount > 0)) return { levels: 0, points: 0, level: state.level };
-    if (state.level >= MAX_LEVEL) return { levels: 0, points: 0, level: state.level };
+    const beforeXp = state.xp;
     state.xp += amount;
     let levels = 0;
     let points = 0;
@@ -553,7 +553,16 @@ export function createProgression({
       points += p;
       state.points += p;
     }
-    if (levels) {
+    // At the level cap, casting continues to earn points. This keeps the whole
+    // tree obtainable without removing level, mastery or prerequisite gates.
+    const capXp = levelTotalCost(MAX_LEVEL);
+    const interval = levelStepCost(MAX_LEVEL);
+    const earnedBefore = Math.floor(Math.max(0, beforeXp - capXp) / interval);
+    const earnedAfter = Math.floor(Math.max(0, state.xp - capXp) / interval);
+    const bonusPoints = Math.max(0, earnedAfter - earnedBefore) * pointsAtLevel(MAX_LEVEL);
+    state.points += bonusPoints;
+    points += bonusPoints;
+    if (levels || bonusPoints || state.level >= MAX_LEVEL) {
       persist();
       /*
        * Levels are the source of the cosmetic currency, so the payout belongs
@@ -561,7 +570,7 @@ export function createProgression({
        * caller can cross a level threshold and quietly skip the reward — which
        * any other route to XP (a future quest, a debug grant) otherwise would.
        */
-      if (onLevel) {
+      if (levels && onLevel) {
         try {
           onLevel({ levels, points, level: state.level, fromLevel });
         } catch {

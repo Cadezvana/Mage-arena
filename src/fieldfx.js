@@ -73,9 +73,9 @@ const DOMAIN_ELEMENT = {
  *
  * @param {number} radius      the sphere's radius; its widest horizontal reach
  * @param {number} color       mixed from the zone's elements
- * @param {{ accent?: number, interval?: number, elements?: string[] }} [opts]
+ * @param {{ accent?: number, interval?: number, elements?: string[], groundOffsetAt?: (x:number,z:number)=>number }} [opts]
  */
-export function buildManaZone(radius, color, { accent = 0xffffff, interval = 5, elements = [] } = {}) {
+export function buildManaZone(radius, color, { accent = 0xffffff, interval = 5, elements = [], groundOffsetAt = () => 0 } = {}) {
   const group = new THREE.Group();
   const r = Math.max(2, radius);
   /*
@@ -162,7 +162,7 @@ export function buildManaZone(radius, color, { accent = 0xffffff, interval = 5, 
   const add = (mat, base) => { parts.push({ mat, base }); return mat; };
 
   // ---------------------------------------------------------------- the floor
-  const floorMat = add(glowMat(color, 0.085 * budget), 0.085 * budget);
+  const floorMat = add(glowMat(color, 0.035 * budget), 0.035 * budget);
   const floor = new THREE.Mesh(new THREE.CircleGeometry(rg, 96), floorMat);
   floor.rotation.x = -Math.PI / 2;
   floor.position.y = 0.012;
@@ -211,6 +211,119 @@ export function buildManaZone(radius, color, { accent = 0xffffff, interval = 5, 
   rimOuter.rotation.x = -Math.PI / 2;
   rimOuter.position.y = 0.018;
   group.add(rimOuter);
+
+  // Trace the sphere/terrain intersection rather than burying the visual edge
+  // in hills. The ground callback returns height relative to the zone's centre.
+  const edgePoint = (angle) => {
+    let distance = rg;
+    let height = 0;
+    for (let i = 0; i < 5; i++) {
+      const sample = Number(groundOffsetAt(Math.cos(angle) * distance, Math.sin(angle) * distance));
+      height = Number.isFinite(sample) ? sample : 0;
+      const dy = height - r * SPHERE_LIFT;
+      distance = Math.sqrt(Math.max(0, r * r - dy * dy));
+    }
+    return { x: Math.cos(angle) * distance, z: Math.sin(angle) * distance, y: height };
+  };
+  const edgeSamples = 128;
+  const edge = Array.from({ length: edgeSamples }, (_, i) => edgePoint(i * Math.PI * 2 / edgeSamples));
+  const outlineGeo = new THREE.BufferGeometry();
+  outlineGeo.setAttribute('position', new THREE.Float32BufferAttribute(edge.flatMap((p) => [p.x, p.y + 0.12, p.z]), 3));
+  const outlineMat = add(new THREE.LineBasicMaterial({ color: accent, transparent: true, opacity: 0.95,
+    depthWrite: false }), 0.95);
+  const outline = new THREE.LineLoop(outlineGeo, outlineMat);
+  outline.name = 'mana-zone-edge-outline';
+  group.add(outline);
+
+  // A restrained, translucent skirt makes the edge visible from eye level on
+  // either side, without filling the interior with another bright surface.
+  const curtainGeo = new THREE.BufferGeometry();
+  const curtainVertices = [];
+  const curtainIndices = [];
+  for (let i = 0; i < edgeSamples; i++) {
+    const p = edge[i];
+    curtainVertices.push(p.x, p.y + 0.12, p.z, p.x, p.y + 3.2, p.z);
+    const next = (i + 1) % edgeSamples;
+    curtainIndices.push(i * 2, next * 2, i * 2 + 1, next * 2, next * 2 + 1, i * 2 + 1);
+  }
+  curtainGeo.setAttribute('position', new THREE.Float32BufferAttribute(curtainVertices, 3));
+  curtainGeo.setIndex(curtainIndices);
+  curtainGeo.computeVertexNormals();
+  const curtainMat = add(glowMat(color, 0.30), 0.30);
+  const curtain = new THREE.Mesh(curtainGeo, curtainMat);
+  curtain.name = 'mana-zone-edge-curtain';
+  group.add(curtain);
+
+  // Short pillars are legible from inside the zone, unlike a floor line alone.
+  const markersGeo = new THREE.BufferGeometry();
+  const markers = [];
+  for (let i = 0; i < edgeSamples; i += 2) {
+    const p = edge[i];
+    const height = i % 8 === 0 ? 2.8 : 1.35;
+    markers.push(p.x, p.y + 0.14, p.z, p.x, p.y + height, p.z);
+  }
+  markersGeo.setAttribute('position', new THREE.Float32BufferAttribute(markers, 3));
+  const markersMat = add(new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.65,
+    depthWrite: false, blending: THREE.AdditiveBlending }), 0.65);
+  const edgeMarkers = new THREE.LineSegments(markersGeo, markersMat);
+  edgeMarkers.name = 'mana-zone-edge-markers';
+  group.add(edgeMarkers);
+
+  // Motes rise along the perimeter instead of concentrating around the caster.
+  const edgeMoteCount = 192;
+  const edgePositions = new Float32Array(edgeMoteCount * 3);
+  const edgeSeeds = Array.from({ length: edgeMoteCount }, (_, i) => ({
+    point: edge[i % edgeSamples], phase: Math.random(), speed: 0.15 + Math.random() * 0.25,
+  }));
+  for (let i = 0; i < edgeSeeds.length; i++) {
+    const seed = edgeSeeds[i];
+    edgePositions[i * 3] = seed.point.x;
+    edgePositions[i * 3 + 1] = seed.point.y + 0.2 + seed.phase * 3.8;
+    edgePositions[i * 3 + 2] = seed.point.z;
+  }
+  const edgeMotesGeo = new THREE.BufferGeometry();
+  edgeMotesGeo.setAttribute('position', new THREE.BufferAttribute(edgePositions, 3));
+  const edgeMotesMat = add(new THREE.PointsMaterial({ color: accent, size: 0.3,
+    transparent: true, opacity: 0.7, depthWrite: false, blending: THREE.AdditiveBlending,
+    sizeAttenuation: true }), 0.7);
+  const edgeMotes = new THREE.Points(edgeMotesGeo, edgeMotesMat);
+  edgeMotes.name = 'mana-zone-edge-motes';
+  edgeMotes.frustumCulled = false;
+  group.add(edgeMotes);
+
+  // Floating sigils surround the boundary, batched in a single draw call.
+  // Each plane faces the centre, so it reads from both inside and outside.
+  const floatCount = 24;
+  const glyphVertices = [];
+  const quad = (a, b, c, d) => glyphVertices.push(...a, ...b, ...c, ...a, ...c, ...d);
+  const polar = (radius, angle) => [Math.cos(angle) * radius, Math.sin(angle) * radius, 0];
+  for (let i = 0; i < 64; i++) {
+    const a = i * Math.PI * 2 / 64, b = (i + 1) * Math.PI * 2 / 64;
+    for (const radius of [1.75, 1.34]) quad(polar(radius, a), polar(radius, b), polar(radius - 0.055, b), polar(radius - 0.055, a));
+    if (i % 4 === 0) quad(polar(1.65, a - 0.012), polar(1.65, a + 0.012), polar(1.43, a + 0.012), polar(1.43, a - 0.012));
+  }
+  const floatGeo = new THREE.BufferGeometry();
+  floatGeo.setAttribute('position', new THREE.Float32BufferAttribute(glyphVertices, 3));
+  const floatMat = add(new THREE.MeshBasicMaterial({ color: accent,
+    transparent: true, opacity: 0.8, depthWrite: false, side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending }), 0.8);
+  const floatCircles = new THREE.InstancedMesh(floatGeo, floatMat, floatCount);
+  floatCircles.name = 'mana-zone-floating-circles';
+  floatCircles.frustumCulled = false;
+  group.add(floatCircles);
+  const floatTransform = new THREE.Object3D();
+  function placeFloatingCircles(time) {
+    for (let i = 0; i < floatCount; i++) {
+      const angle = i * Math.PI * 2 / floatCount;
+      const p = edge[Math.floor(i * edgeSamples / floatCount)];
+      floatTransform.position.set(p.x, p.y + 4.6 + (i % 2) * 2.4 + Math.sin(time + i) * 0.45, p.z);
+      floatTransform.rotation.set(0, angle + Math.PI / 2, time * (i % 2 ? -0.18 : 0.18));
+      floatTransform.updateMatrix();
+      floatCircles.setMatrixAt(i, floatTransform.matrix);
+    }
+    floatCircles.instanceMatrix.needsUpdate = true;
+  }
+  placeFloatingCircles(0);
 
   // ------------------------------------------------------- the casting circles
   /*
@@ -299,7 +412,8 @@ export function buildManaZone(radius, color, { accent = 0xffffff, interval = 5, 
   const orrery = [];
   for (let i = 0; i < 3; i++) {
     const or = r * (0.28 + i * 0.13);
-    const m = add(glowMat(i % 2 ? accent : color, 0.28 - i * 0.05), 0.28 - i * 0.05);
+    const opacity = (0.12 - i * 0.02) * budget;
+    const m = add(glowMat(i % 2 ? accent : color, opacity), opacity);
     const ring = new THREE.Mesh(new THREE.TorusGeometry(or, 0.022 + i * 0.006, 8, 80), m);
     ring.position.y = 0.6 + i * 0.55;
     ring.rotation.x = Math.PI / 2 - 0.18 + i * 0.22;
@@ -308,7 +422,7 @@ export function buildManaZone(radius, color, { accent = 0xffffff, interval = 5, 
   }
 
   // A sigil flat on the floor at the centre, so the middle is marked.
-  const sigilMat = add(glowMat(accent, 0.78 * budget), 0.78 * budget);
+  const sigilMat = add(glowMat(accent, 0.28 * budget), 0.28 * budget);
   const sigil = new THREE.Mesh(new THREE.RingGeometry(rg * 0.1, rg * 0.13, 48), sigilMat);
   sigil.rotation.x = -Math.PI / 2;
   sigil.position.y = 0.028;
@@ -316,7 +430,7 @@ export function buildManaZone(radius, color, { accent = 0xffffff, interval = 5, 
 
   // Petals around the sigil — eight short radial marks, the classic magic-circle
   // inner star. Cheap geometry, and it is what makes the floor look *drawn on*.
-  const petalMat = add(glowMat(accent, 0.5 * budget), 0.5 * budget);
+  const petalMat = add(glowMat(accent, 0.2 * budget), 0.2 * budget);
   const petalGeo = new THREE.PlaneGeometry(rg * 0.012, rg * 0.2);
   const petals = new THREE.Group();
   for (let i = 0; i < 8; i++) {
@@ -448,15 +562,16 @@ export function buildManaZone(radius, color, { accent = 0xffffff, interval = 5, 
    * to just under the sphere's crest, with a bright core at its foot. The
    * domain's centre dot — the point the whole sphere is built around.
    */
-  const beamMat = add(glowMat(color, 0.1 * budget), 0.1 * budget);
+  const beamMat = add(glowMat(color, 0.025 * budget), 0.025 * budget);
   const centreBeam = new THREE.Mesh(
-    new THREE.CylinderGeometry(r * 0.012, r * 0.05, r * 1.3, 10, 1, true),
+    new THREE.CylinderGeometry(r * 0.007, r * 0.024, r * 1.3, 10, 1, true),
     beamMat,
   );
+  centreBeam.name = 'mana-zone-center-beam';
   centreBeam.position.y = 0.05 + r * 0.65;
   group.add(centreBeam);
 
-  const coreMat = add(glowMat(0xffffff, 0.5 * budget), 0.5 * budget);
+  const coreMat = add(glowMat(color, 0.16 * budget), 0.16 * budget);
   const core = new THREE.Mesh(new THREE.SphereGeometry(Math.max(0.12, r * 0.028), 12, 10), coreMat);
   core.position.y = 0.1;
   group.add(core);
@@ -466,7 +581,7 @@ export function buildManaZone(radius, color, { accent = 0xffffff, interval = 5, 
    * circle to near the crest, wrapping and starting again. The ground motes
    * fill the volume; these trace the sphere.
    */
-  const SURF_COUNT = 64;
+  const SURF_COUNT = 192;
   const SURF_R = r * 1.012;
   const surfGeo = new THREE.BufferGeometry();
   const surfPos = new Float32Array(SURF_COUNT * 3);
@@ -482,7 +597,7 @@ export function buildManaZone(radius, color, { accent = 0xffffff, interval = 5, 
   surfGeo.setAttribute('position', new THREE.BufferAttribute(surfPos, 3));
   const surfMat = add(new THREE.PointsMaterial({
     color: accent,
-    size: 0.1,
+    size: 0.3,
     transparent: true,
     opacity: 0.7,
     depthWrite: false,
@@ -522,11 +637,16 @@ export function buildManaZone(radius, color, { accent = 0xffffff, interval = 5, 
     const sigMat = add(glowMat(ELEMENT_TINT[el] ?? accent, 0.62 * budget), 0.62 * budget);
     const bits = [];
     const sigGroup = new THREE.Group();
+    sigGroup.name = `mana-zone-signature-${el}`;
+    const geo = SIGNATURE_GEO(key.shape, rg);
     for (let i = 0; i < key.count; i++) {
-      const geo = SIGNATURE_GEO(key.shape, rg);
       const mesh = new THREE.Mesh(geo, sigMat);
       const a = Math.random() * Math.PI * 2;
       const rr = rg * (0.9 + Math.random() * 0.1);
+      const x = Math.cos(a) * rr;
+      const z = Math.sin(a) * rr;
+      const ground = Number(groundOffsetAt(x, z));
+      mesh.position.set(x, (Number.isFinite(ground) ? ground : 0) + 0.05, z);
       bits.push({
         mesh,
         a,
@@ -546,7 +666,9 @@ export function buildManaZone(radius, color, { accent = 0xffffff, interval = 5, 
   // Motes rising through the whole volume, so the inside of the sphere is not
   // bare: more of them than the old dome carried, and the column reaches most of
   // the way up the shell instead of stopping at head height.
-  const m = motes(96, rg * 0.94, r * 0.62, accent, 0.085);
+  const m = motes(288, rg * 0.94, r * 0.62, accent, 0.255);
+  m.name = 'mana-zone-volume-motes';
+  stepMotes(m, 0, 0);
   group.add(m);
 
   const bases = new Map();
@@ -580,6 +702,16 @@ export function buildManaZone(radius, color, { accent = 0xffffff, interval = 5, 
     for (const { mat, base } of parts) {
       mat.opacity = (bases.get(mat) ?? base) * envelope * pulse;
     }
+
+    for (let i = 0; i < edgeSeeds.length; i++) {
+      const seed = edgeSeeds[i];
+      const rise = (seed.phase + t * seed.speed) % 1;
+      edgePositions[i * 3] = seed.point.x;
+      edgePositions[i * 3 + 1] = seed.point.y + 0.2 + rise * 3.8;
+      edgePositions[i * 3 + 2] = seed.point.z;
+    }
+    edgeMotesGeo.attributes.position.needsUpdate = true;
+    placeFloatingCircles(t);
 
     // The floor keeps its own, gentler breathing so the whole disc is not strobing.
     floor.material.opacity = (bases.get(floorMat) ?? 0.16) * envelope * (0.9 + 0.1 * pulse);
@@ -625,9 +757,14 @@ export function buildManaZone(radius, color, { accent = 0xffffff, interval = 5, 
     for (const sig of signatures) {
       const key = sig.key;
       for (const b of sig.bits) {
-        const p = (b.phase + (t / Math.max(0.2, key.height / key.speed)) * b.rate) % 1;
+        const cycle = b.phase + (t / Math.max(0.2, key.height / Math.abs(key.speed))) * b.rate;
+        const p = ((cycle % 1) + 1) % 1;
         const rise = key.rise > 0 ? p : 1 - p;
-        b.mesh.position.y = 0.05 + rise * key.height;
+        const angle = b.a + Math.sin(t * 0.45 + b.phase * 6.28) * 0.012;
+        b.mesh.position.x = Math.cos(angle) * b.rr;
+        b.mesh.position.z = Math.sin(angle) * b.rr;
+        const ground = Number(groundOffsetAt(b.mesh.position.x, b.mesh.position.z));
+        b.mesh.position.y = (Number.isFinite(ground) ? ground : 0) + 0.05 + rise * key.height;
         b.mesh.scale.setScalar(b.scale * (0.5 + rise * 0.8));
         // Taper out at the top rather than vanishing.
         b.mesh.rotation.y += dt * key.speed * 0.4;
@@ -920,7 +1057,8 @@ function motes(count, spread, height, color, size = 0.09) {
   for (let i = 0; i < count; i++) {
     seed.push({
       angle: Math.random() * Math.PI * 2,
-      radius: Math.random() * spread,
+      // stepMotes applies spread; store a unit radius rather than spread twice.
+      radius: Math.random(),
       rise: Math.random(),
       speed: 0.25 + Math.random() * 0.8,
     });

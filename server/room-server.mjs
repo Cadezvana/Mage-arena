@@ -1,12 +1,13 @@
 #!/usr/bin/env node
+import { facesSource } from '../src/guard-direction.js';
+import { damageMultiplier } from '../src/shield.js';
 /**
  * MAGE ARENA — LAN room server.
  *
  * A tiny authoritative server for **one shared arena**. It serves the built
  * game over HTTP and accepts WebSocket connections on the same port, so a
  * friend only needs one URL: `http://<your-ip>:8787`. Everyone who enters is
- * in the same place, fighting whenever they like — there are no duels, no room
- * codes and no rounds any more.
+ * in the same arena, with server-authoritative elimination rounds.
  *
  *   npm run server          # build the game, then serve it
  *
@@ -19,8 +20,8 @@
  *   - **Positions are relayed, not simulated.** For a LAN arena at 15 Hz there
  *     is no useful prediction to do: send where you are, draw everyone else
  *     where the server last saw them, and smooth in between on the client.
- *   - **Deaths are pauses, not eliminations.** A felled mage respawns after
- *     `RESPAWN_DELAY` with full health and keeps fighting.
+ *   - **Rounds are authoritative.** Two players start a ten-second prep;
+ *     the last survivor wins, followed by a short intermission and a reset.
  *   - **The arena is ephemeral.** It exists while the server runs. No accounts,
  *     no persistence, no database.
  */
@@ -36,7 +37,9 @@ import {
   MSG,
   PROTOCOL_VERSION,
   STARTING_HP,
-  RESPAWN_DELAY,
+  PREP_SECONDS,
+  ROUND_END_SECONDS,
+  spawnPoint,
   FRAGMENTS_PER_KILL,
   hitAllowed,
   sanitizeName,
@@ -199,10 +202,12 @@ function makePlayer(ws, name) {
     // False until the client says otherwise; the client is the only thing
     // that knows when its ten seconds are up.
     overuse: false,
+    guarding: false,
     hp: STARTING_HP,
-    alive: true,
+    alive: false,
+    participating: false,
+    slot: 0,
     lastHitAt: -Infinity,
-    respawnAt: 0,
     joinedAt: now(),
     lastStateAt: 0,
   };
@@ -214,9 +219,9 @@ function send(ws, type, data = {}) {
 }
 
 function broadcast(room, type, data = {}, exceptId = null) {
+  const frame = JSON.stringify({ t: type, ...data });
   for (const p of room.players.values()) {
-    if (p.id === exceptId) continue;
-    send(p.ws, type, data);
+    if (p.id !== exceptId && p.ws.readyState === 1) p.ws.send(frame);
   }
 }
 
@@ -236,9 +241,13 @@ function roomSnapshot(room) {
       name: p.name,
       hp: p.hp,
       alive: p.alive,
+      participating: p.participating,
       slot: p.slot ?? i,
+      kills: p.score.kills,
+      wins: p.score.wins,
     })),
     count: room.players.size,
+    round: { ...room.round, serverTime: now() },
   };
 }
 
@@ -265,11 +274,41 @@ function publicRoom() {
       public: true,
       hostId: null,
       players: new Map(),
+      scores: new Map(),
+      round: { phase: 'waiting', number: 0, endsAt: null, winner: null },
       createdAt: now(),
     };
     rooms.set(PUBLIC_ROOM_CODE, room);
   }
   return room;
+}
+
+// Stable, evenly distributed spawn slots avoid overlap as players join prep.
+const SLOT_ORDER = [0, 4, 2, 6, 1, 5, 3, 7];
+function resetPlayer(player) {
+  const spawn = spawnPoint(player.slot, MAX_PLAYERS);
+  player.x = spawn.x; player.z = spawn.z; player.y = 0; player.yaw = spawn.yaw;
+  player.hp = STARTING_HP; player.alive = true; player.participating = true;
+  player.anim = 'idle'; player.guarding = false; player.overuse = false;
+  player.lastHitAt = -Infinity; player.lastStateAt = 0;
+}
+function beginPrep(room, t = now()) {
+  if (room.players.size < 2) {
+    room.round = { ...room.round, phase: 'waiting', endsAt: null, winner: null };
+    for (const p of room.players.values()) { p.alive = false; p.participating = false; }
+    return;
+  }
+  for (const p of room.players.values()) resetPlayer(p);
+  room.round = { phase: 'prep', number: room.round.number + 1, endsAt: t + PREP_SECONDS, winner: null };
+}
+function finishRound(room, t = now()) {
+  if (room.round.phase !== 'live') return;
+  const alive = [...room.players.values()].filter((p) => p.participating && p.alive);
+  if (alive.length > 1) return;
+  const winner = alive[0] || null;
+  if (winner) winner.score.wins += 1;
+  room.round = { ...room.round, phase: 'finished', endsAt: t + ROUND_END_SECONDS,
+    winner: winner ? { id: winner.id, name: winner.name } : null };
 }
 
 /** Put a connection into the public arena, creating its player record. */
@@ -278,8 +317,18 @@ function enterPublicRoom(ws, name) {
   if (room.players.size >= MAX_PLAYERS) {
     return { error: `The arena is full (${MAX_PLAYERS} mages).` };
   }
+  if ([...room.players.values()].some((p) => normaliseName(p.name) === normaliseName(name))) {
+    return { error: 'That name is already in the arena.' };
+  }
   const player = makePlayer(ws, name);
+  const used = new Set([...room.players.values()].map((p) => p.slot));
+  player.slot = SLOT_ORDER.find((slot) => !used.has(slot));
+  const key = normaliseName(name);
+  if (!room.scores.has(key)) room.scores.set(key, { kills: 0, wins: 0 });
+  player.score = room.scores.get(key);
   room.players.set(player.id, player);
+  if (room.round.phase === 'prep') resetPlayer(player);
+  else if (room.round.phase === 'waiting' && room.players.size >= 2) beginPrep(room);
   if (!room.hostId) room.hostId = player.id;
   ws.roomId = room.id;
   ws.playerId = player.id;
@@ -297,16 +346,14 @@ function leaveRoom(ws) {
     name: player ? player.name : 'Mage',
   });
 
-  /*
-   * Leaving is quiet now.
-   *
-   * There is no round to abort, no prep clock to cancel and no win condition to
-   * settle: the arena is a place people are *in*, and it keeps being one for
-   * whoever stays. The only thing a departure changes is the member list, which
-   * `pushRoom` hands back to everyone.
-   */
+  // A departure may cancel prep or decide the live round.
   if (room.hostId === ws.playerId) {
     room.hostId = room.players.keys().next().value;
+  }
+  if (room.round.phase === 'live') finishRound(room);
+  if ((room.round.phase === 'prep' && room.players.size < 2) || room.players.size === 0) {
+    room.round = { ...room.round, phase: 'waiting', endsAt: null, winner: null };
+    for (const p of room.players.values()) { p.alive = false; p.participating = false; }
   }
   pushRoom(room);
   ws.roomId = null;
@@ -385,6 +432,12 @@ wss.on('connection', (ws) => {
      * fight is whatever they make of it from the moment they arrive.
      */
     if (msg.t === MSG.PUBLIC) {
+      const existingRoom = rooms.get(ws.roomId);
+      const existingPlayer = existingRoom?.players.get(ws.playerId);
+      if (existingPlayer && normaliseName(existingPlayer.name) === normaliseName(sanitizeName(msg.name))) {
+        pushRoom(existingRoom);
+        return;
+      }
       leaveRoom(ws);
       if (typeof msg.name === 'string' && msg.name.trim().length > MAX_NAME_LENGTH) {
         send(ws, MSG.ERROR, { message: `Names are ${MAX_NAME_LENGTH} characters or fewer.` });
@@ -434,6 +487,7 @@ wss.on('connection', (ws) => {
       // The strain flag rides along with the pose: the client declares it,
       // the server mirrors it, and the HIT handler pays for it.
       player.overuse = state.overuse;
+      player.guarding = state.guarding;
       player.lastStateAt = t;
       return;
     }
@@ -441,16 +495,9 @@ wss.on('connection', (ws) => {
     if (msg.t === MSG.HIT) {
       const target = room.players.get(String(msg.target || ''));
       const t = now();
-      if (!target || target.id === player.id || !target.alive) return;
-      /*
-       * There is no round to gate on any more — the arena is always live. What
-       * the server *does* still check is the two things a claim can honestly
-       * be wrong about: whether the attacker is alive, and whether this claim
-       * arrived faster than the fastest spell in the kit could physically land.
-       * The client only files a claim when its own simulated projectile
-       * touched a body; the rate limit is the backstop behind that.
-       */
-      if (!player.alive) return;
+      if (room.round.phase !== 'live' || !target || target.id === player.id || !target.alive || !target.participating) return;
+      // Accept claims only from surviving participants, at the permitted rate.
+      if (!player.alive || !player.participating) return;
       if (!hitAllowed(player.lastHitAt, t)) return;
 
       const claimed = Math.max(1, Math.min(400, Math.round(Number(msg.amount) || 18)));
@@ -462,9 +509,20 @@ wss.on('connection', (ws) => {
        * The flag is the victim's own declaration in its pose stream, and
        * trusting it is safe because it is strictly a cost to the sender.
        */
-      const amount = target.overuse
+      const incoming = target.overuse
         ? Math.min(400, Math.round(claimed * OVERUSE_DAMAGE_TAKEN))
         : claimed;
+      // Use the actual incoming path when supplied: the caster may have moved
+      // behind the defender since firing. Older clients fall back to caster position.
+      const dx = Number(msg.dx);
+      const dz = Number(msg.dz);
+      const length = Math.hypot(dx, dz);
+      const source = Number.isFinite(length) && length > 1e-6
+        ? { x: target.x - dx / length, z: target.z - dz / length }
+        : player;
+      const guarded = target.guarding && facesSource(target, target.yaw, source);
+      const amount = Math.round(incoming * damageMultiplier(guarded));
+      const blocked = incoming - amount;
       player.lastHitAt = t;
       target.hp = Math.max(0, target.hp - amount);
 
@@ -473,13 +531,14 @@ wss.on('connection', (ws) => {
         from: player.id,
         fromName: player.name,
         hp: target.hp,
+        blocked,
         element: typeof msg.element === 'string' ? msg.element.slice(0, 12) : null,
       });
 
       if (target.hp <= 0 && target.alive) {
         target.alive = false;
         target.anim = 'dead';
-        target.respawnAt = t + RESPAWN_DELAY;
+        player.score.kills += 1;
         /*
          * Kills pay in Astral Fragments — 40 each, and nothing else. There is
          * no round to win any more, so there is no win bonus to pay on top;
@@ -496,12 +555,14 @@ wss.on('connection', (ws) => {
           victimName: target.name,
           fragments: FRAGMENTS_PER_KILL,
         });
+        finishRound(room, t);
         pushRoom(room);
       }
       return;
     }
 
     if (msg.t === MSG.CAST) {
+      if (!player.alive || !player.participating || !['prep', 'live'].includes(room.round.phase)) return;
       /*
        * Relayed, not simulated. The shooter already drew this spell locally;
        * this tells everyone else to draw it too, from the same origin and along
@@ -664,33 +725,23 @@ wss.on('connection', (ws) => {
 });
 
 // ---------------------------------------------------------------------------
-// Broadcast + respawn clock
+// Broadcast + round clock
 // ---------------------------------------------------------------------------
 
 setInterval(() => {
   const t = now();
   for (const room of rooms.values()) {
-    /*
-     * Respawns.
-     *
-     * A death is a two-and-a-half-second pause, not an elimination: the arena is
-     * a place people are *in*, and nobody is ever out of it. When the countdown
-     * stamped at the killing blow comes due, the mage is put back on their feet
-     * with full health and the room list is re-pushed so every client lifts its
-     * own death overlay at the same moment.
-     */
-    let changed = false;
-    for (const p of room.players.values()) {
-      if (!p.alive && p.respawnAt && t >= p.respawnAt) {
-        p.alive = true;
-        p.hp = STARTING_HP;
-        p.anim = 'idle';
-        p.respawnAt = 0;
-        p.lastHitAt = -Infinity;
-        changed = true;
+    if (room.round.phase === 'prep' && t >= room.round.endsAt) {
+      if ([...room.players.values()].filter((p) => p.participating && p.alive).length >= 2) {
+        room.round = { ...room.round, phase: 'live', endsAt: null };
+      } else {
+        room.round = { ...room.round, phase: 'waiting', endsAt: null, winner: null };
       }
+      pushRoom(room);
+    } else if (room.round.phase === 'finished' && t >= room.round.endsAt) {
+      beginPrep(room, t);
+      pushRoom(room);
     }
-    if (changed) pushRoom(room);
 
     // Positions.
     if (room.players.size > 1) {
@@ -701,11 +752,9 @@ setInterval(() => {
           hp: p.hp, alive: p.alive, name: p.name, slot: p.slot ?? 0,
         };
       }
+      const frame = JSON.stringify({ t: MSG.SNAPSHOT, players: snapshot, serverTime: t });
       for (const p of room.players.values()) {
-        send(p.ws, MSG.SNAPSHOT, {
-          players: snapshot,
-          serverTime: t,
-        });
+        if (p.ws.readyState === 1 && p.ws.bufferedAmount < 256 * 1024) p.ws.send(frame);
       }
     }
   }

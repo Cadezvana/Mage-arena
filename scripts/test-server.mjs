@@ -3,13 +3,8 @@
  *
  * Run with: npm run test:server
  *
- * The unit tests decide the arithmetic; this decides the *behaviour*, which is
- * the part that cannot be checked from a pure function: that anyone who asks
- * lands in the same always-open arena, that a hit claim filed the instant a
- * projectile touches a body is accepted without any round ceremony, that the
- * server referees rate, aliveness and clamping, that a kill pays its fragments
- * and nothing else, and that the fallen are back on their feet a couple of
- * seconds later — in a field that never ends.
+ * Exercises prep, elimination, scores, late arrivals, restarts, departures,
+ * combat, guarding and relays against a real server clock.
  *
  * The server is started by this script on a free port so the test does not
  * depend on (or disturb) a server the developer already has running.
@@ -22,7 +17,8 @@ import WebSocket from 'ws';
 import {
   PROTOCOL_VERSION,
   STARTING_HP,
-  RESPAWN_DELAY,
+  PREP_SECONDS,
+  ROUND_END_SECONDS,
   FRAGMENTS_PER_KILL,
 } from '../src/net/protocol.js';
 
@@ -150,11 +146,11 @@ console.log('arena behaviour (live server)');
   const ja = await joinArena(a, 'Amelia');
   check('asking for the arena puts you in it', Boolean(ja.room), 'no room message arrived');
   check(
-    'the welcome carries protocol version 2 and the shared room id',
+    'the welcome carries the protocol version and shared room id',
     ja.welcome?.version === PROTOCOL_VERSION && ja.welcome?.room === 'ARENA',
     `got ${JSON.stringify(ja.welcome)}`,
   );
-  check('there are no rounds to wait for', !a.events.some((e) => e.t === 'round'));
+  check('a solo mage waits for a second player', ja.room?.round?.phase === 'waiting');
 
   const jb = await joinArena(b, 'Bertrand');
   const two = await until(a, (e) => e.t === 'room' && e.members?.length === 2);
@@ -163,6 +159,11 @@ console.log('arena behaviour (live server)');
     'both see the same room id',
     two?.id === 'ARENA' && jb.room?.id === 'ARENA',
   );
+
+  send(a, { t: 'public', name: 'Amelia' });
+  await wait(120);
+  const repeated = latestRoom(a);
+  check('repeated join is idempotent and does not reset preparation', repeated?.you === ja.welcome.you && repeated?.members.length === 2 && repeated?.round.number === two.round.number && repeated.round.endsAt === two.round.endsAt);
 
   const slots = two.members.map((m) => m.slot);
   check(
@@ -188,10 +189,22 @@ console.log('arena behaviour (live server)');
   const aId = two.members.find((m) => m.name === 'Amelia').id;
   const bId = two.members.find((m) => m.name === 'Bertrand').id;
 
-  // 1. An ordinary claim lands, server-side, immediately — no prep, no round.
+  check('prep lasts ten seconds', two.round.phase === 'prep' && Math.abs(two.round.endsAt - two.round.serverTime - PREP_SECONDS) < 0.3);
+  send(a, { t: 'hit', target: bId, amount: 18 });
+  await wait(200);
+  check('damage is blocked during preparation', !b.events.some((e) => e.t === 'damage'));
+  const live = await until(a, (e) => e.t === 'room' && e.round?.phase === 'live', (PREP_SECONDS + 2) * 1000);
+  check('combat starts after the full prep deadline', Boolean(live) && live.round.serverTime >= two.round.endsAt);
+  const c = client(url); await new Promise((res) => c.once('open', res));
+  const jc = await joinArena(c, 'Circe');
+  const late = jc.room.members.find((m) => m.name === 'Circe');
+  check('late arrival sits out live combat', !late.alive && !late.participating);
+  send(c, { t: 'hit', target: bId, amount: 400 });
+  await wait(150);
+  check('late spectator cannot deal damage', !b.events.some((e) => e.t === 'damage'));
   send(a, { t: 'hit', target: bId, amount: 18, element: 'fire' });
   const dmg = await until(b, (e) => e.t === 'damage', 3000);
-  check('a hit claim lands without any round gate', Boolean(dmg), 'no damage message arrived');
+  check('a hit claim lands during combat', Boolean(dmg), 'no damage message arrived');
   check(
     'the damage names its source and the health it left',
     dmg?.from === aId && dmg?.amount === 18 && dmg?.hp === STARTING_HP - 18,
@@ -243,7 +256,7 @@ console.log('arena behaviour (live server)');
     kill?.fragments === FRAGMENTS_PER_KILL,
     `got ${kill?.fragments}`,
   );
-  check('the kill carries no win bonus — there are no rounds', kill?.win === undefined);
+  check('the kill reward remains separate from round wins', kill?.win === undefined);
   check(
     'the kill names both mages',
     kill?.killerName === 'Amelia' && kill?.victimName === 'Bertrand',
@@ -263,15 +276,12 @@ console.log('arena behaviour (live server)');
     'the server dealt damage to a mage who was already down',
   );
 
-  // 7. Respawn: a pause, not an elimination.
-  await wait(RESPAWN_DELAY * 1000 + 900);
-  const back = latestRoom(b, (e) => e.members?.find((m) => m.id === bId)?.alive === true);
-  const me = back?.members.find((m) => m.id === bId);
-  check(
-    'the fallen respawn with full health',
-    Boolean(back) && me?.hp === STARTING_HP,
-    `got ${JSON.stringify(me)}`,
-  );
+  const finished = await until(a, (e) => e.t === 'room' && e.round?.phase === 'finished');
+  check('last mage wins and score is recorded', finished?.round?.winner?.id === aId && finished.members.find((m) => m.id === aId).wins === 1 && finished.members.find((m) => m.id === aId).kills === 1);
+  const next = await until(b, (e) => e.t === 'room' && e.round?.phase === 'prep' && e.round.number === two.round.number + 1, (ROUND_END_SECONDS + 2) * 1000);
+  check('next round starts automatically with a fresh ten second prep', Boolean(next) && Math.abs(next.round.endsAt - next.round.serverTime - PREP_SECONDS) < .3);
+  check('eliminated and late mages return with full health', next?.members.filter((m) => m.alive && m.participating && m.hp === STARTING_HP).length === 3);
+  c.close();
 
   a.close();
   b.close();
@@ -332,6 +342,7 @@ console.log('arena behaviour (live server)');
   check('a departure is announced', Boolean(left));
   const after = await until(b, (e) => e.t === 'room' && e.members?.length === 1, 3000);
   check('the room list shrinks instead of ending', Boolean(after));
+  check('losing a participant cancels prep', after?.round?.phase === 'waiting');
 
   // And a stranger can walk into the same field afterwards.
   const c = client(url);
@@ -358,6 +369,7 @@ console.log('arena behaviour (live server)');
   const aId = two.members.find((m) => m.name === 'Dalla').id;
   const bId = two.members.find((m) => m.name === 'Ewan').id;
 
+  await until(a, (e) => e.t === 'room' && e.round?.phase === 'live', (PREP_SECONDS + 2) * 1000);
   // Dalla declares the strain through her pose stream, exactly the way the
   // game does: the flag rides along with the state message.
   send(a, { t: 'state', x: 0, y: 0, z: 0, yaw: 0, anim: 'idle', hp: STARTING_HP, overuse: true });
@@ -388,6 +400,39 @@ console.log('arena behaviour (live server)');
 
   a.close();
   b.close();
+}
+
+// Guarding uses the defender's facing and only charges for an actual block.
+{
+  const attacker = client(url);
+  const defender = client(url);
+  await wait(300);
+  await joinArena(attacker, 'Front attacker');
+  await joinArena(defender, 'Defender');
+  const room = await until(attacker, (e) => e.t === 'room' && e.members?.length === 2);
+  const target = room.members.find((m) => m.name === 'Defender').id;
+  await until(attacker, (e) => e.t === 'room' && e.round?.phase === 'live', (PREP_SECONDS + 2) * 1000);
+  send(attacker, { t: 'state', x: 0, y: 0, z: -5, yaw: 0 });
+  send(defender, { t: 'state', x: 0, y: 0, z: 0, yaw: 0, guarding: true });
+  await wait(120);
+  send(attacker, { t: 'hit', target, amount: 40 });
+  const front = await until(defender, (e) => e.t === 'damage');
+  check('front guard halves damage and reports blocked damage', front?.amount === 20 && front?.blocked === 20, JSON.stringify(front));
+  await wait(400);
+  send(defender, { t: 'state', x: 0, y: 0, z: 0, yaw: Math.PI, guarding: true });
+  await wait(120);
+  send(attacker, { t: 'hit', target, amount: 40 });
+  const back = await until(defender, (e) => e.t === 'damage' && e !== front);
+  check('rear attacks bypass a raised guard', back?.amount === 40 && back?.blocked === 0, JSON.stringify(back));
+  // A projectile can approach from the front even after its caster has moved.
+  await wait(400);
+  send(attacker, { t: 'hit', target, amount: 40, dx: 0, dz: -1 });
+  const incoming = await until(defender, (e) => e.t === 'damage' && e !== front && e !== back);
+  check('guard follows the projectile path instead of the caster position', incoming?.amount === 20 && incoming?.blocked === 20, JSON.stringify(incoming));
+  attacker.close();
+  const departureWin = await until(defender, (e) => e.t === 'room' && e.round?.phase === 'finished');
+  check('last survivor wins when an opponent leaves', departureWin?.round?.winner?.name === 'Defender' && departureWin.members.find((m) => m.name === 'Defender').wins === 1);
+  defender.close();
 }
 
 cleanup();

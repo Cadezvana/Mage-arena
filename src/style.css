@@ -7420,34 +7420,10 @@ body.typing .nt {
   }
 }
 
-/*
- * A popover sits in the top layer, so while it is open it will happily cover the
- * other circles. Clicking through it has to be possible: the card is a reading
- * surface, not a modal. The card itself takes the pointer (so its buttons and
- * scroll work), but a click that lands on a circle underneath closes it first.
- */
-/* The card is transparent to the pointer; its controls opt in individually so a
-   click aimed at a circle underneath always reaches the circle. */
-.ab-card {
-  pointer-events: none;
-}
-
-
-/*
- * The ability card is a reading surface. It must never take a click meant for a
- * circle underneath it, so the whole subtree is pointer-transparent and only the
- * buttons re-enable it. This is asserted in JS as well; it lives here too so a
- * later style change cannot silently reintroduce the bug where the card covered
- * a circle and that circle's click appeared to do nothing.
- */
-.ab-card,
-.ab-card * {
-  pointer-events: none;
-}
-
-.ab-card button {
-  pointer-events: auto;
-}
+/* The detail card is a scrollable reading surface; close it to reach the map below. */
+.ab-card, .ab-card * { pointer-events: auto; }
+.ab-card { overscroll-behavior: contain; touch-action: pan-y; }
+.ab-mechanics-title { margin: 14px 0 5px; color: var(--el); font-size: 0.75rem; letter-spacing: 0.07em; text-transform: uppercase; }
 
 /* =========================================================================
    ARENA LOBBY
@@ -7637,3 +7613,8 @@ body.typing .nt {
   font-size: 11px;
   color: rgba(234, 244, 255, 0.4);
 }
+
+.round-banner { position: fixed; top: 15%; left: 50%; transform: translateX(-50%); z-index: 45; color: #fce8a5; text-shadow: 0 2px 18px #9870ff; background: rgba(10, 9, 30, .78); border: 1px solid #d3b5ff; padding: 14px 28px; font: 700 clamp(16px, 2vw, 25px) Cinzel, serif; text-align: center; pointer-events: none; }
+.arena-leaderboard { position: fixed; top: 25%; left: 50%; transform: translateX(-50%); z-index: 60; width: min(500px, 90vw); padding: 22px; color: #f8e9c3; background: rgba(12, 11, 32, .94); border: 1px solid #b6a0e5; box-shadow: 0 0 35px #6a43a966; pointer-events: none; }
+.arena-leaderboard h2 { margin: 0; font: 700 20px Cinzel, serif; }.arena-leaderboard p { opacity: .7; font-size: 12px; }.arena-leaderboard table { width: 100%; border-collapse: collapse; }.arena-leaderboard th, .arena-leaderboard td { text-align: left; padding: 9px; border-bottom: 1px solid #ffffff22; }.arena-leaderboard th:not(:first-child), .arena-leaderboard td:not(:first-child) { text-align: right; }
+.round-banner[hidden], .arena-leaderboard[hidden] { display: none; }

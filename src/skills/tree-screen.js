@@ -363,6 +363,8 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
     'keydown',
     (e) => {
       if (!open) return;
+      // Let the focused details card use arrows and Page Up/Down for scrolling.
+      if (e.key !== 'Escape' && e.target.closest?.('.ab-card')) return;
       if (e.key === 'Escape') {
         // Close the card first, then the screen.
         if (panel.isOpen()) {

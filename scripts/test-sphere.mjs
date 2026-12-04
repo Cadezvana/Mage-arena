@@ -24,7 +24,7 @@ import {
   consecutiveVolley,
   consecutivePlan,
   CONSECUTIVE_POWER,
-  CONSECUTIVE_DAMAGE_SCALE,
+  consecutiveDamage,
   CONSECUTIVE_WINDOW,
   CONSECUTIVE_CADENCE,
   CONSECUTIVE_GLOW,
@@ -137,6 +137,80 @@ test('the scan band sweeps within the shell and tracks its cross-section', () =>
   zone.dispose();
 });
 
+test('zone signatures stay at the perimeter and the center is subdued', () => {
+  const radius = 33;
+  const zone = buildManaZone(radius, 0xff6611, { accent: 0xffffff, elements: ['fire', 'dark'] });
+  const beam = zone.object.getObjectByName('mana-zone-center-beam');
+  const outline = zone.object.getObjectByName('mana-zone-edge-outline');
+  const curtain = zone.object.getObjectByName('mana-zone-edge-curtain');
+  const markers = zone.object.getObjectByName('mana-zone-edge-markers');
+  const sparks = zone.object.getObjectByName('mana-zone-edge-motes');
+  assert.ok(beam && outline && curtain && markers && sparks, 'centre and perimeter elements exist');
+  assert.equal(curtain.material.side, THREE.DoubleSide, 'boundary is visible inside and outside');
+  assert.ok(beam.material.opacity < outline.material.opacity * 0.1, 'centre is much dimmer than the edge');
+  const contact = radius * Math.sqrt(1 - MANA_ZONE_SPHERE_LIFT ** 2);
+  for (const element of ['fire', 'dark']) {
+    const signature = zone.object.getObjectByName(`mana-zone-signature-${element}`);
+    assert.ok(signature?.children.length > 0);
+    for (const mesh of signature.children) {
+      assert.ok(Math.hypot(mesh.position.x, mesh.position.z) > contact * 0.89, `${element} begins at the edge`);
+    }
+  }
+  zone.update(0.6, 22);
+  for (const element of ['fire', 'dark']) {
+    for (const mesh of zone.object.getObjectByName(`mana-zone-signature-${element}`).children) {
+      assert.ok(Math.hypot(mesh.position.x, mesh.position.z) > contact * 0.88, `${element} remains at the edge`);
+      assert.ok(mesh.position.y >= 0, 'signature stays above level ground');
+    }
+  }
+  assert.equal(markers.geometry.attributes.position.count, 128);
+  assert.equal(sparks.geometry.attributes.position.count, 192);
+  zone.dispose();
+});
+
+test('the visible boundary follows uneven terrain and the spherical rule', () => {
+  const radius = 33;
+  const ground = (x, z) => 1 + 0.02 * x + 0.01 * z;
+  const zone = buildManaZone(radius, 0x11aaff, { groundOffsetAt: ground });
+  const positions = zone.object.getObjectByName('mana-zone-edge-outline').geometry.attributes.position;
+  for (let i = 0; i < positions.count; i++) {
+    const x = positions.getX(i), y = positions.getY(i) - 0.12, z = positions.getZ(i);
+    assert.ok(Math.abs(y - ground(x, z)) < 0.001, 'outline meets terrain');
+    const distance = Math.hypot(x, y - radius * MANA_ZONE_SPHERE_LIFT, z);
+    assert.ok(Math.abs(distance - radius) < 0.001, 'outline follows sphere boundary');
+  }
+  zone.dispose();
+});
+
+test('volume and edge motes stay within the domain and animate', () => {
+  const radius = 33;
+  const zone = buildManaZone(radius, 0x77bbff, { elements: ['water'] });
+  const volume = zone.object.getObjectByName('mana-zone-volume-motes').geometry.attributes.position;
+  for (let i = 0; i < volume.count; i++) {
+    assert.ok(Math.hypot(volume.getX(i), volume.getZ(i)) <= radius, 'interior particles are not scaled twice');
+  }
+  const sparks = zone.object.getObjectByName('mana-zone-edge-motes').geometry.attributes.position;
+  const before = sparks.getY(0);
+  zone.update(0.5, 22);
+  assert.notEqual(sparks.getY(0), before, 'edge particles rise');
+  zone.dispose();
+});
+
+test('floating rune circles are batched, surround the terrain-aware edge, and animate', () => {
+  const zone = buildManaZone(24, 0x77bbff, { groundOffsetAt: () => 2 });
+  const rings = zone.object.getObjectByName('mana-zone-floating-circles');
+  assert.ok(rings?.isInstancedMesh);
+  assert.equal(rings.count, 24);
+  const before = new THREE.Matrix4(), after = new THREE.Matrix4();
+  rings.getMatrixAt(0, before);
+  const position = new THREE.Vector3().setFromMatrixPosition(before);
+  assert.ok(position.y > 6 && Math.hypot(position.x, position.z) > 20);
+  zone.update(0.5, 20);
+  rings.getMatrixAt(0, after);
+  assert.notDeepEqual(before.elements, after.elements);
+  zone.dispose();
+});
+
 /* ------------------------------------------------- the consecutive contract */
 
 test('the echoes carry half power', () => {
@@ -165,14 +239,15 @@ test('the word costs double the mana of the spell itself', () => {
   assert.equal(broken.totalCost, 0);
 });
 
-test('every consecutive hit loses a further 20% of its damage', () => {
-  assert.equal(CONSECUTIVE_DAMAGE_SCALE, 0.8);
-  // Half power, then 20% off: a bolt lands at 40% of the real cast.
-  const perBolt = CONSECUTIVE_POWER * CONSECUTIVE_DAMAGE_SCALE;
-  assert.ok(Math.abs(perBolt - 0.4) < 1e-9);
-  // And the whole storm is honest arithmetic, not seven free spells.
-  const shots = consecutiveVolley({ random: () => 0 });
-  assert.ok(shots.length * perBolt > 2, 'the stream is still worth fighting through');
+test('consecutive divides one normal damage budget across the whole volley', () => {
+  for (const total of [0, 1, 2, 7, 23, 100, 301]) {
+    const shots = consecutiveVolley({ random: () => 0 });
+    const parts = consecutiveDamage(total, shots.length);
+    assert.equal(parts.main + parts.echoes.reduce((a, b) => a + b, 0), total);
+    assert.equal(parts.echoes.length, shots.length);
+    assert.ok(parts.echoes.every((hit) => hit >= 0));
+  }
+  assert.deepEqual(consecutiveDamage(23, 0), { main: 23, echoes: [] });
 });
 
 test('the stream fires one bolt after another, alternating sigils', () => {

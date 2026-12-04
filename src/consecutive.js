@@ -1,48 +1,17 @@
-/**
- * MAGE ARENA — the *consecutive* chant.
- *
- * Saying "consecutive" in a chant commits the mage to a volley instead of a
- * single cast: the spell fires where they aimed it, and two smaller sigils snap
- * open on screen beside the main cast circle the moment the word is spoken.
- * The sigils wear the main circle's own base colour; the *word* is what burns
- * gold — in the chant mirror as it is typed, and in the halo around the hero
- * circle. The sigils stay for the whole volley and stream the same spell out
- * of themselves — one bolt every 0.45 s, alternating sigil, all of them flying
- * at the middle of the screen at half power. The word buys a *storm*, not a
- * pair of follow-ups — a fast one, and a short one. It costs double the mana
- * up front.
- *
- * Everything about it is arithmetic, so it lives here rather than inside the
- * cast path: what the word costs, what each shot is worth, when the stream
- * fires, and what colour the sigils burn. The cast path and `circle.js` only
- * have to open the sigils and fire the schedule.
- *
- * The rules, and the reasons they are the numbers they are:
- *
- *   - **Double the mana, charged once.** The word buys a storm, and a storm is
- *     paid for: the whole chant costs twice the mana of the same chant without
- *     it. Charged up front, so a cast you cannot afford is refused before the
- *     wind-up rather than half-happening mid-stream.
- *   - **Half power per shot.** The shot that leaves the caster's own hand is
- *     the real cast; everything the sigils throw is an echo of it at half —
- *     many small honest bolts rather than one expensive one.
- *   - **A further 20% off every echo's damage.** The stream is dense — nine
- *     bolts across the window — and density is its own kind of power. The cut
- *     is what keeps each echo honest: a bolt lands at 40% of the real cast,
- *     so the storm is seven smaller truths rather than one spell in disguise.
- *   - **A fast stream across a three-and-a-half-second window.** The word
- *     means *consecutive*: shots one after another, alternating sigil, so the
- *     fire never stops — but the storm is short and sharp now, seven bolts in
- *     the time the old one spent on nine. A hair of jitter on the first shot
- *     keeps two casts from syncing, but the rhythm itself is a promise the
- *     picture can keep.
- */
-
-/** Fraction of the cast's power each echo carries — half power. */
+import { CONSTRUCTS } from './constructs.js';
+import { damageShare } from './damage-budget.js';
+/** Consecutive retains its visual power, but shares one damage budget. */
 export const CONSECUTIVE_POWER = 0.5;
 
-/** Extra cut to every echo's damage, on top of the power fraction. */
-export const CONSECUTIVE_DAMAGE_SCALE = 0.8;
+/** Split total damage between the main cast and its scheduled echoes. */
+export function consecutiveDamage(total, echoCount) {
+  const n = Math.max(0, Math.floor(Number(echoCount) || 0));
+  const value = Number.isFinite(Number(total)) ? Math.max(0, Math.round(Number(total))) : 0;
+  if (!n) return { main: value, echoes: [] };
+  const main = Math.ceil(value / 2);
+  const remainder = value - main;
+  return { main, echoes: Array.from({ length: n }, (_, i) => damageShare(remainder, n, i)) };
+}
 
 /** The whole volley plays out across this many seconds. */
 export const CONSECUTIVE_WINDOW = 3.5;
@@ -115,7 +84,7 @@ export function consecutivePlan({ power, manaCost } = {}) {
  * The first bolt leaves 0.45 s after the release (with a hair of jitter so two
  * casts never sync), then another every `CONSECUTIVE_CADENCE` seconds,
  * alternating left and right, until the window is up. That is a stream of
- * seven bolts at half power — consecutive in the literal sense of the word —
+ * seven echoes sharing the remaining damage — consecutive in the literal sense of the word —
  * and the last one always lands inside the window.
  *
  * @param {{ random?: () => number }} [opts]
@@ -130,4 +99,10 @@ export function consecutiveVolley({ random = Math.random } = {}) {
     side = -side;
   }
   return shots;
+}
+/** Self buffs, movement and summons cannot sensibly be fired as attack echoes. */
+export function consecutiveEligible(spell) {
+  if (!spell || spell.delivery === 'self' || CONSTRUCTS[spell.id]) return false;
+  if (/summon|skeleton|zombie|golem|guardian|teleport|blink|dash/i.test(`${spell.id || ''} ${spell.name || ''} ${spell.detail || ''}`)) return false;
+  return ['bolt', 'beam', 'spear', 'slash', 'cone', 'nova', 'chain', 'zone'].includes(spell.delivery);
 }

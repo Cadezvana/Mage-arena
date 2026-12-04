@@ -52,7 +52,12 @@ export function groundHeight(x, z) {
   const hills =
     (noise2(x * 0.018 + 11, z * 0.018 - 4) - 0.5) * 10.5 +
     (noise2(x * 0.05 - 3, z * 0.05 + 8) - 0.5) * 3.4;
-  return plain + hills * Math.min(1, Math.max(0, (d - 34) / 40));
+  // Soft, positive undulations keep the centre walkable and continuous with
+  // the surrounding landscape. The same function drives physics and meshes.
+  const inner = 0.6 * (0.5 + 0.25 * Math.sin(x * 0.13) * Math.cos(z * 0.11)
+    + 0.25 * Math.sin((x + z) * 0.09));
+  const innerWeight = Math.max(0, Math.min(1, (50 - d) / 16));
+  return plain + hills * Math.min(1, Math.max(0, (d - 34) / 40)) + inner * innerWeight;
 }
 
 function makeSoftCircleTexture(inner = 'rgba(255,255,255,0.95)', outer = 'rgba(255,255,255,0)') {
@@ -88,6 +93,7 @@ export function createWorld(scene) {
       topColor: { value: new THREE.Color(0x1f7fdd) },
       midColor: { value: new THREE.Color(0x5cc0ff) },
       bottomColor: { value: new THREE.Color(0xcbecff) },
+      night: { value: 0 },
       sunDir: { value: new THREE.Vector3(-0.45, 0.72, 0.52).normalize() },
     },
     vertexShader: /* glsl */ `
@@ -103,6 +109,7 @@ export function createWorld(scene) {
       uniform vec3 midColor;
       uniform vec3 bottomColor;
       uniform vec3 sunDir;
+      uniform float night;
       varying vec3 vWorld;
       void main() {
         vec3 dir = normalize(vWorld);
@@ -121,13 +128,23 @@ export function createWorld(scene) {
         float haze = pow(1.0 - abs(dir.y), 9.0) * 0.10;
         color += vec3(1.0, 0.95, 0.82) * (sun * 1.6 + halo + warm);
         color += vec3(0.82, 0.91, 1.0) * haze;
-        gl_FragColor = vec4(color, 1.0);
+        vec3 nightColor = mix(vec3(0.075, 0.10, 0.19), vec3(0.012, 0.018, 0.065), smoothstep(0.0, 0.85, h));
+        gl_FragColor = vec4(mix(color, nightColor, night), 1.0);
       }
     `,
   });
   const sky = new THREE.Mesh(skyGeo, skyMat);
   sky.frustumCulled = false;
   scene.add(sky);
+  const dayFog = new THREE.Color(0x9fd9ff);
+  const nightFog = new THREE.Color(0x192343);
+  let nightBlend = 0;
+  world.setZoneNight = (inside, dt) => {
+    nightBlend += ((inside ? 1 : 0) - nightBlend) * (1 - Math.exp(-Math.max(0, dt) * 2));
+    skyMat.uniforms.night.value = nightBlend;
+    scene.fog.color.copy(dayFog).lerp(nightFog, nightBlend);
+    scene.background.copy(dayFog).lerp(nightFog, nightBlend);
+  };
 
   // -------------------------------------------------------------- lighting
   const hemi = new THREE.HemisphereLight(0xd6efff, 0x5c8a3c, 1.25);
@@ -162,11 +179,6 @@ export function createWorld(scene) {
     const z = pos.getZ(i);
     let h = groundHeight(x, z);
     const d = Math.sqrt(x * x + z * z);
-    // Make the arena floor perfectly flat.
-    if (d < ARENA_RADIUS + 2) {
-      const t = Math.min(1, Math.max(0, (d - (ARENA_RADIUS - 8)) / 10));
-      h *= t * t;
-    }
     pos.setY(i, h);
   }
   groundGeo.computeVertexNormals();

@@ -72,15 +72,15 @@ test('the world map holds every ability in the game', () => {
    * counted separately too.
    */
   const feet = W.nodes.filter((n) => n.kind === 'spoke-foot').length;
-  assert.equal(W.nodes.length, 266 + 6 + posts + feet, '266 abilities + 6 cores + seam posts + spoke feet');
+  assert.equal(W.nodes.length, 275 + 6 + posts + feet, '275 abilities + 6 cores + seam posts + spoke feet');
   assert.ok(posts > 0, 'the layout should place seam posts');
   const abilities = W.nodes.filter((n) => n.kind !== 'core' && n.kind !== 'seam-post' && n.kind !== 'spoke-foot');
-  assert.equal(abilities.length, 266);
+  assert.equal(abilities.length, 275);
   // One foot per contributing school on every great work: three each.
   assert.equal(feet, 21 * 3, 'each great work gets one spoke foot per school');
   assert.equal(W.nodes.filter((n) => n.kind === 'fusion').length, 90);
   assert.equal(W.nodes.filter((n) => n.kind === 'secret').length, 21);
-  assert.equal(W.nodes.filter((n) => n.kind === 'node').length, 155);
+  assert.equal(W.nodes.filter((n) => n.kind === 'node').length, 163);
 });
 
 test('no two circles on the world map overlap', () => {
@@ -191,7 +191,7 @@ test('the six elements are arranged around the centre, 60 degrees apart', () => 
   assert.equal(W.cores.length, 6, 'one core per element');
   // Cores are the innermost things on the map.
   const abilityRadii = W.nodes
-    .filter((n) => n.kind !== 'core')
+    .filter((n) => n.kind !== 'core' && n.kind !== 'ancient')
     .map((n) => Math.hypot(n.x - W.cx, n.y - W.cy));
   const coreRadii = W.cores.map((c) => Math.hypot(c.x - W.cx, c.y - W.cy));
   assert.ok(Math.max(...coreRadii) < Math.min(...abilityRadii), 'cores must be central');
@@ -551,17 +551,17 @@ test('there are exactly six schools', () => {
   );
 });
 
-test('every school has the four required branches', () => {
+test('schools have their required branches and the new specialisations', () => {
   const expected = {
     fire: ['Flame Manipulation', 'Combustion and Explosions', 'Heat and Enhancement', 'Infernal Mastery'],
     water: ['Water Manipulation', 'Ice Manipulation', 'Healing and Support', 'Ocean Mastery'],
-    earth: ['Stone Manipulation', 'Defense and Armor', 'Seismic Manipulation', 'Mineral and Crystal Mastery'],
+    earth: ['Stonecraft', 'Stone Manipulation', 'Defense and Armor', 'Seismic Manipulation', 'Mineral and Crystal Mastery'],
     air: ['Wind Manipulation', 'Mobility', 'Storm and Lightning', 'Atmospheric Mastery'],
     light: ['Radiant Attacks', 'Healing and Restoration', 'Holy Protection', 'Celestial Mastery'],
-    dark: ['Shadow Manipulation', 'Curses and Debuffs', 'Lifesteal and Soul Magic', 'Void Mastery'],
+    dark: ['Necromancy', 'Shadow Manipulation', 'Curses and Debuffs', 'Lifesteal and Soul Magic', 'Void Mastery'],
   };
   for (const school of TREE.schools) {
-    assert.equal(school.branches.length, 4, `${school.id} branch count`);
+    assert.equal(school.branches.length, expected[school.id].length, `${school.id} branch count`);
     assert.deepEqual(school.branches.map((b) => b.name), expected[school.id], `${school.id} branch names`);
   }
 });
@@ -671,7 +671,7 @@ test('node ids are unique', () => {
   }
 });
 
-test('the tree totals 267 nodes: 155 school, 90 hybrid, 21 triple, 1 ancient', () => {
+test('the tree totals 275 nodes: 163 school, 90 hybrid, 21 triple, 1 ancient', () => {
   /*
    * The three authored tiers total 266. The 267th is the Ancient, which sits
    * beside the tree rather than inside it: it belongs to no school, so counting
@@ -682,8 +682,8 @@ test('the tree totals 267 nodes: 155 school, 90 hybrid, 21 triple, 1 ancient', (
    * the one kind of change that should move this number.
    */
   const stats = treeStats();
-  assert.equal(stats.total, 267);
-  assert.equal(stats.school, 155);
+  assert.equal(stats.total, 275);
+  assert.equal(stats.school, 163);
   assert.equal(stats.hybrids, 90);
   assert.equal(stats.triples, 21);
   const ancients = [...TREE.__index.nodes.values()].filter((n) => n.kind === 'ancient');
@@ -1357,6 +1357,36 @@ test('the dividing ratios have floors, and the odds have ceilings', () => {
   assert.ok(p.cooldown >= COOLDOWN_FLOOR, 'cooldowns cannot fall to nothing');
   assert.ok(p.crit <= CRIT_CAP, 'crit is a probability, so it needs a ceiling');
   assert.ok(p.lifesteal <= LIFESTEAL_CAP, 'so does lifesteal');
+});
+
+test('every indexed skill is on the map and can be earned without owner grants', () => {
+  const map = layoutWorld(TREE);
+  const displayed = new Set(map.nodes.map((n) => n.id));
+  for (const id of TREE.__index.nodes.keys()) assert.ok(displayed.has(id), `${id} missing from tree`);
+  const prog = createProgression({ tree: TREE });
+  for (const element of ELEMENTS) prog.grantXp(element, masteryTotalCost(MAX_MASTERY));
+  prog.grantCharacterXp(levelTotalCost(MAX_LEVEL) + levelStepCost(MAX_LEVEL) * 1000);
+  let left = [...TREE.__index.nodes.keys()];
+  for (;;) {
+    const next = left.filter((id) => !prog.unlock(id).ok);
+    if (next.length === left.length) { left = next; break; }
+    left = next;
+  }
+  assert.deepEqual(left.map((id) => [id, prog.checkUnlock(id).blockers]), []);
+});
+
+test('level cap still awards repeatable skill points and persists progress', () => {
+  const data = new Map();
+  const storage = { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => data.set(k, v) };
+  const prog = createProgression({ tree: TREE, storage });
+  prog.grantCharacterXp(levelTotalCost(MAX_LEVEL));
+  const before = prog.points;
+  const interval = levelStepCost(MAX_LEVEL);
+  prog.grantCharacterXp(interval / 2);
+  const loaded = createProgression({ tree: TREE, storage });
+  loaded.grantCharacterXp(interval / 2 + 1);
+  assert.equal(loaded.points, before + pointsAtLevel(MAX_LEVEL));
+  assert.equal(loaded.level, MAX_LEVEL);
 });
 
 // ---------------------------------------------------------------------------

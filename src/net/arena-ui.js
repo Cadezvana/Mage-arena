@@ -9,8 +9,7 @@
  *
  * There is exactly one room and it is always open, so the panel is short: a
  * name, one button that drops you into the shared arena, the live roster of
- * who is standing in it, and a way back out. No codes, no ready-ups, no round
- * timers — arriving *is* the fight, and the fight never ends.
+ * who is standing in it, and a way back out. Rounds begin automatically.
  */
 
 /*
@@ -157,7 +156,7 @@ export function createArenaUi({ multiplayer, onOpen, onClose, onToast }) {
         name.textContent = m.name + (m.id === state.you ? ' (you)' : '');
         const tag = document.createElement('span');
         tag.className = 'arena-member-tag';
-        if (m.alive === false) tag.textContent = 'respawning';
+        if (m.alive === false) tag.textContent = m.participating ? 'eliminated' : 'waiting';
         else if (m.id === state.host) tag.textContent = 'host';
         else tag.textContent = `${Math.max(0, Math.round(m.hp ?? 0))} hp`;
         li.append(name, tag);
@@ -168,7 +167,7 @@ export function createArenaUi({ multiplayer, onOpen, onClose, onToast }) {
       const alone = state.members.length < 2;
       hint.textContent = alone
         ? 'You are the only mage here so far. Others arrive whenever they open the game.'
-        : 'Fight anywhere, anytime. Falling puts you on a short respawn — nothing else changes.';
+        : 'Prepare for 10 seconds, then fight until one mage remains. Hold Tab for standings.';
     }
   }
 

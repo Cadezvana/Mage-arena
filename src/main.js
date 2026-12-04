@@ -1,3 +1,5 @@
+import { ignoreShiftPress } from './chant-input.js';
+import { CONSTRUCTS } from './constructs.js';
 /**
  * MAGE ARENA — game bootstrap & main loop.
  *
@@ -66,14 +68,16 @@ import { checkChant, schoolsRequired, linesRequired } from './chant-rules.js';
 import {
   wantsConsecutive,
   consecutivePlan,
+  consecutiveEligible,
   consecutiveVolley,
+  consecutiveDamage,
   CONSECUTIVE_POWER,
-  CONSECUTIVE_DAMAGE_SCALE,
   CONSECUTIVE_WINDOW,
 } from './consecutive.js';
 import { moveKind, performMove, buildRift, previewMove } from './movement.js';
 import { substanceOf } from './substance.js';
 import { createShield, damageMultiplier, shieldManaCost } from './shield.js';
+import { facesSource } from './guard-direction.js';
 import {
   createStatus,
   createBuffs,
@@ -624,8 +628,9 @@ const spells = createSpellSystem(scene, {
     if (target.isMe) return;
     const st = net.getState();
     if (!projectile.ownerId || projectile.ownerId !== st.you) return;
-    const amount = Math.max(1, Math.round(projectile.damage || 10));
-    net.sendHit(target.id, amount, projectile.element);
+    const amount = Math.round(Number(projectile.damage) || 0);
+    if (amount <= 0) return;
+    net.sendHit(target.id, amount, projectile.element, projectile.velocity || projectile.direction);
     hud.toast(`Hit ${target.name} for ${amount}`, 'info', 900);
   },
 });
@@ -638,6 +643,8 @@ const spells = createSpellSystem(scene, {
  * they ran before.
  */
 let arenaUi = null;
+let arenaRoundKey = null;
+let scoreboardHeld = false;
 const net = createMultiplayer({
   scene,
   getLocalPose: () => {
@@ -654,6 +661,7 @@ const net = createMultiplayer({
       // Declared while the strain runs: the server takes 20% more damage off
       // this mage for as long as the flag is true. Strictly a cost to us.
       overuse: playerStatus.has('strainVuln') || playerStatus.vulnerability() > 0,
+      guarding: shield.blocking,
     };
   },
   onCast: (msg) => {
@@ -668,7 +676,7 @@ const net = createMultiplayer({
       spells.cast({
         element: msg.element || 'arcane',
         power: msg.power || 1,
-        damage: msg.damage || 10,
+        damage: msg.damage ?? 10,
         origin,
         direction,
         speed: 34,
@@ -706,7 +714,16 @@ const net = createMultiplayer({
   onDamage: (msg) => {
     // Authoritative: the server says a spell reached us.
     if (!msg || !msg.amount) return;
+    if (msg.blocked > 0) {
+      const spend = hud.vitals.spendMana(shieldManaCost(0, msg.blocked));
+      shield.deflect();
+      if (!spend || spend.exhausted) {
+        state.shieldHeld = false;
+        hud.toast('Shield broken · not enough mana', 'warn', 1100, 'shield-mana');
+      }
+    }
     hud.vitals.damage(msg.amount);
+    if (Number.isFinite(msg.hp)) hud.vitals.setVitals({ health: hud.vitals.maxHealth * Math.max(0, msg.hp) / ARENA_HP });
     /*
      * The number you took, near the middle of your own sight — the server's
      * authoritative figure, the overuse multiplier already in it. The world
@@ -725,7 +742,7 @@ const net = createMultiplayer({
     hud.flashScreen('rgba(255,90,60,0.5)');
     audio.impact('heavy', 1, 0);
     hud.toast(`${msg.fromName || 'A mage'} hit you for ${msg.amount}`, 'warn', 1600);
-    if (hud.vitals.health <= 0) markArenaDeath();
+    if (msg.hp <= 0) markArenaDeath();
   },
   onEvent: (evt) => {
     arenaUi?.onEvent(evt);
@@ -734,35 +751,36 @@ const net = createMultiplayer({
       if ((st.status === 'offline' || st.status === 'error') && state.arenaActive) {
         endArena();
       }
-      /*
-       * Arriving *is* the fight.
-       *
-       * There is no prep phase and no round to wait for any more: the moment
-       * the room snapshot lands, the player is on the ground in the shared
-       * arena and every spell they throw is live. `enterArena` is idempotent —
-       * ROOM messages keep arriving for the whole session, and only the first
-       * one moves the mage to a spawn slot.
-       */
       if (st.room && st.status === 'fighting' && !state.arenaActive) enterArena();
-      /*
-       * Coming back.
-       *
-       * The server respawns a felled mage after its delay and re-pushes the
-       * room; seeing ourselves alive in that snapshot is the moment the death
-       * overlay lifts. The client-side fallback timer in `markArenaDeath`
-       * covers a missed message.
-       */
-      if (st.room && state.arenaDead) {
-        const me = st.members.find((m) => m.id === st.you);
-        if (me && me.alive && me.hp > 0) reviveSelf();
+      const me = st.members.find((m) => m.id === st.you);
+      const round = st.round;
+      if (st.room && round && me) {
+        const key = `${st.you}:${round.number}`;
+        if (round.phase === 'prep' && me.participating && arenaRoundKey !== key) {
+          arenaRoundKey = key;
+          if (state.arenaDead) state.paused = false;
+          state.arenaDead = false;
+          playerStatus.clear();
+          playerBuffs.clear();
+          spells.clearRound();
+          state.regen = null;
+          hud.vitals.setVitals({ health: hud.vitals.maxHealth, mana: hud.vitals.maxMana });
+          const spawn = spawnPoint(me.slot, 8);
+          player.position.set(spawn.x, player.getHeight(spawn.x, spawn.z), spawn.z);
+          player.yaw = spawn.yaw;
+          player.pitch = -0.03;
+          player.velocity.set(0, 0, 0);
+        }
+        if (round.phase === 'live' && !me.alive && !state.arenaDead) markArenaDeath();
       }
+
     }
     /*
      * Astral Fragments for kills.
      *
      * Paid from the KILL message, which the server broadcasts with the total
-     * it decided on — the client never recomputes it. There is no win bonus
-     * any more: the arena has no rounds to win, so a kill is simply worth 40.
+     * it decided on — the client never recomputes it. Wins are tracked
+     * separately in the round leaderboard.
      */
     if (evt.t === 'kill') {
       const k = evt.msg || {};
@@ -1038,6 +1056,14 @@ function spendManaForCast(amount) {
 }
 
 function refuseIfCastLocked() {
+  const online = net.getState();
+  if (online.room) {
+    const me = online.members.find((m) => m.id === online.you);
+    if (!me?.participating || !me.alive || !['prep', 'live'].includes(online.round?.phase)) {
+      hud.toast('Wait for the next round.', 'warn', 900, 'round-locked');
+      return true;
+    }
+  }
   if (playerStatus.canCast()) return false;
   hud.toast(`Unable to cast · ${playerStatus.castLockRemaining().toFixed(1)}s`, 'warn', 900, 'cast-locked');
   audio.deny();
@@ -1290,6 +1316,8 @@ function launchConsecutiveVolley({
   spellId = null,
   analysis = null,
   speed,
+  abilitySpell = null,
+  shots,
 }) {
   /*
    * The stream starts: the sigils that have been standing at the caster's
@@ -1297,12 +1325,13 @@ function launchConsecutiveVolley({
    * their own when it is up.
    */
   magicCircle.volleyWindow(CONSECUTIVE_WINDOW + 1.1);
-  const shots = consecutiveVolley();
+  const damageParts = consecutiveDamage(damage, shots.length);
 
-  for (const shot of shots) {
+  const volleyRound = arenaRoundKey;
+  for (const [index, shot] of shots.entries()) {
     setTimeout(() => {
-      // A mage who died, paused or left in the meantime does not keep firing.
-      if (!state.started || state.paused) return;
+      // A mage who died, paused, left, or crossed a round boundary stops firing.
+      if (!state.started || state.paused || volleyRound !== arenaRoundKey) return;
       /*
        * Out of the sigil, at the middle of the screen.
        *
@@ -1317,28 +1346,27 @@ function launchConsecutiveVolley({
       const target = camera.position.clone().addScaledVector(forward, 60);
       const dir = target.sub(origin).normalize();
       magicCircle.volleyKick(shot.side);
-      spells.cast({
-        element,
-        elements,
-        delivery,
-        power: power * CONSECUTIVE_POWER,
-        // Half power, and a further 20% off the damage: the stream is dense,
-        // and density is its own kind of power.
-        damage: Math.round(damage * CONSECUTIVE_POWER * CONSECUTIVE_DAMAGE_SCALE),
-        origin,
-        direction: dir,
-        speed,
-        title: `${title} · echo`,
-        spellId,
-        analysis,
-        /*
-         * Whose shot this is. Every bolt the local mage fires carries the
-         * arena id: it is what lets the collision solver skip the caster's
-         * own body, and what tells the hit claim it is allowed to be filed.
-         * `null` outside a room, where there are no other bodies to skip.
-         */
-        ownerId: net.getState().you || null,
-      });
+      const echoDamage = damageParts.echoes[index];
+      if (abilitySpell) {
+        spells.strike({
+          element, elements, delivery: abilitySpell.delivery, damage: echoDamage,
+          origin, direction: dir, radius: abilitySpell.radius,
+          radiusScale: naturalBonuses().manaControlScale,
+          range: abilitySpell.range, title: abilitySpell.name, spellId: abilitySpell.id,
+          archetype: abilitySpell.archetype, life: abilitySpell.effectLife, duration: abilitySpell.duration,
+          tier: abilitySpell.tier, circle: abilitySpell.circle, analysis,
+          ownerId: net.getState().you || null, speed: speed || 34,
+        });
+      } else {
+        spells.cast({
+          element, elements, delivery, power: power * CONSECUTIVE_POWER,
+          damage: echoDamage, origin, direction: dir, speed,
+          title: `${title} · echo`, spellId, analysis,
+          ownerId: net.getState().you || null,
+        });
+      }
+      net.sendCast({ element, title, kind: abilitySpell?.delivery || 'bolt',
+        power: power * CONSECUTIVE_POWER, damage: echoDamage, spellId, origin, direction: dir });
       magicCircle.burst(0.3);
       audio.cast(element, 0.55);
       wand.kick(0.3);
@@ -1347,7 +1375,7 @@ function launchConsecutiveVolley({
   }
 
   hud.toast(
-    `Consecutive · twin sigils · ${shots.length} bolts · ${Math.round(CONSECUTIVE_POWER * 100)}% power, −${Math.round((1 - CONSECUTIVE_DAMAGE_SCALE) * 100)}% damage`,
+    `Consecutive · ${shots.length} echoes share the spell’s damage`,
     element,
     2200,
   );
@@ -1962,17 +1990,7 @@ function substanceForRemote(msg) {
  * window, and no way to take credit for a bolt that never reached anyone.
  */
 
-/**
- * Step into the shared arena.
- *
- * Arriving is the whole event: no prep countdown, no round, no ready-up. The
- * mage is placed on their own spawn slot, the practice yard is cleared off the
- * field, and everything — casting, contact, damage, respawn — is live from the
- * first frame.
- *
- * Idempotent: ROOM snapshots keep arriving all session and only the one that
- * flips `arenaActive` does any of this.
- */
+/** Enter the shared arena once; round snapshots handle subsequent resets. */
 function enterArena() {
   if (!accounts.active) {
     hud.showStartScreen(true);
@@ -2006,7 +2024,7 @@ function enterArena() {
    */
   const st = net.getState();
   const slot = st.members.find((m) => m.id === st.you)?.slot ?? 0;
-  const spawn = spawnPoint(slot, st.members.length || 2);
+  const spawn = spawnPoint(slot, 8);
   /*
    * If the arena was entered from the title screen (the usual case) the start
    * screen is still up, and the fight would happen behind it. Running the real
@@ -2019,13 +2037,16 @@ function enterArena() {
   player.position.set(spawn.x, player.getHeight(spawn.x, spawn.z), spawn.z);
   player.yaw = spawn.yaw;
   player.pitch = -0.03;
-  hud.toast('The arena — fight!', 'info', 2200);
+  hud.toast('The arena · hold Tab for standings', 'info', 2200);
 }
 
 /** Leave the arena: back to the practice yard, single-player rules. */
 function endArena() {
   if (!state.arenaActive) return;
   state.arenaActive = false;
+  if (state.arenaDead) state.paused = false;
+  arenaRoundKey = null;
+  scoreboardHeld = false;
   state.arenaDead = false;
   state.arenaSince = null;
   setOnlineScenery(false);
@@ -2049,6 +2070,7 @@ function returnToMenu() {
   if (!state.started) return;
   if (state.arenaActive) endArena();
   net.disconnect();
+  spells.clearConstructs();
   arenaUi?.close();
   if (hud.typing) endChant();
   // No volley sigils left burning over the menu.
@@ -2076,17 +2098,11 @@ function returnToMenu() {
  * @param {boolean} on
  */
 function setOnlineScenery(on) {
+  if (on) spells.clearConstructs();
   dummies.setEnabled?.(!on);
 }
 
-/**
- * Death is a respawn, not a loss.
- *
- * The server brings everyone back on its own clock and re-pushes the room;
- * when that snapshot shows us alive again the overlay lifts on its own. This
- * timer is the belt-and-braces path for a dropped message — `reviveSelf` is a
- * no-op unless someone is actually down, so the two can fire in either order.
- */
+/** Elimination lasts until the server starts the next round. */
 function markArenaDeath() {
   if (state.arenaDead) return;
   state.arenaDead = true;
@@ -2094,59 +2110,44 @@ function markArenaDeath() {
   // A felled mage does not keep the volley's sigils burning at his side.
   magicCircle.closeVolley();
   hud.showMenu(false);
-  hud.toast('You are down. Respawn is on its way\u2026', 'warn', 2600);
-  setTimeout(reviveSelf, 3200);
+  hud.toast('Eliminated · wait for the next round', 'warn', 2600);
 }
 
-/**
- * Lift a death overlay. Safe to call at any time: every path that would revive
- * (the room-snapshot watcher, the fallback timer) funnels through here, and a
- * double revive would just re-show the vitals.
- */
-function reviveSelf() {
-  if (!state.arenaDead) return;
-  state.arenaDead = false;
-  state.paused = false;
-  hud.vitals.setVitals({ health: hud.vitals.maxHealth });
-  hud.toast('Back on your feet.', 'info', 1600);
-}
-
-/**
- * The arena scoreboard.
- *
- * A live roster of everyone in the shared arena \u2014 name, health bar, down or
- * standing \u2014 plus a clock that counts up from arrival and our ping. It is the
- * only multiplayer HUD: there are no rounds to show a countdown for.
- */
+/** Render the server round state and the hold-Tab standings. */
 function updateArenaHud() {
-  const strip = document.getElementById('arena-hud');
-  if (!strip) return;
   const st = net.getState();
+  const strip = document.getElementById('arena-hud');
+  const banner = document.getElementById('round-banner');
+  const board = document.getElementById('arena-leaderboard');
   strip.classList.toggle('visible', Boolean(st.room));
-  if (!st.room) return;
-
-  const countEl = document.getElementById('dh-count');
-  const clockEl = document.getElementById('dh-clock');
-  const pingEl = document.getElementById('dh-ping');
-
-  if (countEl) {
-    const alive = st.members.filter((m) => m.alive !== false).length;
-    countEl.textContent = `${alive}/${st.members.length}`;
+  board.hidden = !st.room || !scoreboardHeld;
+  if (!st.room) { banner.hidden = true; return; }
+  const round = st.round;
+  const alive = st.members.filter((m) => m.participating && m.alive).length;
+  document.getElementById('dh-count').textContent = `${alive}/${st.members.length}`;
+  const remaining = round?.endsAt == null ? 0 : Math.max(0, Math.ceil(round.endsAt - (round.serverTime + performance.now() / 1000 - st.roundReceivedAt)));
+  document.getElementById('dh-clock').textContent = round?.phase === 'prep' ? `Prep ${remaining}s` : round?.phase === 'live' ? `Round ${round.number}` : round?.phase === 'finished' ? `Next ${remaining}s` : 'Waiting';
+  document.getElementById('dh-ping').textContent = st.ping != null ? `${st.ping}ms` : '';
+  banner.hidden = !round || round.phase === 'live';
+  if (round?.phase === 'prep') banner.textContent = `ROUND ${round.number} · PREPARE ${remaining}`;
+  else if (round?.phase === 'finished') banner.textContent = round.winner ? `${round.winner.name} · MAGUS PERFECTUS` : 'ROUND OVER · NO WINNER';
+  else banner.textContent = 'WAITING FOR ANOTHER MAGE';
+  if (!board.hidden) {
+    const body = document.getElementById('arena-leaderboard-body');
+    const signature = JSON.stringify(st.members.map(({ id, name, kills, wins, alive }) => [id, name, kills, wins, alive]));
+    if (body.dataset.signature !== signature) {
+      body.dataset.signature = signature;
+      body.replaceChildren();
+      const ranked = [...st.members].sort((a, b) => (b.wins || 0) - (a.wins || 0) || (b.kills || 0) - (a.kills || 0) || a.name.localeCompare(b.name));
+      for (const m of ranked) {
+        const row = document.createElement('tr');
+        for (const value of [m.name + (m.id === st.you ? ' (you)' : ''), m.kills || 0, m.wins || 0]) {
+          const cell = document.createElement('td'); cell.textContent = value; row.append(cell);
+        }
+        body.append(row);
+      }
+    }
   }
-  if (clockEl) {
-    /*
-     * Time in the arena, counting up.
-     *
-     * The old countdown existed to force the end of a round; the arena has no
-     * end, so the clock is a record of how long this session has been standing.
-     */
-    const since = state.arenaSince;
-    const elapsed = since != null ? state.time - since : 0;
-    const mm = Math.floor(elapsed / 60);
-    const ss = String(Math.floor(elapsed % 60)).padStart(2, '0');
-    clockEl.textContent = `${mm}:${ss}`;
-  }
-  if (pingEl) pingEl.textContent = st.ping != null ? `${st.ping}ms` : '';
 }
 
 function fireHeldSpell() {
@@ -2273,6 +2274,8 @@ function fireHeldSpell() {
    */
   const consecutive = wantsConsecutive(analysis.words?.join(' ') || '');
   const plan = consecutive ? consecutivePlan({ power, manaCost }) : null;
+  const shots = plan ? consecutiveVolley() : [];
+  const mainDamage = plan ? consecutiveDamage(damage, shots.length).main : damage;
   const charge = (plan ? plan.totalCost : manaCost) + chantManaSurcharge(state.lastSubmittedText);
   /*
    * The mana gate runs before a single point is spent, because the rule is
@@ -2345,7 +2348,7 @@ function fireHeldSpell() {
   spells.cast({
     element,
     power,
-    damage,
+    damage: mainDamage,
     origin,
     direction,
     homing,
@@ -2355,10 +2358,16 @@ function fireHeldSpell() {
     analysis,
     ownerId: net.getState().you || null,
   });
+  state.lastCastDamage = mainDamage;
+  net.sendCast({
+    element, title: analysis.title, kind: 'bolt', power, damage: mainDamage,
+    origin, direction,
+  });
 
   // Mastery is earned by casting, not bought.
   const beforeLevel = progression.masteryOf(element);
   const gain = progression.recordCast(element, power);
+  if (gain.character?.points && !gain.character.levels) hud.toast(`+${gain.character.points} skill points`, 'good', 1800);
   // Character level is the account-wide track; `progression.onLevelUp` announces
   // it and pays the Astral Fragments, so there is nothing to do here.
   if (gain.levels > 0) {
@@ -2393,6 +2402,7 @@ function fireHeldSpell() {
       damage,
       title: analysis.title,
       analysis,
+      shots,
       speed: element === 'earth' ? 27 : element === 'air' ? 40 : 33,
     });
   }
@@ -2521,6 +2531,10 @@ function fireAbility(analysis) {
   if (refuseIfCastLocked()) return false;
   const spell = analysis.spellbookSpell;
   if (!spell) return false;
+  if (state.arenaActive && CONSTRUCTS[spell.id]) {
+    hud.toast('Constructs and summons are currently available in training only', 'warn', 2500);
+    return false;
+  }
 
   const bonuses = progression.passives();
 
@@ -2563,11 +2577,15 @@ function fireAbility(analysis) {
    */
   const ult = isUltimate ? ultimateCosts(schools.length) : null;
   const manaCost = isUltimate
-    ? ult.cost + chantManaSurcharge(state.lastSubmittedText)
-    : Math.max(1, Math.round(spell.mana * bonuses.manaCost * (1 + playerStatus.manaTax()))) + chantManaSurcharge(state.lastSubmittedText);
+    ? ult.cost
+    : Math.max(1, Math.round(spell.mana * bonuses.manaCost * (1 + playerStatus.manaTax())));
+  const consecutive = wantsConsecutive(state.lastSubmittedText) && consecutiveEligible(spell) && !moveKind(spell);
+  const shots = consecutive ? consecutiveVolley() : [];
+  const mainDamage = consecutive ? consecutiveDamage(damage, shots.length).main : damage;
+  const charge = (consecutive ? consecutivePlan({ manaCost }).totalCost : manaCost) + chantManaSurcharge(state.lastSubmittedText);
   // The same gate as every other cast: over the requirement is refused by
   // rule, and the 100–130 band is castable at the price of the strain.
-  const spent = spendManaForCast(manaCost);
+  const spent = spendManaForCast(charge);
   if (!spent) {
     hud.toast('Cast refused', 'warn', 900, 'mana');
     audio.deny();
@@ -2698,7 +2716,7 @@ function fireAbility(analysis) {
       // status system needs all of them to pick the right signature effect.
       elements: spell.tiers || spell.elements || (spell.element ? [spell.element] : []),
       delivery: spell.delivery,
-      damage,
+      damage: mainDamage,
       origin,
       direction,
       radius: spell.radius,
@@ -2714,6 +2732,9 @@ function fireAbility(analysis) {
        */
       archetype: spell.archetype,
       life: spell.effectLife,
+      duration: spell.duration,
+      constructDuration: spell.duration,
+      ownerId: net.getState().you || null,
       tier: spell.tier,
       circle: spell.circle,
       analysis,
@@ -2726,14 +2747,14 @@ function fireAbility(analysis) {
      * client's spell system when the projectile touches a body.
      */
     state.lastCastAt = state.time;
-    state.lastCastDamage = damage;
+    state.lastCastDamage = mainDamage;
     state.lastCastElement = spell.element;
     net.sendCast({
       element: spell.element,
       title: spell.name,
       kind: spell.delivery,
       power: 1,
-      damage,
+      damage: mainDamage,
       spellId: spell.id,
       origin,
       direction,
@@ -2745,14 +2766,21 @@ function fireAbility(analysis) {
         title: spell.name, element: spell.element, damage: dealt,
         strength: analysis.strength, bare: analysis.bare, targets: hitCount,
       });
-    } else {
+    } else if (!CONSTRUCTS[spell.id]) {
       training.recordMiss({ title: spell.name, element: spell.element });
     }
 
-    if (hitCount === 0) {
+    if (hitCount === 0 && !CONSTRUCTS[spell.id]) {
       // A shaped spell that reached nothing still cost its mana; say so quietly
       // rather than letting the player wonder whether it fired at all.
       hud.toast(`${spell.name} — nothing in reach`, 'info', 900);
+    }
+
+    if (consecutive) {
+      magicCircle.openVolley?.();
+      launchConsecutiveVolley({ element: spell.element, elements: spell.schools,
+        power: analysis.power, damage, title: spell.name, spellId: spell.id,
+        analysis, shots, speed: spell.speed || 34, abilitySpell: spell });
     }
 
     audio.cast(spell.element, analysis.power);
@@ -2765,6 +2793,7 @@ function fireAbility(analysis) {
   // A cast is a cast: it still earns mastery for its school.
   const beforeLevel = progression.masteryOf(spell.element);
   const gain = progression.recordCast(spell.element, analysis.power);
+  if (gain.character?.points && !gain.character.levels) hud.toast(`+${gain.character.points} skill points`, 'good', 1800);
   if (gain.levels > 0) {
     hud.toast(`${info.name} mastery ${gain.level} · +${gain.points} skill point${gain.points === 1 ? '' : 's'}`, 'mastery', 2200, 'mastery');
     audio.rhyme();
@@ -2827,7 +2856,9 @@ function castBasic(spell, { quiet = false, strength = null, consecutive = false,
    * other: the echoes are the same spell thrown twice more, and a mage should not
    * get them free by saying a cheap spell's name.
    */
-  const plan = consecutive ? consecutivePlan({ power: analysis.power, manaCost }) : null;
+  const plan = consecutive && spell.kind !== 'regen' ? consecutivePlan({ power: analysis.power, manaCost }) : null;
+  const shots = plan ? consecutiveVolley() : [];
+  const mainDamage = plan ? consecutiveDamage(analysis.damage, shots.length).main : analysis.damage;
   const charge = (plan ? plan.totalCost : manaCost) + chantManaSurcharge(chantText);
 
   // The gate, as on every other path: refused over the requirement, strained
@@ -2897,7 +2928,7 @@ function castBasic(spell, { quiet = false, strength = null, consecutive = false,
     elements: spell.tiers || spell.elements || (spell.element ? [spell.element] : []),
     delivery: spell.delivery,
     power: spell.power,
-    damage: analysis.damage,
+    damage: mainDamage,
     origin,
     direction,
     homing,
@@ -2930,19 +2961,20 @@ function castBasic(spell, { quiet = false, strength = null, consecutive = false,
       title: spell.name,
       spellId: spell.id,
       analysis,
+      shots,
       speed: spell.speed,
     });
   }
 
   state.lastCastAt = state.time;
-  state.lastCastDamage = analysis.damage;
+  state.lastCastDamage = mainDamage;
   state.lastCastElement = spell.element;
   net.sendCast({
     element: spell.element,
     title: spell.name,
     kind: 'bolt',
     power: spell.power,
-    damage: analysis.damage,
+    damage: mainDamage,
     spellId: spell.id,
     origin,
     direction,
@@ -2952,6 +2984,7 @@ function castBasic(spell, { quiet = false, strength = null, consecutive = false,
   // the school you actually play, whether you got there by chanting or not.
   const beforeLevel = progression.masteryOf(spell.element);
   const gain = progression.recordCast(spell.element, spell.power);
+  if (gain.character?.points && !gain.character.levels) hud.toast(`+${gain.character.points} skill points`, 'good', 1800);
   if (gain.levels > 0) {
     hud.toast(
       `${info.name} Mastery ${gain.level} · +${gain.points} skill point${gain.points === 1 ? '' : 's'}`,
@@ -3158,6 +3191,7 @@ function armComposer() {
  * runs in the capture phase so it sees them before anything else can.
  */
 window.addEventListener('keydown', (e) => {
+  if (e.key === 'Tab' && net.getState().room && state.started && !hud.typing) { e.preventDefault(); scoreboardHeld = true; return; }
   if (skillTree.isOpen() && e.key !== 'Escape') return; // the tree owns the keyboard
 
   if (e.key === 'Shift') {
@@ -3175,13 +3209,14 @@ window.addEventListener('keydown', (e) => {
      * Now a fresh Shift press closes the chant and keeps the words, which is the
      * one gesture a player is already reaching for.
      */
+    // Key repeat is still the original physical press, not a second press.
+    // Never let it toggle the composer while Shift remains held.
+    if (ignoreShiftPress(e, state.shiftDown)) { e.preventDefault(); return; }
     if (hud.typing) {
       e.preventDefault();
-      state.shiftDown = false;
       cancelChant({ quiet: false });
       return;
     }
-    if (state.shiftDown) return; // auto-repeat
     state.shiftDown = true;
     if (state.started && !state.paused) armComposer();
     e.preventDefault();
@@ -3342,6 +3377,7 @@ function releaseShift() {
 
 // Capture phase so the composer textarea can't swallow the Shift release.
 window.addEventListener('keyup', (e) => {
+  if (e.key === 'Tab') scoreboardHeld = false;
   if (e.key !== 'Shift' && e.code !== 'ShiftLeft' && e.code !== 'ShiftRight') return;
   releaseShift();
 }, true);
@@ -3359,13 +3395,16 @@ window.addEventListener(
 // A window that loses focus never delivers the keyup, which would leave the
 // guard raised forever. Drop it whenever focus leaves.
 window.addEventListener('blur', () => {
+  scoreboardHeld = false;
   state.shieldHeld = false;
 });
 
 // Fallback: if the keyup is lost (focus changes, window blur), poll the physical
 // key state once gameplay input resumes.
 window.addEventListener('blur', () => {
-  if (state.shiftDown && !hud.typing) state.shiftDown = false;
+  if (state.shiftDown && hud.typing) endChant({ keepWords: true });
+  state.shiftDown = false;
+  state.chanting = false;
 });
 
 /**
@@ -4070,7 +4109,7 @@ function animate() {
    */
   if (state.started && !state.arenaDead) {
     const ticked = playerStatus.tick(dt);
-    if (ticked.damage > 0) {
+    if (ticked.damage > 0 && !net.getState().room) {
       /*
        * Applied as a fraction, not banked into whole points.
        *
@@ -4135,11 +4174,13 @@ function animate() {
   character.group.position.y += Math.abs(Math.sin(walkPhase)) * 0.03 * swing;
   character.updateAura(state.time);
 
+  // The sky follows the same spherical domain check as its gameplay effects.
+  world.setZoneNight(spells.zoneAt(camera.position).inside, dt);
   // World ambience
   for (const u of world.updaters) u(state.time);
 
   // Dummies
-  dummies.update(dt, camera.position, state.time);
+  dummies.update(dt, camera.position, state.time, spells.minions());
 
   /*
    * The guard. F is held, so the shield follows the physical key rather than a
@@ -4184,7 +4225,7 @@ function animate() {
   const playerZone = spells.zoneAt?.(player.position) || { damageScale: 1 };
   let shieldCanBlock = shield.blocking;
   for (const hit of dummies.drainHits()) {
-    const shieldWasBlocking = shieldCanBlock;
+    const shieldWasBlocking = shieldCanBlock && facesSource(player.position, player.yaw, hit.from);
     const shieldScale = damageMultiplier(shieldWasBlocking);
     const buffDamageScale = playerBuffs.damageTakenScale?.() ?? 1;
     const statusDamageScale = playerStatus.damageTakenScale();
@@ -4252,7 +4293,7 @@ function animate() {
    * budget is decremented as it is spent, which keeps the total exact even if a
    * frame is long or short.
    */
-  if (state.regen) {
+  if (state.regen && !net.getState().room) {
     const paid = stepRegen(state.regen, dt);
     if (paid > 0) hud.vitals.heal(paid);
     if (regenDone(state.regen)) state.regen = null;
@@ -4309,6 +4350,15 @@ function animate() {
 
   // Spells + impacts
   spells.update(dt, state.time);
+  // Damage received by dummies is distinct from the swings they land on us.
+  for (const hit of dummies.drainDamage()) {
+    if (!hit.point || !(hit.amount > 0)) continue;
+    projected.copy(hit.point).project(camera);
+    if (projected.z < 1) {
+      hud.damageNumber(hit.point, { x: (projected.x * 0.5 + 0.5) * window.innerWidth,
+        y: (-projected.y * 0.5 + 0.5) * window.innerHeight }, hit.amount, hit.element);
+    }
+  }
   /*
    * Mana Zone payouts.
    *
@@ -4425,7 +4475,7 @@ function animate() {
   // A lockout is worth showing: the bar ticks down on its own, but the reason
   // it is *not* moving is invisible unless the HUD says so.
   hud.setManaLockout?.(manaState.lockout);
-  hud.vitals.tick(dt);
+  if (!net.getState().room) hud.vitals.tick(dt);
 
   /*
    * Skip the 3D render while the skill tree fully covers the screen (see
