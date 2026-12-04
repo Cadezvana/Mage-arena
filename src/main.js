@@ -24,6 +24,7 @@ import { createMagicCircle } from './circle.js';
 import { createSpellSystem } from './spells.js';
 import { createPlayer, EYE_HEIGHT } from './player.js';
 import { createDummies } from './dummies.js';
+import { createParkour, isSoloWaitingRoom } from './parkour.js';
 import { createHud } from './hud.js';
 import { createSettings, QUALITY_PRESETS } from './settings.js';
 import { createSettingsUi } from './settings-ui.js';
@@ -35,7 +36,7 @@ import { NATURAL_STATS, NATURAL_SKILL_POINTS, normalizeNaturalBuild, naturalStat
 import './profile.css';
 import './profile-wheel.css';
 import {
-  STARTING_HP as ARENA_HP, spawnPoint,
+  STARTING_HP as ARENA_HP, spawnPoint, MAX_ARENA_PLAYERS,
   fragmentsForLevel,
 } from './net/protocol.js';
 import { createCosmeticsUi } from './cosmetics-ui.js';
@@ -461,15 +462,11 @@ function openSkillTree() {
 }
 const player = createPlayer(camera, canvas);
 /*
- * The arena has no walls and no pillars.
- *
- * The cover handle still exists — the player controller and bolt solver both
- * read their collision surface through it — but the wall and pillar tables are
- * empty and nothing ever puts stone back. Every fight is across open ground
- * now, and a bolt only ever dies on the ground, the arena's outer bounds, or a
- * body.
+ * Combat has no cover. The solo waiting-room course temporarily installs its
+ * platform colliders through this same handle and removes them before prep.
  */
 const cover = createCover(scene);
+const parkour = createParkour(scene);
 
 /**
  * Live movement rifts.
@@ -588,8 +585,8 @@ const meProxy = {
 };
 
 const spells = createSpellSystem(scene, {
-  // Hidden practice dummies must never intercept an online player's spells.
-  getTargets: () => state.arenaActive ? [] : dummies.list,
+  // Only solo waiting-room or offline practice dummies can intercept casts.
+  getTargets: () => state.arenaActive && !state.soloPractice ? [] : dummies.list,
   /*
    * The caster, for the field effects that care whether the mage is standing
    * in them — a healing pool restores you only while you are inside it.
@@ -776,6 +773,7 @@ const net = createMultiplayer({
         endArena();
       }
       if (st.room && st.status === 'fighting' && !state.arenaActive) enterArena();
+      if (state.arenaActive) syncSoloPractice(st);
       const me = st.members.find((m) => m.id === st.you);
       const round = st.round;
       if (st.room && round && me) {
@@ -789,11 +787,8 @@ const net = createMultiplayer({
           spells.clearRound();
           state.regen = null;
           hud.vitals.setVitals({ health: hud.vitals.maxHealth, mana: hud.vitals.maxMana });
-          const spawn = spawnPoint(me.slot, 8);
-          player.position.set(spawn.x, player.getHeight(spawn.x, spawn.z), spawn.z);
-          player.yaw = spawn.yaw;
-          player.pitch = -0.03;
-          player.velocity.set(0, 0, 0);
+          const spawn = spawnPoint(me.slot, MAX_ARENA_PLAYERS);
+          player.reset(new THREE.Vector3(spawn.x, 0, spawn.z), spawn.yaw);
         }
         if (round.phase === 'live' && !me.alive && !state.arenaDead) markArenaDeath();
       }
@@ -1049,6 +1044,7 @@ const state = {
   // ---- multiplayer. All false/null in single player, which is what keeps the
   // arena code inert rather than merely quiet.
   arenaActive: false,
+  soloPractice: false,
   arenaDead: false,
   // When this session arrived in the shared arena. null in single player;
   // shown as "time in the arena" on the scoreboard while a fight is live.
@@ -1413,7 +1409,7 @@ function launchConsecutiveVolley({
   }
 
   hud.toast(
-    `Consecutive · ${shots.length} echoes share the spell’s damage`,
+    `Consecutive · ${shots.length} echoes deal 40% damage each`,
     element,
     2200,
   );
@@ -2055,14 +2051,8 @@ function enterArena() {
   hud.showMenu(false);
   // The lobby panel has done its job; leaving it open hides the arena.
   arenaUi?.close();
-  /*
-   * The field is cleared.
-   *
-   * Straw dummies belong to the practice yard: left standing they absorb
-   * spells and win the aim assist's attention mid-fight. The walls are not
-   * part of this any more — there are no walls, in anyone's mode (see the
-   * cover setup at the top of this file).
-   */
+  // Start with a clear field. Membership snapshots enable local solo scenery
+  // only while this is the sole connected mage, and remove it before prep.
   setOnlineScenery(true);
   // The arena server owns HP; show its actual units rather than rescaling them
   // to the practice-yard cap, so a 20-point hit removes 20 displayed health.
@@ -2077,7 +2067,7 @@ function enterArena() {
    */
   const st = net.getState();
   const slot = st.members.find((m) => m.id === st.you)?.slot ?? 0;
-  const spawn = spawnPoint(slot, 8);
+  const spawn = spawnPoint(slot, MAX_ARENA_PLAYERS);
   /*
    * If the arena was entered from the title screen (the usual case) the start
    * screen is still up, and the fight would happen behind it. Running the real
@@ -2087,9 +2077,7 @@ function enterArena() {
    * on the default stand, so positioning first would be silently overwritten.
    */
   if (!state.started) startGame({ mode: 'arena' });
-  player.position.set(spawn.x, player.getHeight(spawn.x, spawn.z), spawn.z);
-  player.yaw = spawn.yaw;
-  player.pitch = -0.03;
+  player.reset(new THREE.Vector3(spawn.x, 0, spawn.z), spawn.yaw);
   hud.toast('The arena · hold Tab for standings', 'info', 2200);
 }
 
@@ -2097,6 +2085,8 @@ function enterArena() {
 function endArena() {
   if (!state.arenaActive) return;
   state.arenaActive = false;
+  state.soloPractice = false;
+  parkour.setEnabled(false);
   if (state.arenaDead) state.paused = false;
   arenaRoundKey = null;
   scoreboardHeld = false;
@@ -2146,17 +2136,34 @@ function returnToMenu() {
 /**
  * Put the world into, or out of, multiplayer mode.
  *
- * The only thing this switches any more is the practice yard: the dummies eat
- * spells and confuse the aim assist mid-fight, so they leave the field when a
- * session enters the arena and come back when it leaves. Walls are not part of
- * this — there are none, in any mode (see the cover setup at the top of this
- * file).
+ * Combat starts with an open field. Solo waiting-room props are managed
+ * separately by syncSoloPractice and disappear as soon as another mage joins.
  *
  * @param {boolean} on
  */
 function setOnlineScenery(on) {
   if (on) spells.clearConstructs();
   dummies.setEnabled?.(!on);
+}
+
+/** Switch local practice props only when membership changes, never on every ping. */
+function syncSoloPractice(netState) {
+  const solo = isSoloWaitingRoom(netState);
+  if (solo === state.soloPractice) return;
+  state.soloPractice = solo;
+  parkour.setEnabled(solo);
+  dummies.setEnabled(solo);
+  if (solo) {
+    // Leaving a live round can leave its last spectator eliminated and paused.
+    // Solo practice must be playable immediately, without awarding a round win.
+    arenaRoundKey = `solo:${performance.now()}`;
+    if (state.arenaDead) state.paused = false;
+    state.arenaDead = false;
+    playerStatus.clear(); playerBuffs.clear(); spells.clearRound();
+    state.regen = null;
+    hud.vitals.setVitals({ health: ARENA_HP, mana: hud.vitals.maxMana });
+    hud.toast('Solo practice: targets around the arena · green gate starts parkour', 'info', 4500);
+  }
 }
 
 /** Elimination lasts until the server starts the next round. */
@@ -2188,7 +2195,7 @@ function updateArenaHud() {
   banner.hidden = !round || round.phase === 'live';
   if (round?.phase === 'prep') banner.textContent = `ROUND ${round.number} · PREPARE ${remaining}`;
   else if (round?.phase === 'finished') banner.textContent = round.winner ? `${round.winner.name} · MAGUS PERFECTUS` : 'ROUND OVER · NO WINNER';
-  else banner.textContent = 'WAITING FOR ANOTHER MAGE';
+  else banner.textContent = state.soloPractice ? 'SOLO PRACTICE · GREEN GATE STARTS PARKOUR' : 'WAITING FOR ANOTHER MAGE';
   if (!board.hidden) {
     const body = document.getElementById('arena-leaderboard-body');
     const signature = JSON.stringify([round?.phase, st.members.map(({ id, name, kills, wins, alive, roundStats }) => [id, name, kills, wins, alive, roundStats])]);
@@ -3669,7 +3676,7 @@ function startGame({ mode = 'arena' } = {}) {
    * The multiplayer path turns the yard off again the moment a session enters
    * the arena, in `enterArena`.
    */
-  setOnlineScenery(false);
+  if (!state.arenaActive) { parkour.setEnabled(false); setOnlineScenery(false); }
 
   if (mode === 'training') {
     // Stand among the dummies, facing the middle, so the first cast has a target.
@@ -3949,7 +3956,7 @@ function renderLesson() {
     ['3 / 6 · Cast', 'Aim at a dummy. Click the world to regain mouse look if needed, then click to cast Fireball.'],
     ['4 / 6 · Guard', 'Hold F to raise your shield, then release it. Guard halves damage from the front; attacks from behind bypass it. Holding and blocking use mana.'],
     ['5 / 6 · Keywords', 'Hold Shift and type burning fireball. Release Shift, then click to cast. Burning is a power word that boosts a named spell. Repeating a power word gives diminishing returns; element words such as fire shape chants.'],
-    ['6 / 6 · Consecutive', 'Hold Shift and type consecutive fireball. Release Shift, then click to cast. The initial shot and seven echoes share one damage budget over 3.5 seconds. The volley costs twice the spell mana, plus any long-line surcharge.'],
+    ['6 / 6 · Consecutive', 'Hold Shift and type consecutive fireball. Release Shift, then click to cast. The main shot deals full damage; each of seven echoes deals 40% over 3.5 seconds. The volley costs twice the spell mana, plus any long-line surcharge.'],
   ];
   const current = steps[lesson.step];
   lessonPanel.hidden = !current;
@@ -4300,8 +4307,7 @@ function animate() {
 
   // Body follows the player. In first person the camera sits *inside* the head,
   // so rendering the model would fill the screen with the inside of a hood.
-  // The body exists to cast a shadow (and to own the wand arm in third person),
-  // so it is drawn to the shadow map only and skipped in the colour pass.
+  // The head is hidden in first person; the body remains visible below the camera.
   const speedNow = Math.hypot(player.velocity.x, player.velocity.z);
   // Sit the body under and slightly behind the camera. In first person you
   // should see your own chest and robe when you look down, never your face.
@@ -4329,7 +4335,7 @@ function animate() {
   for (const u of world.updaters) u(state.time);
 
   // Dummies
-  dummies.update(dt, camera.position, state.time, spells.minions());
+  dummies.update(dt, camera.position, state.time, spells.minions(), { canAttack: !state.soloPractice });
 
   /*
    * The guard. F is held, so the shield follows the physical key rather than a

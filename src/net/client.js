@@ -17,6 +17,7 @@
 import * as THREE from 'three';
 import { buildCharacter, REMOTE_BODY_SCALE } from '../character.js';
 import { groundHeight } from '../world.js';
+import { EYE_HEIGHT } from '../player.js';
 import {
   MSG, PROTOCOL_VERSION, STATE_HZ, STARTING_HP, sanitizeName,
 } from './protocol.js';
@@ -25,6 +26,12 @@ const STATE_INTERVAL = 1 / STATE_HZ;
 
 /** How far into the past a remote mage is drawn, to hide network jitter. */
 const INTERP_DELAY = 0.09;
+
+/** Pose y is eye height; render and hit-test the remote body at its feet. */
+export function remoteFeetY(x, y, z) {
+  const ground = Math.max(0, groundHeight(x, z));
+  return Number.isFinite(y) ? Math.max(ground, y - EYE_HEIGHT) : ground;
+}
 
 /**
  * A remote player's body.
@@ -538,7 +545,7 @@ export function createMultiplayer({
         g.position.set(0, -50, 0);
         continue;
       }
-      g.position.set(sample.x, groundHeight(sample.x, sample.z), sample.z);
+      g.position.set(sample.x, remoteFeetY(sample.x, sample.y, sample.z), sample.z);
       g.rotation.y = sample.yaw;
 
       const dead = !r.alive || sample.anim === 'dead';

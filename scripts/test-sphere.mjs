@@ -239,15 +239,18 @@ test('the word costs double the mana of the spell itself', () => {
   assert.equal(broken.totalCost, 0);
 });
 
-test('consecutive divides one normal damage budget across the whole volley', () => {
+test('consecutive keeps full main damage and gives every echo 40%, rounded', () => {
   for (const total of [0, 1, 2, 7, 23, 100, 301]) {
     const shots = consecutiveVolley({ random: () => 0 });
     const parts = consecutiveDamage(total, shots.length);
-    assert.equal(parts.main + parts.echoes.reduce((a, b) => a + b, 0), total);
+    assert.equal(parts.main, total);
     assert.equal(parts.echoes.length, shots.length);
-    assert.ok(parts.echoes.every((hit) => hit >= 0));
+    assert.ok(parts.echoes.every((hit) => hit === Math.round(total * 0.4)));
   }
+  assert.deepEqual(consecutiveDamage(100, 7), { main: 100, echoes: Array(7).fill(40) });
   assert.deepEqual(consecutiveDamage(23, 0), { main: 23, echoes: [] });
+  assert.deepEqual(consecutiveDamage(-10, 2), { main: 0, echoes: [0, 0] });
+  assert.deepEqual(consecutiveDamage(NaN, 2), { main: 0, echoes: [0, 0] });
 });
 
 test('the stream fires one bolt after another, alternating sigils', () => {

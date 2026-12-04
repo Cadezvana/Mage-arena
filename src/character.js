@@ -7,6 +7,7 @@
  * hips so the walk cycle can swing it without the feet sliding.
  */
 import * as THREE from 'three';
+import { createWandModel } from './wand-model.js';
 
 const ROBE = 0x2f4a63;
 const ROBE_DARK = 0x22374a;
@@ -215,7 +216,17 @@ export function buildCharacter() {
     new THREE.Vector2(0.185, 1.32), // the trapezius, sloping into the neck
     new THREE.Vector2(0.0, 1.34), // closed at the neck
   ];
-  const torso = new THREE.Mesh(new THREE.LatheGeometry(trunkProfile, 20), robeMat);
+  const robeGeometry = new THREE.LatheGeometry(trunkProfile, 48);
+  const clothVertices = robeGeometry.attributes.position;
+  for (let i = 0; i < clothVertices.count; i++) {
+    const x = clothVertices.getX(i), y = clothVertices.getY(i), z = clothVertices.getZ(i);
+    const angle = Math.atan2(z, x);
+    const fold = 1 + Math.sin(angle * 10 + 0.3) * 0.045 * Math.max(0, 1 - y / 0.9);
+    clothVertices.setX(i, x * fold); clothVertices.setZ(i, z * fold);
+  }
+  robeGeometry.computeVertexNormals();
+  const torso = new THREE.Mesh(robeGeometry, robeMat);
+  torso.name = 'robe-folded-body';
   torso.scale.set(1, 1, 0.86);
   torso.castShadow = true;
   root.add(torso);
@@ -254,6 +265,28 @@ export function buildCharacter() {
     });
     const seam = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 24, 0.0035, 5), trimMat);
     root.add(seam);
+  }
+
+  // Two overlapping hanging front panels read as layered fabric, not a cone.
+  // Follow the body contour so the hems stay attached for every robe palette.
+  for (const side of [-1, 1]) {
+    const vertices = [], indices = [];
+    const rows = [[.1, .33, .16], [.25, .307, .145], [.45, .289, .13],
+      [.65, .268, .11], [.84, .228, .075]];
+    rows.forEach(([y, radius, width], row) => {
+      for (const edge of [0, 1]) {
+        const x = side * (edge ? width : .015);
+        const z = Math.sqrt(Math.max(0, radius * radius - x * x)) * .86 + .018;
+        vertices.push(x, y, z);
+      }
+      if (row) { const a = (row - 1) * 2, b = row * 2; indices.push(a, a + 1, b, a + 1, b + 1, b); }
+    });
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+    geometry.setIndex(indices); geometry.computeVertexNormals();
+    const panel = new THREE.Mesh(geometry, chestMat);
+    panel.name = side < 0 ? 'robe-left-panel' : 'robe-right-panel';
+    root.add(panel);
   }
 
   // Belt, cinched at the narrowest point.
@@ -640,7 +673,7 @@ export function buildCharacter() {
 
     /** A cone point, which is what makes most of these read as wizard hats. */
     const point = (r, hgt, x = 0, y = 0, z = 0, tilt = 0, spin = 0) => {
-      const c = new THREE.Mesh(new THREE.ConeGeometry(r, hgt, 12), cloth);
+      const c = new THREE.Mesh(new THREE.ConeGeometry(r, hgt, 16, 12), cloth);
       c.position.set(x, y, z);
       c.rotation.set(tilt, spin, 0);
       hatGroup.add(c);
@@ -649,6 +682,13 @@ export function buildCharacter() {
     const brimRing = (r, y, tube = 0.018) => {
       const b = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.016, 22), cloth);
       b.position.y = y;
+      const pos = b.geometry.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i), z = pos.getZ(i);
+        const edge = Math.hypot(x, z) / r;
+        pos.setY(i, pos.getY(i) + edge * edge * (0.012 * Math.sin(Math.atan2(z, x) * 2) + 0.007 * Math.cos(Math.atan2(z, x) * 3)));
+      }
+      b.geometry.computeVertexNormals();
       hatGroup.add(b);
       return b;
     };
@@ -713,7 +753,7 @@ export function buildCharacter() {
       // The plain tall cone, slightly too big for the head.
       case 'conical': {
         brimRing(0.235, 0.055, 0.015);
-        const c = new THREE.Mesh(new THREE.ConeGeometry(0.175, 0.44, 16), cloth);
+        const c = new THREE.Mesh(new THREE.ConeGeometry(0.175, 0.44, 16, 12), cloth);
         c.position.y = 0.27;
         hatGroup.add(c);
         bandAt(0.168, 0.08, 0.026);
@@ -755,7 +795,7 @@ export function buildCharacter() {
         const stone = new THREE.Mesh(new THREE.OctahedronGeometry(0.03, 0), glowMat);
         stone.position.set(0, 0.068, 0.152);
         hatGroup.add(stone);
-        const spire = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.2, 12), cloth);
+        const spire = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.2, 12, 12), cloth);
         spire.position.y = 0.17;
         hatGroup.add(spire);
         break;
@@ -772,7 +812,7 @@ export function buildCharacter() {
         hatGroup.add(cowl);
         point(0.07, 0.24, 0, 0.21, -0.02, -0.3);
         for (const side of [-1, 1]) {
-          const horn = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.27, 8), cloth);
+          const horn = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.27, 8, 12), cloth);
           horn.position.set(side * 0.13, 0.17, -0.01);
           horn.rotation.set(-0.22, 0, side * -0.62);
           hatGroup.add(horn);
@@ -783,7 +823,7 @@ export function buildCharacter() {
       // Deep blue point scattered with frozen light.
       case 'starfall': {
         brimRing(0.25, 0.055);
-        const c = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.4, 14), cloth);
+        const c = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.4, 14, 12), cloth);
         c.position.y = 0.25;
         hatGroup.add(c);
         bandAt(0.163, 0.075, 0.026);
@@ -800,7 +840,7 @@ export function buildCharacter() {
       // Sea-green cloth that stays wet.
       case 'tidecap': {
         brimRing(0.27, 0.06, 0.02);
-        const c = new THREE.Mesh(new THREE.ConeGeometry(0.165, 0.36, 16), cloth);
+        const c = new THREE.Mesh(new THREE.ConeGeometry(0.165, 0.36, 16, 12), cloth);
         c.position.y = 0.23;
         c.rotation.z = 0.06;
         hatGroup.add(c);
@@ -815,7 +855,7 @@ export function buildCharacter() {
       // Charred at the peak, warm all the way down.
       case 'embertip': {
         brimRing(0.245, 0.055);
-        const c = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.34, 14), cloth);
+        const c = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.34, 14, 12), cloth);
         c.position.y = 0.22;
         hatGroup.add(c);
         bandAt(0.155, 0.08, 0.03);
@@ -844,7 +884,7 @@ export function buildCharacter() {
       // The tall, wide-brimmed hat of a mage who expects to be listened to.
       case 'grand': {
         brimRing(0.36, 0.06, 0.022);
-        const c = new THREE.Mesh(new THREE.ConeGeometry(0.19, 0.6, 16), cloth);
+        const c = new THREE.Mesh(new THREE.ConeGeometry(0.19, 0.6, 16, 12), cloth);
         c.position.y = 0.37;
         hatGroup.add(c);
         bandAt(0.185, 0.075, 0.05);
@@ -857,7 +897,7 @@ export function buildCharacter() {
       // Woven from something that is still technically alive.
       case 'thorn': {
         brimRing(0.26, 0.055, 0.016);
-        const c = new THREE.Mesh(new THREE.ConeGeometry(0.155, 0.32, 12), cloth);
+        const c = new THREE.Mesh(new THREE.ConeGeometry(0.155, 0.32, 12, 12), cloth);
         c.position.y = 0.21;
         hatGroup.add(c);
         for (let i = 0; i < 9; i++) {
@@ -873,7 +913,7 @@ export function buildCharacter() {
       // A point carrying its own miniature weather.
       case 'stormhelm': {
         brimRing(0.255, 0.055);
-        const c = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.42, 14), cloth);
+        const c = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.42, 14, 12), cloth);
         c.position.y = 0.27;
         hatGroup.add(c);
         bandAt(0.163, 0.075, 0.026);
@@ -889,7 +929,7 @@ export function buildCharacter() {
       // A tall point ringed with stars that stopped falling.
       case 'stellar': {
         brimRing(0.235, 0.055, 0.014);
-        const c = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.38, 14), cloth);
+        const c = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.38, 14, 12), cloth);
         c.position.y = 0.25;
         hatGroup.add(c);
         const ring = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.008, 6, 24), metal);
@@ -909,7 +949,7 @@ export function buildCharacter() {
       // A spire of black glass that does not reflect the room it stands in.
       case 'voidspire': {
         brimRing(0.29, 0.05, 0.02);
-        const c = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.52, 8), cloth);
+        const c = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.52, 8, 12), cloth);
         c.position.y = 0.31;
         hatGroup.add(c);
         bandAt(0.168, 0.075, 0.04);
@@ -923,7 +963,7 @@ export function buildCharacter() {
       // Mythic: a halo of first light over a tall pale point.
       case 'halospire': {
         brimRing(0.26, 0.055, 0.018);
-        const c = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.46, 16), cloth);
+        const c = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.46, 16, 12), cloth);
         c.position.y = 0.29;
         hatGroup.add(c);
         bandAt(0.158, 0.075, 0.035);
@@ -967,9 +1007,44 @@ export function buildCharacter() {
 
       default: {
         // An unknown id from an old save: fall back to the plainest works.
-        const c = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.4, 14), cloth);
+        const c = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.4, 14, 12), cloth);
         c.position.y = 0.24;
         hatGroup.add(c);
+      }
+    }
+    // Bend cloth points continuously from a fixed base to a soft, crooked tip.
+    // Star embroidery is attached to the surface and shares the hat accent.
+    const decorated = new Set(['brim', 'conical', 'starfall', 'grand', 'stellar', 'stormhelm', 'halospire']);
+    for (const cone of [...hatGroup.children]) {
+      if (!cone.isMesh || cone.material !== cloth || cone.geometry.type !== 'ConeGeometry') continue;
+      const { radius, height } = cone.geometry.parameters;
+      if (height < .26) continue;
+      const bend = kind === 'grand' ? .13 : kind === 'starfall' ? -.10 : .07;
+      const pos = cone.geometry.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const t = Math.max(0, Math.min(1, (pos.getY(i) + height / 2) / height));
+        pos.setX(i, pos.getX(i) + bend * t * t);
+        pos.setZ(i, pos.getZ(i) - .035 * t * t);
+      }
+      cone.geometry.computeVertexNormals();
+      cone.name = 'hat-curved-point';
+      if (!decorated.has(kind)) continue;
+      const starShape = new THREE.Shape();
+      for (let j = 0; j < 10; j++) {
+        const a = Math.PI / 2 + j * Math.PI / 5, r = j % 2 ? .008 : .018;
+        if (!j) starShape.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+        else starShape.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      }
+      starShape.closePath();
+      for (let i = 0; i < 9; i++) {
+        const t = .17 + (i % 3) * .18;
+        const angle = (Math.floor(i / 3) / 3) * Math.PI * 2 + (i % 3) * .45;
+        const r = radius * (1 - t) + .004;
+        const star = new THREE.Mesh(new THREE.ShapeGeometry(starShape), metal);
+        star.position.set(Math.sin(angle) * r + bend * t * t, -height / 2 + t * height,
+          Math.cos(angle) * r - .035 * t * t);
+        star.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(Math.sin(angle), radius / height, Math.cos(angle)).normalize());
+        star.name = 'hat-star-embroidery'; cone.add(star);
       }
     }
   }
@@ -1075,7 +1150,7 @@ export function buildCharacter() {
      * the wand hand and it is forever a little in front of the body.
      */
     const forearmAngle = side > 0 ? 0.045 : -0.015;
-    const forearm = new THREE.Mesh(new THREE.CapsuleGeometry(0.058, 0.175, 5, 12), sleeveMat);
+    const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.067, 0.103, 0.27, 16, 4, true), sleeveMat);
     forearm.position.set(
       side * (Math.sin(Z_ANGLE) * 0.345 + Math.sin(forearmAngle) * 0.1),
       -0.468,
@@ -1084,6 +1159,7 @@ export function buildCharacter() {
     forearm.rotation.z = side * forearmAngle;
     // A small forward cant, so the hand sits where a hand actually sits.
     forearm.rotation.x = -0.2;
+    forearm.name = 'robe-bell-sleeve';
     forearm.castShadow = true;
     arm.add(forearm);
 
@@ -1092,7 +1168,7 @@ export function buildCharacter() {
      * second colour without looking striped, and they put a bright line at the
      * wrist that reads at arena distance.
      */
-    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.062, 0.072, 12), cuffMat);
+    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.101, 0.106, 0.055, 16, 1, true), cuffMat);
     cuff.position.set(
       side * (Math.sin(Z_ANGLE) * 0.345 + Math.sin(forearmAngle) * 0.14),
       -0.583,
@@ -1103,7 +1179,7 @@ export function buildCharacter() {
     arm.add(cuff);
 
     const cuffTrim = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.071, 0.069, 0.014, 12, 1, true),
+      new THREE.CylinderGeometry(0.108, 0.108, 0.014, 16, 1, true),
       trimMetalMat,
     );
     cuffTrim.position.copy(cuff.position);
@@ -1165,10 +1241,19 @@ export function buildCharacter() {
     arms[side === -1 ? 'left' : 'right'] = { group: arm, upper, forearm, hand: handGroup, palm };
   }
 
+  // The same focus model used in first person is held by the wardrobe figure.
+  let heldFocus = createWandModel();
+  const focusHand = arms.right.hand;
+  heldFocus.group.name = 'character-held-focus';
+  heldFocus.group.position.set(.005, -.02, .025);
+  heldFocus.group.rotation.set(.25, 0, -.3);
+  heldFocus.group.scale.setScalar(1.2);
+  focusHand.add(heldFocus.group);
+
   // ---------------------------------------------------------------- aura
   /*
    * Each aura surrounds the whole body with softly animated light and motes,
-   * while its individual rings and ornaments retain its identity. The empty
+   * with different colors and motion for each style, rather than rigid rings. The empty
    * option builds nothing; geometry is cosmetic and never affects combat.
    */
   const auraGroup = new THREE.Group();
@@ -1191,19 +1276,6 @@ export function buildCharacter() {
     auraAtmosphere = null;
   }
 
-  function auraMaterial(hex, opacity = 0.5) {
-    const m = new THREE.MeshBasicMaterial({
-      color: hex,
-      transparent: true,
-      opacity,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    auraMats.push(m);
-    return m;
-  }
-
   /** Two soft translucent volumes and a single batched cloud of drifting lights. */
   function buildAuraAtmosphere(kind, color, accent) {
     const motion = {
@@ -1222,13 +1294,17 @@ export function buildCharacter() {
         transparent: true, depthWrite: false, side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
         vertexShader: `
+          uniform float uTime;
           varying vec3 vLocal;
           varying vec3 vNormalView;
           varying vec3 vView;
           void main() {
             vLocal = position;
             vNormalView = normalize(normalMatrix * normal);
-            vec4 viewPos = modelViewMatrix * vec4(position, 1.0);
+            float wave = sin(position.y * 7.0 + position.z * 5.0 + uTime * 1.3)
+              * cos(position.x * 9.0 - position.y * 4.0 - uTime * 0.8);
+            vec3 displaced = position + normal * wave * 0.10;
+            vec4 viewPos = modelViewMatrix * vec4(displaced, 1.0);
             vView = -viewPos.xyz;
             gl_Position = projectionMatrix * viewPos;
           }
@@ -1242,12 +1318,14 @@ export function buildCharacter() {
           varying vec3 vNormalView;
           varying vec3 vView;
           void main() {
-            float rim = pow(1.0 - abs(dot(normalize(vNormalView), normalize(vView))), 1.6);
-            float flow = 0.5 + 0.5 * sin(vLocal.y * 8.0 + vLocal.x * 4.0 - uTime * 1.4);
-            float wisps = 0.72 + 0.28 * sin(vLocal.z * 7.0 - vLocal.y * 5.0 + uTime * 0.8);
-            float fade = smoothstep(-1.02, -0.65, vLocal.y) * (1.0 - smoothstep(0.55, 1.02, vLocal.y));
-            vec3 tint = mix(uColor, uAccent, 0.12 + flow * 0.30);
-            gl_FragColor = vec4(tint * (1.0 + rim * 0.35), uStrength * (0.24 + rim * 0.76) * wisps * fade);
+            // Layered drifting filaments fade in and out instead of outlining a sphere.
+            float flow = sin(vLocal.y * 11.0 + vLocal.x * 6.0 - uTime * 1.7);
+            float crossflow = sin(vLocal.z * 12.0 - vLocal.y * 8.0 + uTime * 1.1);
+            float detail = sin(vLocal.x * 18.0 + vLocal.z * 11.0 + uTime * 2.1);
+            float wisps = smoothstep(0.1, 0.9, 0.5 + flow * 0.24 + crossflow * 0.21 + detail * 0.12);
+            float fade = smoothstep(-1.0, -0.55, vLocal.y) * (1.0 - smoothstep(0.5, 1.0, vLocal.y));
+            vec3 tint = mix(uColor, uAccent, 0.3 + 0.2 * flow);
+            gl_FragColor = vec4(tint, uStrength * wisps * fade * 0.55);
             #include <tonemapping_fragment>
             #include <colorspace_fragment>
           }
@@ -1299,124 +1377,7 @@ export function buildCharacter() {
   function buildAura(kind, color, accent) {
     clearAura();
     if (!kind || kind === 'none') return;
-    const hot = auraMaterial(accent, 0.55);
-    const cool = auraMaterial(color, 0.4);
-    hot.userData.auraRole = 'accent';
-    cool.userData.auraRole = 'color';
     buildAuraAtmosphere(kind, color, accent);
-
-    switch (kind) {
-      case 'emberdrift': {
-        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.012, 6, 40), cool);
-        ring.position.y = 1.05;
-        ring.rotation.x = Math.PI / 2;
-        auraGroup.add(ring);
-        for (let i = 0; i < 10; i++) {
-          const a = (i / 10) * Math.PI * 2;
-          const mote = new THREE.Mesh(new THREE.SphereGeometry(0.022, 6, 5), hot);
-          mote.position.set(Math.cos(a) * 0.5, 1.0 + Math.sin(i * 2.1) * 0.12, Math.sin(a) * 0.5);
-          auraGroup.add(mote);
-        }
-        break;
-      }
-
-      case 'mothlight': {
-        for (let r = 0; r < 2; r++) {
-          const ring = new THREE.Mesh(new THREE.TorusGeometry(0.36 + r * 0.16, 0.008, 6, 32), r ? cool : hot);
-          ring.position.y = 1.2 - r * 0.3;
-          ring.rotation.x = Math.PI / 2 + (r ? 0.2 : -0.2);
-          auraGroup.add(ring);
-        }
-        break;
-      }
-
-      case 'tidehalo': {
-        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.022, 8, 44), cool);
-        ring.position.y = 0.9;
-        ring.rotation.x = Math.PI / 2;
-        auraGroup.add(ring);
-        const inner = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.01, 6, 36), hot);
-        inner.position.y = 0.9;
-        inner.rotation.x = Math.PI / 2;
-        auraGroup.add(inner);
-        break;
-      }
-
-      case 'verdancle': {
-        for (let i = 0; i < 8; i++) {
-          const a = (i / 8) * Math.PI * 2;
-          const mote = new THREE.Mesh(new THREE.OctahedronGeometry(0.03, 0), i % 2 ? hot : cool);
-          mote.position.set(Math.cos(a) * 0.42, 0.45 + i * 0.14, Math.sin(a) * 0.42);
-          auraGroup.add(mote);
-        }
-        break;
-      }
-
-      case 'stormring': {
-        for (let i = 0; i < 3; i++) {
-          const ring = new THREE.Mesh(new THREE.TorusGeometry(0.4 + i * 0.05, 0.006, 5, 36), hot);
-          ring.position.y = 1.3 - i * 0.42;
-          ring.rotation.set(Math.PI / 2, 0, i * 0.6);
-          auraGroup.add(ring);
-        }
-        break;
-      }
-
-      case 'solar': {
-        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.44, 0.018, 8, 40), hot);
-        ring.position.y = 1.35;
-        ring.rotation.x = Math.PI / 2;
-        auraGroup.add(ring);
-        for (let i = 0; i < 12; i++) {
-          const a = (i / 12) * Math.PI * 2;
-          const ray = new THREE.Mesh(new THREE.ConeGeometry(0.014, 0.14, 4), hot);
-          ray.position.set(Math.cos(a) * 0.44, 1.35, Math.sin(a) * 0.44);
-          ray.rotation.set(Math.sin(a) * 2.1, 0, -Math.cos(a) * 2.1);
-          auraGroup.add(ray);
-        }
-        break;
-      }
-
-      case 'voidwake': {
-        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.52, 0.03, 8, 44), cool);
-        ring.position.y = 0.75;
-        ring.rotation.x = Math.PI / 2;
-        auraGroup.add(ring);
-        const veil = auraMaterial(accent, 0.10);
-        veil.userData.auraRole = 'accent';
-        const shell = new THREE.Mesh(new THREE.SphereGeometry(0.68, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.5), veil);
-        shell.position.y = 0.85;
-        auraGroup.add(shell);
-        break;
-      }
-
-      case 'aetherloop': {
-        for (let i = 0; i < 2; i++) {
-          const ring = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.014, 6, 40), i ? hot : cool);
-          ring.position.y = 1.1;
-          ring.rotation.set(Math.PI / 2 + (i ? 0.5 : -0.5), i ? 0.6 : -0.6, 0);
-          auraGroup.add(ring);
-        }
-        break;
-      }
-
-      case 'sunhaze': {
-        for (let i = 0; i < 3; i++) {
-          const ring = new THREE.Mesh(new THREE.TorusGeometry(0.39 + i * 0.13, 0.02, 6, 40), i === 1 ? hot : cool);
-          ring.position.y = 0.7 + i * 0.34;
-          ring.rotation.x = Math.PI / 2;
-          auraGroup.add(ring);
-        }
-        break;
-      }
-
-      default: {
-        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.012, 6, 36), cool);
-        ring.position.y = 1.0;
-        ring.rotation.x = Math.PI / 2;
-        auraGroup.add(ring);
-      }
-    }
     updateAura(0);
   }
 
@@ -1429,25 +1390,17 @@ export function buildCharacter() {
       for (const mesh of shells) mesh.material.uniforms.uTime.value = t * (0.6 + motion);
       for (let i = 0; i < seeds.length; i++) {
         const seed = seeds[i];
-        const angle = seed.angle + t * motion * seed.speed;
+        const angle = seed.angle + Math.sin(t * motion * .7 + seed.phase * 9) * 1.2;
         const rise = (seed.phase + t * motion * 0.22 * seed.speed) % 1;
-        const radius = seed.radius + Math.sin(t * 0.8 + seed.angle) * 0.035;
-        positions[i * 3] = Math.cos(angle) * radius;
+        const radius = seed.radius + Math.sin(t * motion * 2 + seed.angle) * 0.12
+          + Math.sin(t * motion * 1.3 + seed.phase * 8) * 0.08;
+        positions[i * 3] = Math.cos(angle) * radius + Math.sin(t * motion + seed.phase * 12) * .09;
         positions[i * 3 + 1] = 0.12 + rise * 1.8;
-        positions[i * 3 + 2] = Math.sin(angle) * radius;
+        positions[i * 3 + 2] = Math.sin(angle) * radius + Math.cos(t * motion * .8 + seed.angle) * .09;
       }
       particles.geometry.attributes.position.needsUpdate = true;
     }
-    for (let i = 0; i < auraGroup.children.length; i++) {
-      const c = auraGroup.children[i];
-      if (c.userData.auraAtmosphere) continue;
-      const bob = Math.sin(t * 1.1 + i * 0.9);
-      if (c.geometry?.type === 'TorusGeometry') {
-        c.userData.baseY ??= c.position.y;
-        c.position.y = c.userData.baseY + bob * 0.012;
-      }
-      c.scale.setScalar(1 + bob * 0.012);
-    }
+
   }
 
   let currentAura = null;
@@ -1478,9 +1431,12 @@ export function buildCharacter() {
      */
     applyLook(look) {
       if (!look) return;
-      if (typeof look.robe === 'number') robeMat.color.setHex(look.robe);
+      if (typeof look.robe === 'number') { robeMat.color.setHex(look.robe); sleeveMat.color.setHex(look.robe); mantle.material.color.setHex(look.robe); }
       if (typeof look.robeDark === 'number') {
         robeDarkMat.color.setHex(look.robeDark);
+        cuffMat.color.setHex(look.robeDark);
+        mantleTrim.material.color.setHex(look.robeDark);
+        collar.material.color.setHex(look.robeDark);
         // The overskirt sits a touch darker than the robe so the layering reads
         // even on a dark outfit, where a straight tone match would vanish.
         // The trunk's darker layer: the slit and the chest panel pick this up so
@@ -1489,7 +1445,20 @@ export function buildCharacter() {
         slitMat.color.copy(blend);
         chestMat.color.setHex(look.robeDark);
       }
-      if (typeof look.trim === 'number') trimMat.color.setHex(look.trim);
+      if (typeof look.trim === 'number') {
+        trimMat.color.setHex(look.trim); trimMetalMat.color.setHex(look.trim);
+        hemTrim.material.color.setHex(look.trim); overHem.material.color.setHex(look.trim);
+      }
+      const focusShape = look.wandShape || 'classic';
+      if (focusShape !== heldFocus.shape) {
+        focusHand.remove(heldFocus.group); heldFocus.dispose();
+        heldFocus = createWandModel(focusShape, look);
+        heldFocus.group.name = 'character-held-focus';
+        heldFocus.group.position.set(.005, -.02, .025);
+        heldFocus.group.rotation.set(.25, 0, -.3);
+        heldFocus.group.scale.setScalar(1.2);
+        focusHand.add(heldFocus.group);
+      } else heldFocus.recolor(look);
 
       /*
        * The hat is a shape as well as a colour. Rebuilding only when the shape

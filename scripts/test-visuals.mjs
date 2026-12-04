@@ -47,6 +47,53 @@ for (const aura of COSMETICS.aura) {
   character.applyLook({ ...resolveLook({}), ...aura });
   character.group.traverse((o) => o.children.forEach((c) => assert.equal(c.parent, o)));
 }
+// Robe panels and bell sleeves follow every selected palette, not only the torso.
+const robeCharacter = buildCharacter();
+for (const robe of COSMETICS.robe) {
+  const look = resolveLook({ robe: robe.id });
+  robeCharacter.applyLook(look);
+  assert.equal(robeCharacter.group.getObjectByName('robe-folded-body').material.color.getHex(), look.robe);
+  assert.equal(robeCharacter.group.getObjectByName('robe-bell-sleeve').material.color.getHex(), look.robe);
+  assert.equal(robeCharacter.group.getObjectByName('robe-left-panel').material.color.getHex(), look.robeDark);
+  assert.ok(robeCharacter.group.getObjectByName('robe-right-panel'));
+}
+for (const id of ['conical', 'starfall', 'grand', 'stellar']) {
+  robeCharacter.applyLook(resolveLook({ hat: id }));
+  const point = robeCharacter.group.getObjectByName('hat-curved-point');
+  assert.ok(point && point.geometry.parameters.heightSegments > 1, `${id} has a curved, segmented point`);
+  assert.ok(point.getObjectByName('hat-star-embroidery'), `${id} has actual star embroidery`);
+}
+
+// Every wand item has a real silhouette in both the held preview and first person.
+const { WAND_SHAPES } = await import('../src/wand-model.js');
+const { createWand } = await import('../src/wand.js');
+const firstPersonWand = createWand(new THREE.PerspectiveCamera());
+const shapes = new Set();
+for (const item of COSMETICS.wand) {
+  const look = resolveLook({ wand: item.id });
+  assert.ok(WAND_SHAPES.includes(look.wandShape), item.id);
+  shapes.add(look.wandShape);
+  robeCharacter.applyLook(look);
+  firstPersonWand.applyLook(look);
+  const preview = robeCharacter.group.getObjectByName('character-held-focus');
+  const firstPerson = firstPersonWand.group.getObjectByName('wand-model');
+  assert.equal(preview.userData.shape, look.wandShape);
+  assert.equal(firstPerson.userData.shape, look.wandShape);
+  assert.equal(firstPerson.getObjectByName('wand-shaft').material.color.getHex(), look.wood);
+  firstPersonWand.update(.02);
+}
+assert.ok(COSMETICS.wand.length >= 30);
+assert.ok(shapes.size >= 12, 'wand silhouettes include staffs, crooks and other shapes');
+firstPersonWand.applyLook(resolveLook({ wand: 'wayfarer_staff' }));
+const staffTip = firstPersonWand.group.getObjectByName('wand-model').userData.tip.y;
+firstPersonWand.applyLook(resolveLook({ wand: 'twilight_switch' }));
+assert.ok(staffTip > firstPersonWand.group.getObjectByName('wand-model').userData.tip.y * 2);
+const oldFocus = robeCharacter.group.getObjectByName('character-held-focus');
+let focusDisposed = 0;
+oldFocus.getObjectByName('wand-shaft').geometry.addEventListener('dispose', () => focusDisposed++);
+robeCharacter.applyLook(resolveLook({ wand: 'wayfarer_staff' }));
+assert.equal(focusDisposed, 1, 're-equipping releases the old focus geometry');
+
 // Every authored hat must fit outside the skull, including the steep crown.
 // Rays originate on the upper scalp and travel outward; missing cloth means the
 // head can break through the cosmetic at that point.
@@ -90,6 +137,9 @@ for (const item of COSMETICS.aura) {
   const outer = auraGroup.getObjectByName('aura-glow-outer');
   const motes = auraGroup.getObjectByName('aura-glow-motes');
   assert.ok(inner?.isMesh && outer?.isMesh && motes?.isPoints, `${item.name} has a surrounding glow and motes`);
+  assert.ok(auraGroup.children.every(part => part.geometry?.type !== 'TorusGeometry'), `${item.name} has no rigid halo rings`);
+  assert.match(inner.material.vertexShader, /displaced/);
+  assert.match(inner.material.fragmentShader, /wisps/);
   assert.ok(outer.scale.x > .7 && outer.scale.y > 1 && outer.scale.z > .7, `${item.name} surrounds the body on all sides`);
   assert.equal(inner.material.depthWrite, false);
   assert.equal(motes.geometry.attributes.position.count, 56);
@@ -247,7 +297,9 @@ for (const delivery of ['beam', 'spear', 'zone', 'bolt']) {
       origin: new THREE.Vector3(0, 1.2, 0), direction: new THREE.Vector3(0, 0, 1), range: 20, radius: 4 });
   }
   system.update(4, 4);
-  assert.equal(1000 - victim.hp, 37, `${delivery} consecutive is one budget, including nested hits`);
+  assert.equal(parts.main, 37);
+  assert.deepEqual(parts.echoes, Array(7).fill(15));
+  assert.equal(1000 - victim.hp, 37 + 7 * 15, `${delivery} keeps each echo's 40% budget, including nested hits`);
 }
 
 // Servants of one cast share the budget, independently for each target.

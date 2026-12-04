@@ -11,8 +11,8 @@
  *     table a caller passes explicitly — the machinery is intact, the data is
  *     not;
  *   - the `COVER` and `PILLARS` tables, kept as exported data (both empty of
- *     anything the game loads). The game never activates them: `createCover`
- *     draws nothing and the active wall table is permanently empty.
+ *     anything combat loads). `createCover` draws no combat cover; solo waiting
+ *     parkour temporarily installs its own visible and collidable platform table.
  *
  * The wall meshes used to be built from the same table the collision read, so
  * stone could never be visible in one place and solid in another. With both
@@ -104,9 +104,8 @@ export const COVER = [
  * controller, the spell solver, the aim assist. Swapping it is the only way to
  * remove cover without an invisible wall holding a mage where a wall used to be.
  *
- * The default is now the empty table: the arena is open ground in every mode,
- * so a caller that forgets to configure collision gets open ground too, never
- * the authored `COVER` layout. `useWalls(COVER)` still puts the old walls back
+ * The default is the empty table: combat uses open ground. Solo parkour may
+ * explicitly install its platform table until another player joins. `useWalls(COVER)` still puts the old walls back
  * for anyone who explicitly asks for them.
  */
 let ACTIVE_WALLS = [];

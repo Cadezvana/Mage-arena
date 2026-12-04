@@ -79,6 +79,7 @@ export const MAX_SPEED = 40; // units/second — a teleporting client gets clamp
  * coordinates apart. The server now hands out slots and each client puts *itself*
  * on its own, so the two start apart without anyone needing to agree on a rule.
  */
+export const MAX_ARENA_PLAYERS = 8;
 export const SPAWN_RADIUS = 14.5;
 
 export function spawnPoint(slot, count = 2) {
