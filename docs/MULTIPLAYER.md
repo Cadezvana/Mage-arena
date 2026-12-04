@@ -35,21 +35,27 @@ Then, as any player:
 2. That is it.
 
 You are in the same field as everyone else who is connected. There is no room
-code to read out, no ready-up, no prep countdown and no round to win: the arena
-is one always-open place, and arriving *is* the fight. (If you started in the
+code to read out or ready-up: the arena is one always-open place. Once at least
+two mages join, a ten-second preparation countdown begins a round. (If you started in the
 training yard instead, **Esc → Multiplayer · arena → Enter the arena** puts you
 in the same shared field.)
 
 ### How the arena works
 
-- **Free-for-all.** Every mage is everyone's target. A kill pays **40 Astral
-  Fragments**; there is no win bonus, because there is no round to win.
-- **Death is a pause.** A felled mage respawns after 2.5 seconds with full
-  health, right where the arena keeps everyone. Nobody is ever eliminated.
-- **Up to 8 mages** share the field. The server assigns each a distinct spawn
-  slot, so nobody starts inside anybody else.
-- **The arena outlives everyone in it.** It is never emptied or reset; the next
-  mage to arrive simply walks into the same place.
+- **Free-for-all.** Each round starts with ten seconds of preparation. The last
+  surviving mage wins; after a short intermission the next round starts.
+- **Honor.** A confirmed elimination earns 10 Honor and a round win earns 50,
+  including a win when the last opponent leaves. Hold Tab for the current room
+  standings and global top 10. First place is **Magia Vender**; alphabetical
+  case-insensitive name order breaks ties. Practice does not earn Honor.
+- **Up to 8 mages** share the field. The server assigns distinct spawn slots.
+- **Persistence.** Honor is written to `data/honor.json` by default. Set
+  `HONOR_FILE` to a writable path on a durable volume in production. Render free
+  instances have ephemeral filesystems: their files can be lost on replacement.
+  The file is for one server instance, not shared multi-instance storage.
+- **Trust.** Accounts are name-based without authentication, and combat uses
+  client-reported hit claims. Honor rankings are not protected against
+  impersonation or cheating; they are suitable for a friendly shared server.
 
 ---
 

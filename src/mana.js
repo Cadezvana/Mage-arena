@@ -188,10 +188,11 @@ export function manaCostFor(cost, tier, schoolCount = 1) {
  *
  * @param {{lockout: number}} state mutated in place
  * @param {number} dt seconds elapsed
- * @param {{ rate?: number, max?: number, current?: number }} [opts]
+ * Shielding pauses restoration without pausing the separate cast-lockout clock.
+ * @param {{ rate?: number, max?: number, current?: number, shielding?: boolean }} [opts]
  * @returns {number} mana to restore
  */
-export function manaRegenStep(state, dt, { rate = BASE_REGEN, max = Infinity, current = 0 } = {}) {
+export function manaRegenStep(state, dt, { rate = BASE_REGEN, max = Infinity, current = 0, shielding = false } = {}) {
   if (!(dt > 0)) return 0;
   /*
    * The lockout is consumed exactly, and whatever is left of the frame is paid.
@@ -213,6 +214,7 @@ export function manaRegenStep(state, dt, { rate = BASE_REGEN, max = Infinity, cu
     dt -= state.lockout;
     state.lockout = 0;
   }
+  if (shielding) return 0;
   return Math.max(0, Math.min(rate * dt, max - current));
 }
 

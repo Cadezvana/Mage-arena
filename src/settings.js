@@ -10,7 +10,7 @@ const STORAGE_KEY = 'mage-arena.settings.v1';
 export const DEFAULTS = {
   sensitivity: 0.0021, // radians per pixel of mouse movement
   volume: 0.5, // 0..1, master gain
-  quality: 'high', // 'high' | 'balanced' | 'performance'
+  quality: 'performance', // 'high' | 'balanced' | 'performance'
   invertY: false,
   // Cosmetics are kept beside the settings because they persist the same way,
   // but they never touch gameplay numbers — see src/cosmetics.js.
@@ -25,9 +25,9 @@ export const DEFAULTS = {
  * scene pass, so the target carries it instead.
  */
 const QUALITY = {
-  high: { label: 'High', pixelRatio: 2, shadows: true, antialias: true, bloomStrength: 0.6, samples: 4, note: 'Full detail' },
-  balanced: { label: 'Balanced', pixelRatio: 1.25, shadows: true, antialias: true, bloomStrength: 0.45, samples: 4, note: 'Sharper frames' },
-  performance: { label: 'Performance', pixelRatio: 1, shadows: false, antialias: false, bloomStrength: 0, samples: 0, note: 'Smoothest' },
+  high: { label: 'High', pixelRatio: 2, shadows: true, antialias: true, bloomStrength: 0.6, samples: 4, grassCount: 5200, trailInterval: .018, note: 'Full detail' },
+  balanced: { label: 'Balanced', pixelRatio: 1.25, shadows: true, antialias: true, bloomStrength: 0.45, samples: 4, grassCount: 3200, trailInterval: .03, note: 'Sharper frames' },
+  performance: { label: 'Performance', pixelRatio: 1, shadows: false, antialias: false, bloomStrength: 0, samples: 0, grassCount: 1400, trailInterval: .07, note: 'Smoothest' },
 };
 
 export const QUALITY_PRESETS = QUALITY;

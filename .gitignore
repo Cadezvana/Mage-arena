@@ -3,3 +3,6 @@ dist/
 .DS_Store
 *.log
 shots/
+
+# Runtime leaderboard data (configure HONOR_FILE for persistent storage)
+data/

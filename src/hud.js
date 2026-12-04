@@ -632,17 +632,16 @@ export function createHud() {
     /**
      * Show or hide the "sealed" note beside the mana bar.
      *
-     * Passed the remaining lockout in seconds; anything at or below zero hides
-     * it. The HUD does not decide when to seal — it only reports what the mana
-     * module has already decided.
+     * The guard can also pause regeneration independently of the cast timer.
+     * The HUD reports the active reason rather than deciding the mana rule.
      */
-    setManaLockout(seconds) {
+    setManaLockout(seconds, shielding = false) {
       const note = el.manaLockout;
       if (!note) return;
-      const live = seconds > 0;
+      const live = shielding || seconds > 0;
       note.hidden = !live;
       el.manaRow?.classList.toggle('is-sealed', live);
-      if (live) note.textContent = `sealed · ${seconds.toFixed(1)}s`;
+      if (live) note.textContent = shielding ? 'guard · regen paused' : `sealed · ${seconds.toFixed(1)}s`;
     },
 
     get maxHealth() {

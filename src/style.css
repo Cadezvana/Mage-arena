@@ -7637,3 +7637,30 @@ body.typing .nt {
 .ab-role { color: #e8cd94; font: 10px var(--font-mono); letter-spacing: .04em; }
 .map-toolbar .tabs-row { overflow-x: auto; }
 .role-filter, .role-filter select { flex: 0 0 auto; }
+
+/* A persistent bearing to the course, only while solo practice is active. */
+#parkour-guide {
+  position: absolute; top: 105px; left: 24px; display: flex; align-items: center; gap: 10px;
+  padding: 8px 12px; color: #d9ffe6; background: rgba(5, 32, 25, .84);
+  border: 1px solid rgba(113, 248, 165, .7); border-radius: 6px;
+  font: 700 12px var(--font-mono, monospace); letter-spacing: .08em; pointer-events: none;
+}
+#parkour-guide[hidden] { display: none; }
+#parkour-arrow { display: inline-block; color: #7dffb7; font-size: 19px; line-height: 1; }
+
+/* The gold flash confirms that a projectile acquired a homing lock. */
+#crosshair.homing-lock .ch-ring { animation: homing-lock-flash .7s ease-out; }
+@keyframes homing-lock-flash {
+  0% { border-color: #ffe18a; box-shadow: 0 0 15px #ffd764; transform: scale(1.35); }
+  70% { border-color: #ffd764; box-shadow: 0 0 9px #ffc94a; }
+  100% { border-color: rgba(255,255,255,.32); box-shadow: none; transform: scale(1); }
+}
+
+/* Room standings and persistent global Honor share the hold-Tab overlay. */
+.arena-leaderboard { top: 50%; width: min(590px, 94vw); max-height: 90vh; overflow-y: auto; transform: translate(-50%, -50%); pointer-events: auto; }
+.arena-leaderboard th, .arena-leaderboard td { padding: 5px 8px; }
+.arena-leaderboard .honor-heading { margin-top: 17px; color: #ffdb86; font-size: 16px; }
+.arena-leaderboard .honor-champion { color: #ffdb86; font-weight: 700; }
+#honor-leaderboard-body td:nth-child(2), .arena-leaderboard table[aria-label="Global Honor leaderboard"] th:nth-child(2) { text-align: left; }
+#dh-title { color: #ffdb86; font-weight: 700; }
+#dh-title[hidden] { display: none; }

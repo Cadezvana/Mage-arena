@@ -1722,6 +1722,7 @@ const _capTop = new THREE.Vector3();
 export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPlayers, onPlayerContact } = {}) {
   const projectiles = [];
   const effects = [];
+  let trailInterval = .018;
 
   /**
    * Deal damage to a target, through whatever seam it exposes.
@@ -1873,13 +1874,9 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
       prevPos: origin.clone(),
       ownerId: ownerId || null,
       /*
-       * A little leash toward one target, when the caster put that target
-       * inside the small centre circle at release: `{ target, turn, ttl, t }`.
-       * The bolt bends toward the target's centre of mass at up to `turn`
-       * radians per second for `ttl` seconds, and no further — speed is never
-       * touched, so a leashed bolt still reads as a thrown thing, not a
-       * missile. The target is the one the aim assist picked; if it dies or
-       * the leash expires, the bolt flies straight and forgets.
+       * A lock acquired near the reticle steers toward a live moving target.
+       * Turning is bounded and speed is preserved; the lock expires or breaks
+       * on death/departure. Mana Control increases turn rate.
        */
       homing: homing && homing.target
         ? { target: homing.target, turn: homing.turn || 1.3, ttl: homing.ttl || 1.1, t: 0 }
@@ -3518,7 +3515,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
         p.velocity.y -= 7.5 * dt; // heavy arc
       }
 
-      // The leash: bend toward the centred target, capped per frame.
+      // Curve toward the locked target, capped per frame.
       if (p.homing) {
         const h = p.homing;
         h.t += dt;
@@ -3578,7 +3575,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
 
       // Trail
       p.trailAccum += dt;
-      const interval = p.halfWidth > 0 ? 0.022 : p.element === 'air' ? 0.008 : 0.018;
+      const interval = Math.max(trailInterval, p.halfWidth > 0 ? 0.022 : p.element === 'air' ? 0.008 : 0.018);
       while (p.trailAccum > interval) {
         p.trailAccum -= interval;
         spawnTrail(p, dt);
@@ -4857,6 +4854,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
     drainEvents,
     projectiles,
     effects,
+    setQuality(preset) { trailInterval = Math.max(.008, Number(preset?.trailInterval) || .018); },
     spawnFlash,
     spawnRing,
   };

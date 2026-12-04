@@ -3,13 +3,14 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import WebSocket from 'ws';
+import { PLAYER_BOUNDARY_RADIUS } from '../src/arena-bounds.js';
 import { MAX_ARENA_PLAYERS, PREP_SECONDS, STARTING_HP, spawnPoint } from '../src/net/protocol.js';
 
 const port = await new Promise((resolve, reject) => {
   const server = createServer().once('error', reject);
   server.listen(0, '127.0.0.1', () => { const n = server.address().port; server.close(() => resolve(n)); });
 });
-const server = spawn(process.execPath, ['server/room-server.mjs'], { env: { ...process.env, PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'] });
+const server = spawn(process.execPath, ['server/room-server.mjs'], { env: { ...process.env, HONOR_FILE: ':memory:', PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'] });
 let log = ''; server.stdout.on('data', b => { log += b; }); server.stderr.on('data', b => { log += b; });
 const sockets = [];
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -46,8 +47,10 @@ try {
   sockets[0].send(JSON.stringify({ t: 'state', x: 4, y: 1.68, z: 3, yaw: .3, anim: 'walk' }));
   await until(() => last(sockets[7], 'snapshot', e => e.players?.[member.id]?.x === 4));
   sockets[0].send(JSON.stringify({ t: 'cast', element: 'fire', title: 'Fireball', kind: 'bolt', power: 1, damage: 30,
+    homingTarget: roster.members[1].id, homingTurn: 4.2, speed: 27,
     origin: { x: 4, y: 1.7, z: 3 }, direction: { x: 1, y: 0, z: 0 } }));
-  await Promise.all(sockets.slice(1, MAX_ARENA_PLAYERS).map(ws => until(() => last(ws, 'cast', e => e.from === member.id))));
+  const relayed = await Promise.all(sockets.slice(1, MAX_ARENA_PLAYERS).map(ws => until(() => last(ws, 'cast', e => e.from === member.id))));
+  assert.ok(relayed.every(cast => cast.homingTarget === roster.members[1].id && cast.homingTurn === 4.2 && cast.speed === 27), 'homing lock is relayed to observers');
   for (const target of roster.members.slice(1, 4)) sockets[0].send(JSON.stringify({ t: 'hit', target: target.id, amount: 30, element: 'fire' }));
   for (let i = 1; i <= 3; i++) {
     const damage = await until(() => last(sockets[i], 'damage', e => e.amount === 30));
@@ -56,6 +59,13 @@ try {
   await until(() => sockets[0].events.filter(e => e.t === 'hit-confirmed' && e.amount === 30).length === 3);
   const snapshot = await until(() => last(sockets[7], 'snapshot', e => roster.members.slice(1, 4).every(m => e.players?.[m.id]?.hp === STARTING_HP - 30)));
   assert.equal(Object.keys(snapshot.players).length, MAX_ARENA_PLAYERS);
+  // Even a modified client cannot advertise a position beyond the shared border.
+  await wait(900);
+  sockets[0].send(JSON.stringify({ t: 'state', x: 100, y: 1.68, z: 100, yaw: 0, anim: 'walk' }));
+  const bounded = await until(() => last(sockets[7], 'snapshot', e => e.players?.[member.id]?.x > 20));
+  assert.ok(Math.hypot(bounded.players[member.id].x, bounded.players[member.id].z) <= PLAYER_BOUNDARY_RADIUS + 1e-8);
+  sockets[0].send(JSON.stringify({ t: 'state', x: bounded.players[member.id].x, y: 95, z: bounded.players[member.id].z, yaw: 0, anim: 'idle' }));
+  await until(() => last(sockets[7], 'snapshot', e => e.players?.[member.id]?.y === 95));
   // Departures are propagated to everyone and do not eject the remaining mage.
   for (const ws of sockets.slice(1, MAX_ARENA_PLAYERS)) ws.close();
   await until(() => last(sockets[0], 'room', e => e.members.length === 1));

@@ -58,7 +58,7 @@ function freePort() {
 const port = await freePort();
 const server = spawn(process.execPath, [resolve(root, 'server/room-server.mjs')], {
   cwd: root,
-  env: { ...process.env, PORT: String(port) },
+  env: { ...process.env, HONOR_FILE: ':memory:', PORT: String(port) },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 let log = '';
