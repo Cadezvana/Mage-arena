@@ -14,6 +14,15 @@ export default {
   blurb: 'Stone, mineral, and the ground that refuses to be moved.',
   branches: [
     {
+      id: 'construction', name: 'Stonecraft', blurb: 'Raise cover and give stone a will.',
+      nodes: [
+        a('earth-stone-wall', 'Stone Wall', 'Raise a solid wall.', 'Creates a temporary stone wall that blocks movement and projectiles.', { r: 8, cd: 9, m: 14, aoe: 3, dur: 8 }),
+        a('earth-stone-golem', 'Stone Golem', 'Give the mountain a pair of fists.', 'Summons a sturdy stone golem to pursue and strike nearby training enemies.', { d: 18, r: 8, cd: 17, m: 24, dur: 16 }),
+        a('earth-granite-barricade', 'Granite Barricade', 'A broad slab of standing granite.', 'Creates a wide temporary barricade that blocks movement and projectiles.', { r: 8, cd: 14, m: 22, aoe: 4, dur: 12 }),
+        a('earth-crystal-golem', 'Crystal Golem', 'A crystal guardian wakes.', 'Summons a crystalline golem to pursue and strike nearby training enemies.', { d: 25, r: 8, cd: 24, m: 31, dur: 20 }),
+      ],
+    },
+    {
       id: 'stone',
       name: 'Stone Manipulation',
       blurb: 'Rock is patient. Rock also hits extremely hard.',

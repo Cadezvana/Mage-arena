@@ -32,7 +32,7 @@
  * round-trip in the way, while health still lives on the server.
  */
 
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 
 /** Message types, as sent over the wire. */
 export const MSG = {
@@ -109,7 +109,9 @@ export function spawnPoint(slot, count = 2) {
  * who enters the same public room is fighting in one shared space, and a death
  * is a two-and-a-half-second pause, not an elimination.
  */
-export const RESPAWN_DELAY = 2.5;
+export const RESPAWN_DELAY = 2.5; // retained for older clients
+export const PREP_SECONDS = 10;
+export const ROUND_END_SECONDS = 5;
 export const STARTING_HP = 220;
 
 /**
@@ -197,6 +199,7 @@ export function sanitizeState(raw) {
      * that is not strictly `true` is false.
      */
     overuse: raw.overuse === true,
+    guarding: raw.guarding === true,
   };
 }
 

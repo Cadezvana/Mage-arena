@@ -42,11 +42,11 @@ export function affinityBonus(affinities = [], spellElements = []) {
 
 export const TUTORIAL_STEPS = Object.freeze([
   { id: 'chant', title: 'Chanting', body: 'Hold Shift, speak or type a spell phrase, then release Shift to bind it. Click to cast.' },
-  { id: 'shield', title: 'Shielding', body: 'Hold F to raise your shield and block half of incoming damage.' },
+  { id: 'shield', title: 'Shielding', body: 'Hold F to raise your shield and block half of damage from attacks in front of you. Attacks from behind bypass it.' },
   { id: 'lines', title: 'Lines of chant', body: 'Use multiple lines to shape a stronger chant. Each line with more than five words costs an extra 1 mana.' },
   { id: 'rhyme', title: 'Rhyming', body: 'End lines with rhyming words to add power to your chant.' },
   { id: 'keywords', title: 'Keywords', body: 'Elemental and spell keywords guide what your chant creates.' },
-  { id: 'consecutive', title: 'Consecutive spells', body: 'Add the word “consecutive” to your chant to open a volley of seven half-power follow-up bolts over 3.5 seconds. The volley costs twice the spell’s base mana up front, plus any chant-line surcharge.' },
+  { id: 'consecutive', title: 'Consecutive spells', body: 'Add the word “consecutive” to your chant to open seven follow-up echoes over 3.5 seconds; the volley shares the spell’s normal damage. The volley costs twice the spell’s base mana up front, plus any chant-line surcharge.' },
   { id: 'ultimates', title: 'Ultimates', body: 'Ultimate spells are costly, powerful casts; their mana cost and recovery lockout depend on their schools. Their power grows more slowly with ranks and longer chants.' },
   { id: 'mana', title: 'Mana behavior', body: 'Mana regenerates over time. Spending to zero or beyond your capability is allowed, but applies staggered exhaustion penalties.' },
 ]);

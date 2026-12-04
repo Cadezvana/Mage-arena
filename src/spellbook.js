@@ -1,3 +1,4 @@
+import { CONSTRUCTS } from './constructs.js';
 /**
  * MAGE ARENA — the spellbook.
  *
@@ -167,6 +168,7 @@ export function schoolsOf(node) {
  */
 export function deliveryOf(node) {
   if (!node) return DELIVERY.BOLT;
+  if (CONSTRUCTS[node.id] || node.id === 'fire-flame-burst') return DELIVERY.ZONE;
   if (node.type === 'passive' || node.type === 'transformation') return DELIVERY.SELF;
 
   const name = String(node.name || '').toLowerCase();

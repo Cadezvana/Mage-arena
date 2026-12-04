@@ -116,7 +116,7 @@ export function layoutSchool(school, opts = {}) {
 
   let branchIndex = 0;
   for (const branch of school.branches) {
-    const base = BRANCH_ANGLES[branchIndex % BRANCH_ANGLES.length] * spread;
+    const base = (school.branches.length === 4 ? BRANCH_ANGLES[branchIndex] : -Math.PI + (branchIndex + 0.5) * 2 * Math.PI / school.branches.length) * spread;
     const drift = BRANCH_DRIFT[branchIndex % BRANCH_DRIFT.length];
     branchIndex++;
 

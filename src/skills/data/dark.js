@@ -14,6 +14,15 @@ export default {
   blurb: 'Hexes, shadows, and the life you take from someone else.',
   branches: [
     {
+      id: 'necromancy', name: 'Necromancy', blurb: 'Call fragile servants from the earth.',
+      nodes: [
+        a('dark-raise-skeleton', 'Raise Skeleton', 'The bones remember.', 'Summons a low-health skeleton to attack nearby training enemies.', { d: 9, r: 8, cd: 7, m: 10, dur: 14 }),
+        a('dark-raise-zombie', 'Raise Zombie', 'The dead stand once more.', 'Summons a slow low-health zombie to attack nearby training enemies.', { d: 12, r: 8, cd: 10, m: 15, dur: 16 }),
+        a('dark-bone-wall', 'Bone Wall', 'Bones rise into a jagged barricade.', 'Creates a temporary bone wall that blocks movement and projectiles.', { r: 8, cd: 11, m: 18, aoe: 3, dur: 9 }),
+        a('dark-skeleton-pair', 'Skeleton Pair', 'Two shapes rise from the dust.', 'Summons two low-health skeletons to attack nearby training enemies.', { d: 9, r: 8, cd: 16, m: 25, dur: 15 }),
+      ],
+    },
+    {
       id: 'shadow',
       name: 'Shadow Manipulation',
       blurb: 'Light is a resource. You have been withholding it.',

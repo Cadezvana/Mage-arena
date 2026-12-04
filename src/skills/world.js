@@ -496,6 +496,14 @@ export function layoutWorld(tree, names = {}, { register = 0 } = {}) {
     nodes.push(core);
   }
 
+  // Ancient abilities belong to no school; place them in the open central hub.
+  for (const [i, node] of (tree.ancients || []).entries()) {
+    const angle = i * Math.PI * 2 / Math.max(1, tree.ancients.length);
+    const distance = tree.ancients.length === 1 ? 0 : R.RING_CORE * 0.45;
+    nodes.push({ ...node, kind: 'ancient', x: Math.sin(angle) * distance,
+      y: -Math.cos(angle) * distance, r: Math.min(3.2, R.CORE_NODE_RADIUS * 0.8), angle });
+  }
+
   // ---------------------------------------------------------- school branches
   for (const school of tree.schools) {
     const angle = CORE_ANGLE[school.id];

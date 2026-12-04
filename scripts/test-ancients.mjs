@@ -119,6 +119,8 @@ test('a zone of one element has the base radius; more elements make it wider', (
   const one = zoneShape(['fire']);
   const three = zoneShape(['fire', 'water', 'air']);
   assert.equal(one.radius, MANA_ZONE.radius.base);
+  assert.equal(one.radius, 33);
+  assert.equal(three.radius, 48);
   assert.ok(three.radius > one.radius, 'three elements should make a wider zone');
   assert.ok(three.radius <= MANA_ZONE.radius.max, 'radius is capped');
 });

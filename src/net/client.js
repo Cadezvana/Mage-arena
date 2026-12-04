@@ -137,8 +137,7 @@ export function createMultiplayer({
   const remotes = new Map(); // id -> { model, buffer[], name, hp, alive }
   let socket = null;
   let state = {
-    // offline | connecting | fighting | error — "fighting" simply means *in the
-    // arena*: there is no lobby, no prep and no round-over any more.
+    // "fighting" means connected to the arena; round.phase describes combat.
     status: 'offline',
     room: null,
     you: null,
@@ -162,25 +161,10 @@ export function createMultiplayer({
   }
 
   function socketUrl() {
-    /*
-     * The room server serves the game *and* the socket on one port, so the
-     * default is simply the page's own origin. This is what makes joining work
-     * from a phone on the LAN without anyone typing an IP twice.
-     *
-     * Under `vite dev` the page is on :5173 and has no socket, so a dev server
-     * URL is left to the caller to override explicitly.
-     */
+    // Both production and Vite's WebSocket proxy use the page's origin.
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const override = localStorage.getItem('mage-arena.net.url');
     if (override) return override.replace(/^http/, 'ws').replace(/\/$/, '') + '/ws';
-    /*
-     * Vite's dev server serves the game but not the socket, so under `npm run
-     * dev` the page's own origin would connect to :5173 and sit in "connecting"
-     * forever. The room server runs on 8787 in that setup, so development falls
-     * back to it explicitly. A production build is served *by* the room server,
-     * where the same origin is correct.
-     */
-    if (location.port === '5173') return `${proto}//${location.hostname}:8787/ws`;
     return `${proto}//${location.host}/ws`;
 
   }
@@ -302,11 +286,18 @@ export function createMultiplayer({
     return true;
   }
 
+  function disposeRemote(r) {
+    scene.remove(r.model.group);
+    const geometries = new Set(), materials = new Set();
+    r.model.group.traverse((obj) => {
+      if (obj.geometry) geometries.add(obj.geometry);
+      if (obj.material) for (const mat of (Array.isArray(obj.material) ? obj.material : [obj.material])) materials.add(mat);
+    });
+    geometries.forEach((g) => g.dispose());
+    materials.forEach((m) => { m.map?.dispose(); m.dispose(); });
+  }
   function clearRemotes() {
-    for (const [, r] of remotes) {
-      scene.remove(r.model.group);
-      r.model.char?.dispose?.();
-    }
+    for (const r of remotes.values()) disposeRemote(r);
     remotes.clear();
   }
 
@@ -324,16 +315,16 @@ export function createMultiplayer({
         break;
 
       case MSG.ROOM: {
-        /*
-         * The room *is* the arena: being in it is being in the fight. There is
-         * no round state machine to consult any more — a joiner walks into live
-         * ground immediately, and the status simply says so.
-         */
+        if (msg.round?.phase === 'prep' && (state.round?.number !== msg.round.number || state.round?.phase !== 'prep')) {
+          for (const r of remotes.values()) r.buffer.length = 0;
+        }
         setStatus({
           room: msg.id,
           host: msg.host,
           you: msg.you || state.you,
           members: msg.members || [],
+          round: msg.round || null,
+          roundReceivedAt: performance.now() / 1000,
           status: msg.id ? 'fighting' : 'lobby',
         });
         syncRemotes(msg.members || []);
@@ -416,7 +407,7 @@ export function createMultiplayer({
     // Anyone who left.
     for (const [id, r] of remotes) {
       if (seen.has(id)) continue;
-      scene.remove(r.model.group);
+      disposeRemote(r);
       remotes.delete(id);
     }
   }
@@ -507,6 +498,7 @@ export function createMultiplayer({
             // The Mana Overuse strain, declared while it runs: the server
             // takes 20% more damage off us for as long as this is true.
             overuse: pose.overuse === true,
+            guarding: pose.guarding === true,
           });
         }
       }
@@ -571,7 +563,7 @@ export function createMultiplayer({
     connect();
     const announce = () => send({ t: MSG.PUBLIC, name: sanitizeName(name) });
     if (socket && socket.readyState === 1) announce();
-    else if (socket) socket.addEventListener('open', announce, { once: true });
+    // onopen already replays intent, including on the first connection.
   }
 
   /** Tell the room we cast something, so the other client can draw it. */
@@ -610,9 +602,14 @@ export function createMultiplayer({
   }
 
   /** Claim a hit. The server decides whether it counts. */
-  function sendHit(targetId, amount, element) {
+  function sendHit(targetId, amount, element, direction) {
     if (!state.room || !targetId) return;
-    send({ t: MSG.HIT, target: targetId, amount, element });
+    const dx = Number(direction?.x);
+    const dz = Number(direction?.z);
+    const length = Math.hypot(dx, dz);
+    const incoming = Number.isFinite(length) && length > 1e-6
+      ? { dx: dx / length, dz: dz / length } : {};
+    send({ t: MSG.HIT, target: targetId, amount, element, ...incoming });
   }
 
   function remotesList() {

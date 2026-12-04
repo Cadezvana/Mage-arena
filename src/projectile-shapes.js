@@ -1,5 +1,8 @@
 /** Silhouettes are chosen from the title, independent of element or damage. */
 const RULES = [
+  [/\b(?:hammer|maul|mallet)\b/, 'hammer'],
+  [/\b(?:serpent|snake|wyrm|dragon|leviathan)\b/, 'serpent'],
+  [/\b(?:orbit|orbital|planet|black hole|gravity well)\b/, 'orbit'],
   [/\b(?:lance|spear|javelin|dart|harpoon|arrow)\b|bolt of/, 'lance'],
   [/\b(?:sun|solar|sunfall|sunfire|sunburst|corona)\b/, 'sun'],
   [/\b(?:meteor|comet|falling star|firestorm)\b/, 'meteor'],

@@ -1,3 +1,5 @@
+import { facesSource } from '../src/guard-direction.js';
+import { ignoreShiftPress } from '../src/chant-input.js';
 /**
  * Unit tests for the chant scoring engine.
  * Run with: npm run test:magic
@@ -2698,6 +2700,23 @@ test('a firestorm is fire, not lightning', () => {
   assert.equal(substanceOf('Infernal Rain', 'fire', 'rain fire from the sky').id, 'magma');
   assert.equal(substanceOf('Sandstorm', 'earth', '').id, 'earth');
   assert.equal(substanceOf('Hailstorm', 'air', '').id, 'frost');
+});
+
+test('guard blocks only sources in the forward half-plane', () => {
+  const at = { x: 0, z: 0 };
+  assert.equal(facesSource(at, 0, { x: 0, z: -5 }), true);
+  assert.equal(facesSource(at, 0, { x: 0, z: 5 }), false);
+  assert.equal(facesSource(at, Math.PI, { x: 0, z: 5 }), true);
+  assert.equal(facesSource(at, 0, { x: 5, z: 0 }), false);
+  assert.equal(facesSource(at, 0, at), false);
+  assert.equal(facesSource(at, 0, null), false);
+});
+
+test('holding Shift ignores auto-repeat keydown events', () => {
+  assert.equal(ignoreShiftPress({ repeat: false }, false), false);
+  assert.equal(ignoreShiftPress({ repeat: true }, true), true);
+  assert.equal(ignoreShiftPress({ repeat: true }, false), true);
+  assert.equal(ignoreShiftPress({ repeat: false }, true), true);
 });
 
 // ---------------------------------------------------------------------------

@@ -1,8 +1,7 @@
 /**
  * MAGE ARENA — the mage's shield.
  *
- * Hold F and a magic circle closes in front of the caster, halving every blow
- * that lands while it is up. The circle is a real object in the world, not a
+ * Hold F and a magic circle closes in front of the caster, halving blows arriving from the forward half-plane while it is up. The circle is a real object in the world, not a
  * screen tint: it sits on the camera, spins, brightens as damage is turned
  * aside, and gutters out when the guard is broken.
  *

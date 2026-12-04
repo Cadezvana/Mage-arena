@@ -1,3 +1,4 @@
+import { groundHeight } from '../src/world.js';
 /**
  * Status effects, self-buffs, and height-aware wall collision.
  *
@@ -488,7 +489,7 @@ test('the same wall can be jumped over, because it is only 1.4 m tall', () => {
   const end = { x: wall.x - nx * 0.6, z: wall.z - nz * 0.6 };
   const ground = circleCastAt(start.x, start.z, end.x - start.x, end.z - start.z, 0.42, 0, 1.7, [wall]);
   assert.ok(ground, 'walking into it is blocked');
-  const airborne = circleCastAt(start.x, start.z, end.x - start.x, end.z - start.z, 0.42, 1.5, 1.7, [wall]);
+  const airborne = circleCastAt(start.x, start.z, end.x - start.x, end.z - start.z, 0.42, groundHeight(wall.x, wall.z) + 1.5, 1.7, [wall]);
   assert.equal(airborne, null, 'clearing its top means passing over it');
 });
 
@@ -552,7 +553,7 @@ test('you cannot be pushed out of a wall you are standing above', () => {
     Math.hypot(onGround.x - inside.x, onGround.z - inside.z) > 0.1,
     'standing in the wall gets you pushed out',
   );
-  const above = depenetrateAt(inside.x, inside.z, 0.42, 1.6, 1.7, [wall]);
+  const above = depenetrateAt(inside.x, inside.z, 0.42, groundHeight(wall.x, wall.z) + 1.6, 1.7, [wall]);
   assert.deepEqual(above, inside, 'but flying over it does not');
 });
 
