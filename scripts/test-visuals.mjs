@@ -47,6 +47,80 @@ for (const aura of COSMETICS.aura) {
   character.applyLook({ ...resolveLook({}), ...aura });
   character.group.traverse((o) => o.children.forEach((c) => assert.equal(c.parent, o)));
 }
+// Every authored hat must fit outside the skull, including the steep crown.
+// Rays originate on the upper scalp and travel outward; missing cloth means the
+// head can break through the cosmetic at that point.
+const fittingCharacter = buildCharacter();
+fittingCharacter.group.scale.setScalar(1);
+for (const item of COSMETICS.hat) {
+  fittingCharacter.applyLook({ ...resolveLook({}), ...item });
+  fittingCharacter.group.updateMatrixWorld(true);
+  const headwear = fittingCharacter.group.getObjectByName('character-headwear');
+  assert.ok(headwear.scale.x >= 1.08, `${item.name} is not shrunken into the skull`);
+  for (const polar of [0, .25, .4, .55]) {
+    for (let i = 0; i < 12; i++) {
+      const angle = i * Math.PI / 6;
+      const dir = new THREE.Vector3(Math.sin(polar) * Math.cos(angle), Math.cos(polar), Math.sin(polar) * Math.sin(angle));
+      const surface = new THREE.Vector3(dir.x * .148, dir.y * .15984, dir.z * .14504).add(fittingCharacter.head.position);
+      const hit = new THREE.Raycaster(surface, dir, 0, .8).intersectObject(headwear, true);
+      assert.ok(hit.length, `${item.name} covers the upper scalp at ${polar}, ${i}`);
+    }
+  }
+}
+// The hood has an actual opening, not a solid cloth sphere in front of the eyes.
+fittingCharacter.applyLook(resolveLook({ hat: 'hood' }));
+fittingCharacter.group.updateMatrixWorld(true);
+const hood = fittingCharacter.group.getObjectByName('character-headwear');
+for (const x of [-.075, 0, .075]) {
+  const face = fittingCharacter.head.position.clone().add(new THREE.Vector3(x, .025, .14));
+  assert.equal(new THREE.Raycaster(face, new THREE.Vector3(0, 0, 1), 0, .15).intersectObject(hood, true).length, 0, 'hood leaves the eyes visible');
+}
+
+// All aura styles except "none" have a full-body glow, animated motes and
+// their own colors. Re-equipping disposes their owned resources.
+const auraCharacter = buildCharacter();
+const auraGroup = auraCharacter.group.getObjectByName('character-aura');
+for (const item of COSMETICS.aura) {
+  auraCharacter.applyLook({ ...resolveLook({}), ...item });
+  if (item.aura === 'none') {
+    assert.equal(auraGroup.children.length, 0);
+    continue;
+  }
+  const inner = auraGroup.getObjectByName('aura-glow-inner');
+  const outer = auraGroup.getObjectByName('aura-glow-outer');
+  const motes = auraGroup.getObjectByName('aura-glow-motes');
+  assert.ok(inner?.isMesh && outer?.isMesh && motes?.isPoints, `${item.name} has a surrounding glow and motes`);
+  assert.ok(outer.scale.x > .7 && outer.scale.y > 1 && outer.scale.z > .7, `${item.name} surrounds the body on all sides`);
+  assert.equal(inner.material.depthWrite, false);
+  assert.equal(motes.geometry.attributes.position.count, 56);
+  const before = Array.from(motes.geometry.attributes.position.array);
+  auraCharacter.updateAura(3);
+  assert.notDeepEqual(Array.from(motes.geometry.attributes.position.array), before, `${item.name} motes move`);
+  assert.ok(inner.material.uniforms.uTime.value > 0, `${item.name} glow animates`);
+  assert.equal(inner.material.uniforms.uColor.value.getHex(), item.auraColor);
+  assert.equal(inner.material.uniforms.uAccent.value.getHex(), item.auraAccent);
+}
+const lastAura = COSMETICS.aura.at(-1);
+const originalInner = auraGroup.getObjectByName('aura-glow-inner');
+auraCharacter.applyLook({ ...resolveLook({}), ...lastAura, auraColor: 0x30aaff, auraAccent: 0xff66aa });
+assert.equal(auraGroup.getObjectByName('aura-glow-inner'), originalInner, 'recoloring does not rebuild the aura');
+assert.equal(originalInner.material.uniforms.uColor.value.getHex(), 0x30aaff);
+assert.equal(originalInner.material.uniforms.uAccent.value.getHex(), 0xff66aa);
+assert.equal(auraGroup.getObjectByName('aura-glow-motes').material.color.getHex(), 0xff66aa);
+const secondAuraCharacter = buildCharacter();
+secondAuraCharacter.applyLook({ ...resolveLook({}), ...lastAura });
+assert.notEqual(secondAuraCharacter.group.getObjectByName('aura-glow-motes').material.map,
+  auraGroup.getObjectByName('aura-glow-motes').material.map, 'characters own independent texture wrappers');
+
+const oldMotes = auraGroup.getObjectByName('aura-glow-motes');
+let geometryDisposed = 0, textureDisposed = 0;
+oldMotes.geometry.addEventListener('dispose', () => geometryDisposed++);
+oldMotes.material.map.addEventListener('dispose', () => textureDisposed++);
+auraCharacter.applyLook(resolveLook({ aura: 'none' }));
+assert.equal(geometryDisposed, 1);
+assert.equal(textureDisposed, 1);
+assert.equal(auraGroup.children.length, 0);
+
 console.log('Projectile and character visual structure passed.');
 
 // Beams hold visibly and split exactly the original integer damage over ticks.
@@ -126,6 +200,17 @@ yardBeam.strike({ element: 'water', delivery: 'beam', damage: 20, title: 'Jet',
   origin: new THREE.Vector3(0, 1.4, 0), direction: aim, range: 60 });
 assert.equal(yard.drainHits().length, 0, 'damage to dummies is not mistaken for attacks on the player');
 assert.ok(yard.drainDamage().length > 0);
+
+// Hidden dummies used to resurrect on their next update, silently attracting
+// aim assist and generating damage numbers during online play.
+yard.setEnabled(false);
+for (let i = 0; i < 100; i++) yard.update(.05, new THREE.Vector3(), i * .05);
+assert.ok(yard.list.every((d) => !d.alive && !d.group.visible), 'disabled dummies remain inactive through respawn timers');
+yard.respawnAll();
+assert.ok(yard.list.every((d) => !d.alive), 'respawnAll cannot reactivate disabled practice targets');
+assert.equal(yard.drainHits().length, 0, 'disabled practice targets have no queued attacks');
+yard.setEnabled(true);
+assert.ok(yard.list.every((d) => d.alive && d.group.visible), 'practice targets return on leaving multiplayer');
 
 const claims = [];
 const remoteMage = { id: 'other', alive: true, position: new THREE.Vector3(0, 0, 8), radius: 0.45, height: 1.7 };
@@ -233,3 +318,35 @@ assert.equal(roundSystem.zoneAt(new THREE.Vector3(0, domain.shape.radius * 3, 0)
 roundSystem.clearRound();
 assert.equal(roundSystem.zoneAt(new THREE.Vector3(0, 1, 0)).inside, false);
 assert.equal(roundSystem.zones.length, 0);
+
+// Shaped attacks claim real remote mages, never the caster or visual-only copies.
+for (const delivery of ['bolt', 'spear', 'zone', 'nova', 'cone', 'chain', 'slash', 'beam']) {
+  const claims = [];
+  const others = [
+    { id: 'caster', isMe: true, alive: true, position: new THREE.Vector3(0, 0, 0) },
+    { id: 'target', alive: true, position: new THREE.Vector3(0, 0, 8), radius: 0.45, height: 1.7 },
+  ];
+  const system = createSpellSystem(new THREE.Scene(), { getTargets: () => [], getPlayers: () => others,
+    onPlayerContact: (target, hit) => claims.push({ target: target.id, damage: Math.round(hit.damage) }) });
+  const options = { element: 'water', delivery, damage: 23, ownerId: 'caster', radius: 5, range: 20,
+    origin: new THREE.Vector3(0, 1.2, 0), direction: new THREE.Vector3(0, 0, 1) };
+  system.strike(options);
+  for (let i = 0; i < 70; i++) system.update(.05, (i + 1) * .05);
+  const total = claims.reduce((sum, hit) => sum + hit.damage, 0);
+  assert.ok(total > 0 && total <= 23, `${delivery} submits bounded damage against a mage: ${total}`);
+  assert.ok(claims.every((hit) => hit.target === 'target'), `${delivery} never claims the caster`);
+  claims.length = 0;
+  system.strike({ ...options, ownerId: null });
+  for (let i = 0; i < 70; i++) system.update(.05, (i + 1) * .05);
+  assert.equal(claims.length, 0, `${delivery} visual-only copy never claims damage`);
+}
+
+// A beam can damage multiple players without only crediting the nearest one.
+const multiClaims = [];
+const multiPlayers = [8, 12].map((z, i) => ({ id: `mage-${i}`, alive: true, position: new THREE.Vector3(0, 0, z), radius: .5, height: 1.7 }));
+const multiSystem = createSpellSystem(new THREE.Scene(), { getTargets: () => [], getPlayers: () => multiPlayers,
+  onPlayerContact: (target, hit) => multiClaims.push({ id: target.id, damage: hit.damage }) });
+multiSystem.strike({ element: 'water', delivery: 'beam', damage: 23, ownerId: 'caster',
+  origin: new THREE.Vector3(0, 1.2, 0), direction: new THREE.Vector3(0, 0, 1), range: 20 });
+for (let i = 0; i < 4; i++) multiSystem.update(.4, (i + 1) * .4);
+for (const player of multiPlayers) assert.equal(multiClaims.filter((hit) => hit.id === player.id).reduce((sum, hit) => sum + hit.damage, 0), 23);

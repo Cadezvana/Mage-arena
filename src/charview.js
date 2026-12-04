@@ -36,7 +36,9 @@ export function createCharacterView(host) {
   // A narrow field of view used close in: it flattens the perspective the way a
   // portrait lens does, so the mage reads as a figure rather than a doll.
   const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 40);
-  const camTarget = new THREE.Vector3(0, 1.2, 0);
+  // The first-person body is scaled to 0.62: center the turntable on the
+  // displayed figure, not a full-size body's head.
+  const camTarget = new THREE.Vector3(0, 0.78, 0);
 
   // ------------------------------------------------------------------ lights
   // Three-point lighting, warm key and cool rim: the same treatment the title
@@ -131,17 +133,11 @@ export function createCharacterView(host) {
 
   function placeCamera() {
     const a = orbit + dragOrbit;
-    /*
-     * A wide, short stage (a laptop's wardrobe on a small window) would frame the
-     * mage as a speck in a letterbox. Pull in and widen the lens on those, so the
-     * figure stays the subject whatever shape the stage happens to be.
-     */
-    const el = canvas.parentElement || host;
-    const wide = (el.clientWidth || 1) / (el.clientHeight || 1) > 1.5;
-    const dist = (wide ? 2.5 : 3.5) * zoom;
-    // At head height, level with the figure: the whole mage from boots to hat
-    // point, which is what an outfit is actually judged on.
-    camera.position.set(Math.sin(a) * dist, 1.45 * zoom, Math.cos(a) * dist);
+    // Frame the complete enlarged hats and body glow at every aspect ratio.
+    // The 0.35 depth allowance keeps the front of the model inside the frame.
+    const tangent = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+    const dist = (Math.max(0.90 / tangent, 0.62 / (tangent * camera.aspect)) + 0.35) * zoom;
+    camera.position.set(Math.sin(a) * dist, camTarget.y + 0.23 * zoom, Math.cos(a) * dist);
     camera.lookAt(camTarget);
   }
 
@@ -262,6 +258,15 @@ export function createCharacterView(host) {
       window.removeEventListener('resize', onResize);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      const geometries = new Set(), materials = new Set(), textures = new Set();
+      scene.traverse((obj) => {
+        if (obj.geometry) geometries.add(obj.geometry);
+        if (obj.material) for (const mat of (Array.isArray(obj.material) ? obj.material : [obj.material])) materials.add(mat);
+      });
+      for (const mat of materials) if (mat.map) textures.add(mat.map);
+      geometries.forEach((geometry) => geometry.dispose());
+      materials.forEach((material) => material.dispose());
+      textures.forEach((texture) => texture.dispose());
       renderer.dispose();
       canvas.remove();
     },

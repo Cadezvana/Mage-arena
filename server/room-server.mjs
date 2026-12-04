@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { facesSource } from '../src/guard-direction.js';
+import { takeFrame } from './traffic.mjs';
 import { damageMultiplier } from '../src/shield.js';
 /**
  * MAGE ARENA — LAN room server.
@@ -40,8 +41,9 @@ import {
   PREP_SECONDS,
   ROUND_END_SECONDS,
   spawnPoint,
+  HIT_BURST,
+  takeHitToken,
   FRAGMENTS_PER_KILL,
-  hitAllowed,
   sanitizeName,
   sanitizeState,
   OVERUSE_DAMAGE_TAKEN,
@@ -207,7 +209,9 @@ function makePlayer(ws, name) {
     alive: false,
     participating: false,
     slot: 0,
-    lastHitAt: -Infinity,
+    roundStats: { damageDealt: 0, damageTaken: 0, hits: 0 },
+    hitTokens: HIT_BURST,
+    hitTokenAt: now(),
     joinedAt: now(),
     lastStateAt: 0,
   };
@@ -245,6 +249,7 @@ function roomSnapshot(room) {
       slot: p.slot ?? i,
       kills: p.score.kills,
       wins: p.score.wins,
+      roundStats: { ...p.roundStats },
     })),
     count: room.players.size,
     round: { ...room.round, serverTime: now() },
@@ -290,7 +295,8 @@ function resetPlayer(player) {
   player.x = spawn.x; player.z = spawn.z; player.y = 0; player.yaw = spawn.yaw;
   player.hp = STARTING_HP; player.alive = true; player.participating = true;
   player.anim = 'idle'; player.guarding = false; player.overuse = false;
-  player.lastHitAt = -Infinity; player.lastStateAt = 0;
+  player.roundStats = { damageDealt: 0, damageTaken: 0, hits: 0 };
+  player.hitTokens = HIT_BURST; player.hitTokenAt = now(); player.lastStateAt = 0;
 }
 function beginPrep(room, t = now()) {
   if (room.players.size < 2) {
@@ -364,7 +370,8 @@ function leaveRoom(ws) {
 // WebSocket handling
 // ---------------------------------------------------------------------------
 
-const wss = new WebSocketServer({ server: http, path: '/ws' });
+// Normal game messages are tiny. Cap frames before JSON parsing to bound memory.
+const wss = new WebSocketServer({ server: http, path: '/ws', maxPayload: 16 * 1024 });
 
 /*
  * Heartbeat.
@@ -405,6 +412,7 @@ wss.on('connection', (ws) => {
   ws.playerId = null;
   ws.lastPingAt = 0;
   ws.isAlive = true;
+  const traffic = {};
   ws.on('pong', () => {
     ws.isAlive = true;
   });
@@ -412,6 +420,7 @@ wss.on('connection', (ws) => {
   send(ws, MSG.WELCOME, { version: PROTOCOL_VERSION, hp: STARTING_HP });
 
   ws.on('message', (raw) => {
+    if (!takeFrame(traffic, now())) return;
     let msg;
     try {
       msg = JSON.parse(raw.toString());
@@ -422,7 +431,7 @@ wss.on('connection', (ws) => {
 
     // Only ping is legal before joining; everything else needs a room.
     if (msg.t === MSG.PING) {
-      send(ws, MSG.PONG, { at: msg.at });
+      if (typeof msg.at === 'number' && Number.isFinite(msg.at)) send(ws, MSG.PONG, { at: msg.at });
       return;
     }
 
@@ -496,9 +505,10 @@ wss.on('connection', (ws) => {
       const target = room.players.get(String(msg.target || ''));
       const t = now();
       if (room.round.phase !== 'live' || !target || target.id === player.id || !target.alive || !target.participating) return;
-      // Accept claims only from surviving participants, at the permitted rate.
       if (!player.alive || !player.participating) return;
-      if (!hitAllowed(player.lastHitAt, t)) return;
+      // Allow legitimate bursts (beams, volleys and multiple targets) while
+      // bounding sustained claim spam. Refill on the server's clock.
+      if (!takeHitToken(player, t)) return;
 
       const claimed = Math.max(1, Math.min(400, Math.round(Number(msg.amount) || 18)));
       /*
@@ -523,16 +533,22 @@ wss.on('connection', (ws) => {
       const guarded = target.guarding && facesSource(target, target.yaw, source);
       const amount = Math.round(incoming * damageMultiplier(guarded));
       const blocked = incoming - amount;
-      player.lastHitAt = t;
+      const before = target.hp;
       target.hp = Math.max(0, target.hp - amount);
-
+      const dealt = before - target.hp;
+      if (dealt > 0) { player.roundStats.damageDealt += dealt; player.roundStats.hits += 1; target.roundStats.damageTaken += dealt; }
+      const element = typeof msg.element === 'string' ? msg.element.slice(0, 12) : null;
+      send(player.ws, MSG.HIT_CONFIRMED, {
+        target: target.id, targetName: target.name, amount: dealt,
+        hp: target.hp, blocked, element,
+      });
       send(target.ws, MSG.DAMAGE, {
-        amount,
+        amount: dealt,
         from: player.id,
         fromName: player.name,
         hp: target.hp,
         blocked,
-        element: typeof msg.element === 'string' ? msg.element.slice(0, 12) : null,
+        element,
       });
 
       if (target.hp <= 0 && target.alive) {

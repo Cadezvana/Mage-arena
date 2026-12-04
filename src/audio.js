@@ -10,6 +10,8 @@ const ELEMENT_TONE = {
   water: { root: 196.0, type: 'sine', noise: 0.5, bright: 0.45 },
   air: { root: 293.7, type: 'triangle', noise: 0.7, bright: 1.5 },
   earth: { root: 98.0, type: 'square', noise: 0.2, bright: 0.5 },
+  light: { root: 329.6, type: 'sine', noise: 0.15, bright: 1.3 },
+  dark: { root: 110.0, type: 'triangle', noise: 0.4, bright: 0.4 },
   arcane: { root: 220.0, type: 'sine', noise: 0.25, bright: 0.8 },
 };
 
@@ -145,6 +147,15 @@ export function createAudio() {
     if (element === 'earth') {
       tone(70, 0.5, { gain: 0.14, type: 'sine', slideTo: 40 });
     }
+    if (element === 'water') tone(620, 0.3, { gain: 0.045, type: 'sine', slideTo: 240 });
+    if (element === 'light') {
+      tone(t.root * 2, 0.32, { gain: 0.07, type: 'sine', slideTo: t.root * 3 });
+      tone(t.root * 3, 0.38, { gain: 0.04, type: 'sine', delay: 0.08 });
+    }
+    if (element === 'dark') {
+      tone(83, 0.48, { gain: 0.09, type: 'triangle', slideTo: 45 });
+      tone(111, 0.4, { gain: 0.06, type: 'sine', slideTo: 72, delay: 0.06 });
+    }
   }
 
   /** Impact at a distance; quieter with range. */
@@ -158,6 +169,12 @@ export function createAudio() {
     if (element === 'fire') {
       noise(0.9, { gain: 0.12 * p, filter: 2600, sweep: 500, q: 0.4 });
     }
+  }
+
+  /** Short, restrained confirmation, played only after damage is confirmed. */
+  function hitConfirmed() {
+    tone(920, 0.09, { gain: 0.055, type: 'sine', slideTo: 680 });
+    tone(1380, 0.11, { gain: 0.025, type: 'triangle', delay: 0.025 });
   }
 
   /** Feedback for an invalid action. */
@@ -195,6 +212,7 @@ export function createAudio() {
     hold,
     cast,
     impact,
+    hitConfirmed,
     deny,
     step,
     ui,

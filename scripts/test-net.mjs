@@ -10,6 +10,8 @@
  * where a failure names the exact rule that broke.
  */
 import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { createMultiplayer } from '../src/net/client.js';
 import {
   MSG,
   PROTOCOL_VERSION,
@@ -18,7 +20,7 @@ import {
   MAX_NAME_LENGTH,
   sanitizeName,
   sanitizeState,
-  hitAllowed,
+  takeHitToken, HIT_BURST, HIT_REFILL_PER_SECOND,
   spawnPoint,
 } from '../src/net/protocol.js';
 import {
@@ -103,13 +105,12 @@ test('the overuse flag survives sanitising, and only as a strict true', () => {
   assert.equal(sanitizeState({ x: 0, z: 0 }).overuse, false);
 });
 
-test('a hit may only be claimed once per cooldown', () => {
-  // The first hit from a player who has never hit anything is always allowed.
-  assert.equal(hitAllowed(-Infinity, 100), true);
-  // A second hit 100ms later is not.
-  assert.equal(hitAllowed(100, 100.1), false);
-  // One 400ms later is.
-  assert.equal(hitAllowed(100, 100.4), true);
+test('hit rate limiting permits bursts but bounds sustained floods', () => {
+  const bucket = { hitTokens: HIT_BURST, hitTokenAt: 100 };
+  for (let i = 0; i < HIT_BURST; i++) assert.equal(takeHitToken(bucket, 100), true);
+  assert.equal(takeHitToken(bucket, 100), false);
+  assert.equal(takeHitToken(bucket, 100 + 1 / HIT_REFILL_PER_SECOND + 0.0001), true);
+  assert.equal(takeHitToken(bucket, 100 + 1 / HIT_REFILL_PER_SECOND + 0.0001), false);
 });
 
 // ---------------------------------------------------------------------------
@@ -265,6 +266,54 @@ test('every message type is a non-empty distinct string', () => {
   const values = Object.values(MSG);
   assert.equal(new Set(values).size, values.length, 'two message types collide');
   for (const v of values) assert.ok(typeof v === 'string' && v.length > 0);
+});
+
+test('the network client forwards authoritative confirmations, damage and self-health', () => {
+  const saved = { WebSocket: globalThis.WebSocket, location: globalThis.location, localStorage: globalThis.localStorage };
+  class FakeSocket {
+    static latest;
+    constructor() { this.readyState = 0; this.sent = []; FakeSocket.latest = this; }
+    send(raw) { this.sent.push(JSON.parse(raw)); }
+    close() { this.readyState = 3; this.onclose?.(); }
+    receive(msg) { this.onmessage({ data: JSON.stringify(msg) }); }
+  }
+  try {
+    globalThis.WebSocket = FakeSocket;
+    globalThis.location = { protocol: 'http:', host: 'example.test' };
+    globalThis.localStorage = { getItem: () => null };
+    const events = [], damage = [], health = [];
+    const net = createMultiplayer({ scene: new THREE.Scene(), getLocalPose: () => null,
+      onCast() {}, onDamage: (msg) => damage.push(msg), onHealth: (hp) => health.push(hp), onEvent: (e) => events.push(e) });
+    net.enterPublic('Amelia');
+    const ws = FakeSocket.latest;
+    ws.readyState = 1; ws.onopen();
+    assert.equal(ws.sent.filter((m) => m.t === MSG.PUBLIC).length, 1);
+    ws.receive({ t: MSG.WELCOME, version: PROTOCOL_VERSION, you: 'me', room: 'ARENA' });
+    ws.receive({ t: MSG.ROOM, id: 'ARENA', you: 'me', members: [{ id: 'me', name: 'Amelia', hp: STARTING_HP, alive: true }], round: { phase: 'live', number: 1 } });
+    net.sendHit('other', 18, 'fire', new THREE.Vector3(0, 0, 1));
+    assert.ok(ws.sent.some((m) => m.t === MSG.HIT && m.amount === 18 && m.target === 'other'));
+    assert.equal(events.filter((e) => e.t === 'hit-confirmed').length, 0, 'a claim alone is not a confirmation');
+    ws.receive({ t: MSG.HIT_CONFIRMED, target: 'other', amount: 9, hp: 211 });
+    ws.receive({ t: MSG.DAMAGE, amount: 9, hp: 211 });
+    ws.receive({ t: MSG.SNAPSHOT, serverTime: 5, players: { me: { hp: 211, alive: true } } });
+    assert.equal(events.filter((e) => e.t === 'hit-confirmed')[0].msg.amount, 9);
+    assert.equal(damage[0].hp, 211);
+    assert.deepEqual(health, [211]);
+    const old = createMultiplayer({ scene: new THREE.Scene(), getLocalPose: () => null,
+      onCast() {}, onDamage() {} });
+    old.enterPublic('Amelia');
+    const staleSocket = FakeSocket.latest;
+    staleSocket.readyState = 1; staleSocket.onopen();
+    staleSocket.receive({ t: MSG.WELCOME, version: PROTOCOL_VERSION - 1, you: 'old', room: 'ARENA' });
+    staleSocket.receive({ t: MSG.ROOM, id: 'ARENA', members: [] });
+    assert.equal(old.getState().status, 'error', 'incompatible servers cannot enter a room');
+    assert.equal(old.getState().room, null);
+    assert.equal(staleSocket.readyState, 3);
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete globalThis[key]; else globalThis[key] = value;
+    }
+  }
 });
 
 test('the protocol version is a positive integer', () => {

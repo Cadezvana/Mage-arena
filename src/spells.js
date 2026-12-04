@@ -1763,6 +1763,27 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
     return dealt;
   };
 
+  // Shaped attacks share their geometry with training targets, but multiplayer
+  // health is never changed locally: only the caster submits a hit claim.
+  function combatTargets(ownerId) {
+    const targets = [...(getTargets ? getTargets() : [])];
+    if (!ownerId || !getPlayers || !onPlayerContact) return targets;
+    for (const player of getPlayers()) {
+      if (!player || player.isMe || player.id === ownerId || player.alive === false) continue;
+      targets.push({ ...player, _arenaMage: true });
+    }
+    return targets;
+  }
+  function combatHit(target, amount, meta, ownerId, direction) {
+    if (target._arenaMage) {
+      if (ownerId && Math.round(amount) > 0) onPlayerContact(target, {
+        ownerId, damage: amount, element: meta.element, direction,
+      });
+      return 0; // only the server can confirm damage
+    }
+    return applyHit(target, amount, meta);
+  }
+
   const tempVec = new THREE.Vector3();
   const tempVec2 = new THREE.Vector3();
   const tempObj = new THREE.Object3D();
@@ -3762,7 +3783,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
     const info = sub
       ? { ...baseInfo, color: sub.glow, accent: sub.accent, css: baseInfo.css }
       : baseInfo;
-    const targets = getTargets ? getTargets() : [];
+    const targets = combatTargets(ownerId);
     let hits = 0;
 
     const aim = direction.clone().normalize();
@@ -3882,7 +3903,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
     /** Damage one target, with a floating number at its chest. */
     const smite = (target, amount, point) => {
       if (!target || !target.alive) return;
-      const dealt = Math.round(applyHit(target, amount, {
+      const dealt = Math.round(combatHit(target, amount, {
         element,
         // The schools, so a fusion in a strike still knows both halves.
         elements: elements || (element ? [element] : []),
@@ -3890,7 +3911,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
         spellId,
         delivery,
         point: point.clone(),
-      }));
+      }, ownerId, aim));
       if (dealt <= 0) return;
       // The dummy records its own hits so the training readout and the HUD's
       // damage numbers both read the same event.
@@ -4035,7 +4056,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
         scene.add(visual.group);
 
         abilities.push({
-          kind: 'slash', group: visual.group, visual, element, damage,
+          kind: 'slash', group: visual.group, visual, element, damage, ownerId,
           // Carried so a hit can say what spell made it — the status system
           // reads the title to decide whether a cut bleeds.
           title, spellId,
@@ -4109,24 +4130,15 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
             const perp = to.clone().addScaledVector(aim, -along).length();
             if (perp < 1.5 + (target.radius || 0.9)) smite(target, amount, flatPoint(target));
           }
-          // Only the caster submits claims; remote visual copies have no ownerId.
-          // Claim the nearest mage so a single tick respects the server's
-          // per-caster hit-rate limit rather than silently dropping extra claims.
-          if (ownerId && onPlayerContact) {
-            let nearest = null;
-            let nearestAlong = Infinity;
-            for (const player of (getPlayers ? getPlayers() : [])) {
-              if (!player || player.isMe || player.id === ownerId || player.alive === false) continue;
-              const centre = player.position.clone().add(new THREE.Vector3(0, (player.height || 1.7) * 0.5, 0));
-              const delta = centre.sub(origin2);
-              const along = delta.dot(aim);
-              if (along < 0 || along > length || along >= nearestAlong) continue;
-              if (delta.addScaledVector(aim, -along).length() <= 1.5 + (player.radius || 0.45)) {
-                nearest = player;
-                nearestAlong = along;
-              }
+          for (const player of combatTargets(ownerId)) {
+            if (!player._arenaMage) continue;
+            const centre = player.position.clone().add(new THREE.Vector3(0, (player.height || 1.7) * 0.5, 0));
+            const delta = centre.sub(origin2);
+            const along = delta.dot(aim);
+            if (along < 0 || along > length) continue;
+            if (delta.addScaledVector(aim, -along).length() <= 1.5 + (player.radius || 0.45)) {
+              combatHit(player, amount, { element }, ownerId, aim);
             }
-            if (nearest) onPlayerContact(nearest, { ownerId, damage: amount, element, direction: aim });
           }
         }
         beamTick(0);
@@ -4240,7 +4252,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
         const fieldLife = duration > 0 ? duration : 3.2;
         const fieldTicks = 1 + Math.floor(fieldLife / 0.5);
         abilities.push({
-          kind: 'zone', group: null, centre, reach, life: 0,
+          kind: 'zone', group: null, centre, reach, life: 0, ownerId, direction: aim.clone(),
           maxLife: fieldLife, element, info, tickIndex: 1, tickCount: fieldTicks,
           // A grand sky-form's damage area walks with the column it belongs to.
           tracks: skyGrand,
@@ -4530,9 +4542,10 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
          * enough to overlap a target across a frame at these speeds; a negative
          * one would let a blade hit things it had already flown past.
          */
-        const targets = getTargets ? getTargets() : [];
+        const targets = combatTargets(a.ownerId);
         for (const target of targets) {
-          if (!target.alive || a.hit.has(target)) continue;
+          const hitKey = target._arenaMage ? `player:${target.id}` : target;
+          if (!target.alive || a.hit.has(hitKey)) continue;
           const to = target.position.clone().setY(target.position.y + 1.2).sub(a.group.position);
           const along = to.dot(a.direction);
           const side = to.clone().addScaledVector(a.direction, -along);
@@ -4541,15 +4554,15 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
           const lateral = Math.hypot(side.x, side.z);
           const vertical = Math.abs(side.y);
           if (Math.abs(along) < 1.7 && lateral < a.halfWidth + (target.radius || 0.9) && vertical < 2.0) {
-            a.hit.add(target);
-            const dealt = applyHit(target, a.damage, {
+            a.hit.add(hitKey);
+            const dealt = combatHit(target, a.damage, {
               element: a.element,
               title: a.title,
               spellId: a.spellId,
               delivery: 'slash',
               point: target.position.clone().setY(target.position.y + 1.2),
-            });
-            (target.receivedHits || (target.receivedHits = [])).push({
+            }, a.ownerId, a.direction);
+            if (dealt > 0) (target.receivedHits || (target.receivedHits = [])).push({
               amount: Math.round(dealt), element: a.element,
               point: target.position.clone().setY(target.position.y + 1.2),
             });
@@ -4564,15 +4577,15 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
         // Consume every due pulse after a slow frame without inventing extras.
         while (a.tickIndex < a.tickCount && a.life >= a.tickIndex * 0.5) {
           const amount = damageShare(a.damage, a.tickCount, a.tickIndex++);
-          for (const target of (getTargets ? getTargets() : [])) {
+          for (const target of combatTargets(a.ownerId)) {
             if (!target.alive || amount <= 0) continue;
             const p = target.position.clone().setY(0);
             if (p.distanceTo(a.centre.clone().setY(0)) <= a.reach + 0.9) {
               const point = target.position.clone().setY(target.position.y + 1.2);
-              const dealt = Math.round(applyHit(target, amount, {
+              const dealt = Math.round(combatHit(target, amount, {
                 element: a.element, title: a.title, spellId: a.spellId,
                 delivery: 'zone', point,
-              }));
+              }, a.ownerId, a.direction));
               if (dealt > 0) (target.receivedHits || (target.receivedHits = [])).push({
                 amount: dealt, element: a.element, point,
               });

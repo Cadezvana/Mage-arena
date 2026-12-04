@@ -17,6 +17,7 @@ import { layoutWorld } from './world.js';
 import { TIERS, filterFor, describeTier } from './tiers.js';
 import { createSkillMap } from './canvas.js';
 import { createAbilityPanel } from './tree-panel.js';
+import { abilityRoles } from './roles.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const el = (tag, cls, text) => {
@@ -49,6 +50,11 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
   let open = false;
   /** Which complexity register is on show. 1 is single-element. */
   let tier = 1;
+  let role = '';
+  function currentFilter() {
+    const tierFilter = filterFor(tier);
+    return (node) => tierFilter(node) && (!role || node.kind === 'core' || abilityRoles(node).includes(role));
+  }
 
   const isOpen = () => open;
 
@@ -105,7 +111,7 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
      */
     requestAnimationFrame(() => {
       // Open on the middle: the hub and the first ring, close enough to read.
-      map.setFilter(filterFor(tier), { focus: 'centre' });
+      map.setFilter(currentFilter(), { focus: role ? 'visible' : 'centre' });
       paintMap();
     });
     const def = TIERS.find((t) => t.id === tier);
@@ -149,7 +155,7 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
 
     const action = document.createElement('span');
     action.className = 'tf-action';
-    action.textContent = points > 0 ? 'click any circle' : 'cast spells to earn more';
+    action.textContent = role ? `${role} hints · prerequisites still apply` : (points > 0 ? 'click any circle' : 'cast spells to earn more');
     hint.append(action);
   }
 
@@ -300,7 +306,7 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
          * chosen for a different register — a scale that framed the six-core
          * school wheel shows a single pair in the corner of the two-element one.
          */
-        map.setFilter(filterFor(tier), { focus: 'centre' });
+        map.setFilter(currentFilter(), { focus: role ? 'visible' : 'centre' });
         paintMap();
       });
     } else {
@@ -338,6 +344,13 @@ export function createSkillTreeUi({ progression, onClose, onChanged } = {}) {
     });
   }
 
+  $('#tree-role')?.addEventListener('change', (event) => {
+    role = event.target.value;
+    selectedId = null; panel.close();
+    map.setFilter(currentFilter(), { focus: role ? 'visible' : 'centre' });
+    renderFooter();
+    paintMap();
+  });
   $('#tree-close')?.addEventListener('click', close);
   $('#map-zoom-in')?.addEventListener('click', () => {
     map.zoomIn();

@@ -132,7 +132,7 @@ function paintLabel(model, name) {
  * @param {(msg: object) => void} [opts.onEvent]  room / round / kill / error
  */
 export function createMultiplayer({
-  scene, getLocalPose, onCast, onDamage, onEvent = () => {},
+  scene, getLocalPose, onCast, onDamage, onHealth = () => {}, onEvent = () => {},
 }) {
   const remotes = new Map(); // id -> { model, buffer[], name, hp, alive }
   let socket = null;
@@ -186,6 +186,7 @@ export function createMultiplayer({
   let retry = null;
   let retryAttempt = 0;
   let manualClose = false;
+  let incompatible = false;
 
   function scheduleReconnect() {
     if (retry || !intent) return;
@@ -214,6 +215,7 @@ export function createMultiplayer({
     }
     socket = ws;
     manualClose = false;
+    incompatible = false;
 
     ws.onopen = () => {
       retryAttempt = 0;
@@ -245,6 +247,7 @@ export function createMultiplayer({
       if (!manualClose) scheduleReconnect();
     };
     ws.onmessage = (ev) => {
+      if (incompatible) return;
       let msg;
       try {
         msg = JSON.parse(ev.data);
@@ -305,10 +308,17 @@ export function createMultiplayer({
     switch (msg.t) {
       case MSG.WELCOME:
         if (msg.version !== PROTOCOL_VERSION) {
+          // The server sends ROOM immediately after WELCOME; do not let that
+          // queued frame clear the mismatch or start a duel on stale rules.
+          incompatible = true;
+          manualClose = true;
+          intent = null;
+          clearRemotes();
           setStatus({
-            status: 'error',
+            status: 'error', room: null, members: [],
             error: 'This room server is a different version. Restart it from this build.',
           });
+          socket?.close();
           return;
         }
         setStatus({ you: msg.you || state.you, room: msg.room || state.room });
@@ -338,6 +348,10 @@ export function createMultiplayer({
       case MSG.DAMAGE:
         onDamage(msg);
         onEvent({ t: 'damage', msg });
+        break;
+
+      case MSG.HIT_CONFIRMED:
+        onEvent({ t: 'hit-confirmed', msg });
         break;
 
       case MSG.KILL:
@@ -420,6 +434,10 @@ export function createMultiplayer({
   function applySnapshot(msg) {
     const serverNow = typeof msg.serverTime === 'number' ? msg.serverTime : Date.now() / 1000;
     for (const [id, p] of Object.entries(msg.players || {})) {
+      if (id === state.you) {
+        if (Number.isFinite(p.hp)) onHealth(p.hp);
+        continue;
+      }
       const r = remotes.get(id);
       if (!r) continue;
       r.buffer.push({ at: serverNow, x: p.x, y: p.y, z: p.z, yaw: p.yaw, anim: p.anim });

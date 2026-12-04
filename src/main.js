@@ -1,4 +1,6 @@
 import { ignoreShiftPress } from './chant-input.js';
+import { createDiscovery, createPracticeLesson } from './discovery.js';
+import { spellMastery, discoveryAchievements, shouldRenderScene } from './cast-feedback.js';
 import { CONSTRUCTS } from './constructs.js';
 /**
  * MAGE ARENA — game bootstrap & main loop.
@@ -29,7 +31,7 @@ import { createMultiplayer } from './net/client.js';
 import { createArenaUi } from './net/arena-ui.js';
 import { createChat } from './chat.js';
 import { createAccounts, parseChatLine, ADMIN_POWERS } from './accounts.js';
-import { NATURAL_STATS, NATURAL_SKILL_POINTS, normalizeNaturalBuild, naturalStatValue, TUTORIAL_STEPS, affinityBonus } from './player-profile.js';
+import { NATURAL_STATS, NATURAL_SKILL_POINTS, normalizeNaturalBuild, naturalStatValue, affinityBonus } from './player-profile.js';
 import './profile.css';
 import './profile-wheel.css';
 import {
@@ -95,6 +97,16 @@ import {
   stepRegen,
   regenDone,
 } from './basics.js';
+
+let lastHitFeedback = -Infinity;
+function confirmHitFeedback() {
+  const now = performance.now();
+  if (now - lastHitFeedback < 110) return;
+  lastHitFeedback = now;
+  const marker = document.getElementById('hit-marker');
+  if (marker) { marker.classList.remove('show'); void marker.offsetWidth; marker.classList.add('show'); }
+  audio.hitConfirmed();
+}
 
 // ---------------------------------------------------------------------------
 // Renderer / scene
@@ -178,6 +190,8 @@ const accountStorage = storage
 // Astral Fragments and the skin collection. Declared after `storage` because the
 // wardrobe reads it at construction — building it earlier put it in the temporal
 // dead zone and took the whole module down on load.
+const discovery = createDiscovery({ storage: accountStorage });
+const lesson = createPracticeLesson();
 const wardrobe = createWardrobe({ storage: accountStorage });
 const summonUi = createSummonUi();
 
@@ -574,13 +588,16 @@ const meProxy = {
 };
 
 const spells = createSpellSystem(scene, {
-  getTargets: () => dummies.list,
+  // Hidden practice dummies must never intercept an online player's spells.
+  getTargets: () => state.arenaActive ? [] : dummies.list,
   /*
    * The caster, for the field effects that care whether the mage is standing
    * in them — a healing pool restores you only while you are inside it.
    */
   getPlayer: () => player,
   onHeal: (amount, field) => {
+    // Health is server-owned in multiplayer; local-only healing is not real.
+    if (net.getState().room) return;
     hud.vitals.heal(amount);
     hud.floatHeal?.(amount, field.centre);
   },
@@ -631,7 +648,6 @@ const spells = createSpellSystem(scene, {
     const amount = Math.round(Number(projectile.damage) || 0);
     if (amount <= 0) return;
     net.sendHit(target.id, amount, projectile.element, projectile.velocity || projectile.direction);
-    hud.toast(`Hit ${target.name} for ${amount}`, 'info', 900);
   },
 });
 /*
@@ -644,6 +660,7 @@ const spells = createSpellSystem(scene, {
  */
 let arenaUi = null;
 let arenaRoundKey = null;
+let arenaPracticeMaxHealth = null;
 let scoreboardHeld = false;
 const net = createMultiplayer({
   scene,
@@ -711,6 +728,13 @@ const net = createMultiplayer({
     }
     audio.cast(msg.element || 'arcane', msg.power || 1);
   },
+  onHealth: (hp) => {
+    // Snapshots repair a missed/stale HUD update and prevent client-only healing
+    // from advertising health that the authoritative server has not restored.
+    if (!state.arenaActive) return;
+    const health = Math.max(0, Math.min(ARENA_HP, hp));
+    if (Math.abs(hud.vitals.health - health) > 0.01) hud.vitals.setVitals({ health });
+  },
   onDamage: (msg) => {
     // Authoritative: the server says a spell reached us.
     if (!msg || !msg.amount) return;
@@ -723,7 +747,7 @@ const net = createMultiplayer({
       }
     }
     hud.vitals.damage(msg.amount);
-    if (Number.isFinite(msg.hp)) hud.vitals.setVitals({ health: hud.vitals.maxHealth * Math.max(0, msg.hp) / ARENA_HP });
+    if (Number.isFinite(msg.hp)) hud.vitals.setVitals({ health: Math.max(0, Math.min(ARENA_HP, msg.hp)) });
     /*
      * The number you took, near the middle of your own sight — the server's
      * authoritative figure, the overuse multiplier already in it. The world
@@ -782,6 +806,20 @@ const net = createMultiplayer({
      * it decided on — the client never recomputes it. Wins are tracked
      * separately in the round leaderboard.
      */
+    if (evt.t === 'hit-confirmed' && evt.msg?.amount > 0) {
+      const hit = evt.msg;
+      confirmHitFeedback();
+      hud.toast(`Hit ${hit.targetName || 'mage'} for ${hit.amount}`, 'info', 900);
+      const remote = net.remotes().find((p) => p.id === hit.target);
+      if (remote?.position) {
+        const world = remote.position.clone().add(new THREE.Vector3(0, 2.15, 0));
+        const screen = world.clone().project(camera);
+        if (screen.z < 1) hud.damageNumber(world, {
+          x: (screen.x * 0.5 + 0.5) * window.innerWidth,
+          y: (-screen.y * 0.5 + 0.5) * window.innerHeight,
+        }, hit.amount, hit.element);
+      }
+    }
     if (evt.t === 'kill') {
       const k = evt.msg || {};
       const st = net.getState();
@@ -1369,7 +1407,7 @@ function launchConsecutiveVolley({
         power: power * CONSECUTIVE_POWER, damage: echoDamage, spellId, origin, direction: dir });
       magicCircle.burst(0.3);
       audio.cast(element, 0.55);
-      wand.kick(0.3);
+      wand.kick(0.3, abilitySpell?.delivery || 'bolt', element);
       player.shakeCamera(0.05);
     }, shot.delay * 1000);
   }
@@ -1643,6 +1681,7 @@ function payZoneGrant(spell) {
     spellId: spell.id,
     ownerId: net.getState().you || null,
   });
+  discovery.record({ id: spell.id, name: spell.name, element: spell.element });
 }
 
 /**
@@ -1709,10 +1748,12 @@ function submitChant(text) {
         const surcharge = chantManaSurcharge(raw);
         if (surcharge && (refuseIfCastLocked() || !spendManaForCast(surcharge))) return null;
         playerBuffs.applyDynamic?.(buff);
+        discovery.record({ id: passive.node.id, name: passive.node.name, element: buff.school });
         hud.toast(`${buff.name} · channelled ×8s`, buff.school, 2400);
         audio.cast(buff.school, 0.75);
         hud.flashScreen(ELEMENT_INFO[buff.school]?.css || '#cfd8ff');
         magicCircle.burst(0.65);
+        wand.kick(0.5, 'self', buff.school);
         beginCast({ tier: 'advanced', title: buff.name, element: buff.school }, () => {
           hud.toast(`${buff.name} · the passive is awake`, buff.school, 1200);
         });
@@ -1742,10 +1783,12 @@ function submitChant(text) {
     const surcharge = chantManaSurcharge(raw);
     if (surcharge && (refuseIfCastLocked() || !spendManaForCast(surcharge))) return null;
     playerBuffs.apply(selfBuff[0]);
+    discovery.record({ id: `buff-${first.id}`, name: first.name, element: first.school });
     hud.toast(`${first.name} · ${first.blurb}`, first.school, 2200);
     audio.cast(first.school, 0.6);
     hud.flashScreen(ELEMENT_INFO[first.school]?.css || '#fff');
     magicCircle.burst(0.6);
+    wand.kick(0.5, 'self', first.school);
     document.exitPointerLock?.();
     endChant();
     return { selfBuff: selfBuff[0], title: first.name };
@@ -1808,12 +1851,14 @@ function submitChant(text) {
       return null;
     }
     if (surcharge) spendManaForCast(surcharge);
+    discovery.record({ id: ability.spell.id, name: 'Mana Zone', element: verdict.elements[0] });
     const names = verdict.elements.map((el) => ELEMENT_INFO[el]?.name || el).join(' + ');
     const css = ELEMENT_INFO[verdict.elements[0]]?.css || '#cfd8ff';
     hud.toast(`MANA ZONE · ${names} · ${zone.shape.radius.toFixed(0)}m for ${Math.round(zone.maxLife)}s`, 'good', 3000);
     hud.flashScreen(css);
     audio.cast(verdict.elements[0], 0.8);
     magicCircle.burst(0.9);
+    wand.kick(0.9, 'zone', verdict.elements[0]);
     document.exitPointerLock?.();
     endChant();
     return { zone: true, title: 'Mana Zone', elements: verdict.elements };
@@ -1901,7 +1946,7 @@ function submitChant(text) {
   const strength = analysis.chantStrength || (named ? chantStrength(raw, { named: true }) : null);
   hud.toast(
     strength && strength.bare
-      ? `${analysis.title} stored · bare name, half strength`
+      ? `${analysis.title} stored · short chant ×${strength.multiplier.toFixed(2)}`
       : strength
         ? `${analysis.title} stored · ×${strength.multiplier.toFixed(2)}`
         : `${analysis.title} stored`,
@@ -1924,6 +1969,7 @@ function submitChant(text) {
    * landed so the player can see what they made.
    */
   const filed = fileSpell(analysis, raw);
+  if (filed.ok && filed.card.basicId === 'fireball') lessonAction('bind-fireball');
   refreshBelt();
   state.heldSpell = null;
   activeSlot = -1;
@@ -1998,6 +2044,10 @@ function enterArena() {
     accountNameInput?.focus();
     return false;
   }
+  lesson.stop();
+  renderLesson();
+  training.setActive(false);
+  state.mode = 'arena';
   state.arenaActive = true;
   state.arenaDead = false;
   state.paused = false;
@@ -2014,7 +2064,10 @@ function enterArena() {
    * cover setup at the top of this file).
    */
   setOnlineScenery(true);
-  hud.vitals.setVitals({ health: hud.vitals.maxHealth, mana: hud.vitals.maxMana });
+  // The arena server owns HP; show its actual units rather than rescaling them
+  // to the practice-yard cap, so a 20-point hit removes 20 displayed health.
+  arenaPracticeMaxHealth = hud.vitals.maxHealth;
+  hud.vitals.setVitals({ maxHealth: ARENA_HP, health: ARENA_HP, mana: hud.vitals.maxMana });
 
   /*
    * Stand on this player's own spawn slot.
@@ -2051,7 +2104,9 @@ function endArena() {
   state.arenaSince = null;
   setOnlineScenery(false);
   dummies.respawnAll();
-  hud.vitals.setVitals({ health: hud.vitals.maxHealth });
+  const practiceMax = arenaPracticeMaxHealth ?? hud.vitals.maxHealth;
+  arenaPracticeMaxHealth = null;
+  hud.vitals.setVitals({ maxHealth: practiceMax, health: practiceMax });
 }
 
 /**
@@ -2068,6 +2123,8 @@ function endArena() {
  */
 function returnToMenu() {
   if (!state.started) return;
+  lesson.stop();
+  renderLesson();
   if (state.arenaActive) endArena();
   net.disconnect();
   spells.clearConstructs();
@@ -2120,7 +2177,7 @@ function updateArenaHud() {
   const banner = document.getElementById('round-banner');
   const board = document.getElementById('arena-leaderboard');
   strip.classList.toggle('visible', Boolean(st.room));
-  board.hidden = !st.room || !scoreboardHeld;
+  board.hidden = !st.room || (state.paused && !state.arenaDead) || (!scoreboardHeld && st.round?.phase !== 'finished');
   if (!st.room) { banner.hidden = true; return; }
   const round = st.round;
   const alive = st.members.filter((m) => m.participating && m.alive).length;
@@ -2134,14 +2191,14 @@ function updateArenaHud() {
   else banner.textContent = 'WAITING FOR ANOTHER MAGE';
   if (!board.hidden) {
     const body = document.getElementById('arena-leaderboard-body');
-    const signature = JSON.stringify(st.members.map(({ id, name, kills, wins, alive }) => [id, name, kills, wins, alive]));
+    const signature = JSON.stringify([round?.phase, st.members.map(({ id, name, kills, wins, alive, roundStats }) => [id, name, kills, wins, alive, roundStats])]);
     if (body.dataset.signature !== signature) {
       body.dataset.signature = signature;
       body.replaceChildren();
       const ranked = [...st.members].sort((a, b) => (b.wins || 0) - (a.wins || 0) || (b.kills || 0) - (a.kills || 0) || a.name.localeCompare(b.name));
       for (const m of ranked) {
         const row = document.createElement('tr');
-        for (const value of [m.name + (m.id === st.you ? ' (you)' : ''), m.kills || 0, m.wins || 0]) {
+        for (const value of [m.name + (m.id === st.you ? ' (you)' : ''), m.kills || 0, m.wins || 0, round?.phase === 'finished' ? (m.roundStats?.damageDealt ?? '—') : '—', round?.phase === 'finished' ? (m.roundStats?.damageTaken ?? '—') : '—']) {
           const cell = document.createElement('td'); cell.textContent = value; row.append(cell);
         }
         body.append(row);
@@ -2383,7 +2440,7 @@ function fireHeldSpell() {
   syncSkillCounters();
 
   audio.cast(element, power);
-  wand.kick(Math.min(1, 0.45 + power * 0.16));
+  wand.kick(Math.min(1, 0.45 + power * 0.16), 'bolt', element);
   player.shakeCamera(Math.min(0.55, 0.12 + power * 0.05));
   magicCircle.burst(power);
   hud.flashScreen(info.css);
@@ -2664,7 +2721,7 @@ function fireAbility(analysis) {
       audio.cast(spell.element, 0.9);
       hud.flashScreen(info.css);
       magicCircle.burst(0.8);
-      wand.kick(0.8);
+      wand.kick(0.8, 'self', spell.element);
       hud.toast(
         result.distance < 0.5
           ? `${spell.name} — nowhere to go`
@@ -2683,6 +2740,7 @@ function fireAbility(analysis) {
        * to miss because its cast is loud and its result is loud and the composer
        * staying open on top of both is unmistakable.
        */
+      discovery.record({ id: spell.id, name: spell.name, element: spell.element });
       endChant();
       return true;
     }
@@ -2695,7 +2753,7 @@ function fireAbility(analysis) {
     hud.flashScreen(info.css);
     hud.toast(`${spell.name} · ${analysis.healTotal} health over ${analysis.healDuration || 5}s`, spell.element, 1800);
     magicCircle.burst(0.7);
-    wand.kick(0.5);
+    wand.kick(0.5, 'self', spell.element);
   } else {
     const origin = castCircleOrigin();
     const direction = player.getAimDirection();
@@ -2784,7 +2842,7 @@ function fireAbility(analysis) {
     }
 
     audio.cast(spell.element, analysis.power);
-    wand.kick(Math.min(1, 0.45 + analysis.power * 0.16));
+    wand.kick(Math.min(1, 0.45 + analysis.power * 0.16), spell.delivery, spell.element);
     player.shakeCamera(Math.min(0.55, 0.12 + analysis.power * 0.05));
     magicCircle.burst(analysis.power);
     hud.flashScreen(info.css);
@@ -2793,6 +2851,7 @@ function fireAbility(analysis) {
   // A cast is a cast: it still earns mastery for its school.
   const beforeLevel = progression.masteryOf(spell.element);
   const gain = progression.recordCast(spell.element, analysis.power);
+  discovery.record({ id: spell.id, name: spell.name, element: spell.element });
   if (gain.character?.points && !gain.character.levels) hud.toast(`+${gain.character.points} skill points`, 'good', 1800);
   if (gain.levels > 0) {
     hud.toast(`${info.name} mastery ${gain.level} · +${gain.points} skill point${gain.points === 1 ? '' : 's'}`, 'mastery', 2200, 'mastery');
@@ -2876,6 +2935,7 @@ function castBasic(spell, { quiet = false, strength = null, consecutive = false,
 
   // ------------------------------------------------------------ healing
   if (spell.kind === 'regen') {
+    discovery.record({ id: spell.id, name: spell.name, element: spell.element });
     // Regeneration is an effect over time, not an instant top-up. A second cast
     // replaces the first rather than stacking, so it cannot be spammed to full.
     state.regen = createRegen(analysis.healTotal, spell.healDuration);
@@ -2887,7 +2947,7 @@ function castBasic(spell, { quiet = false, strength = null, consecutive = false,
       1800,
     );
     magicCircle.burst(0.7);
-    wand.kick(0.5);
+    wand.kick(0.5, 'self', spell.element);
     return true;
   }
 
@@ -2984,6 +3044,10 @@ function castBasic(spell, { quiet = false, strength = null, consecutive = false,
   // the school you actually play, whether you got there by chanting or not.
   const beforeLevel = progression.masteryOf(spell.element);
   const gain = progression.recordCast(spell.element, spell.power);
+  discovery.record({ id: spell.id, name: spell.name, element: spell.element });
+  if (spell.id === 'fireball') lessonAction({
+    type: 'cast', spellId: spell.id, keywordWeight: chantStrength(chantText, { named: true }).keywordWeight, consecutive: Boolean(plan),
+  });
   if (gain.character?.points && !gain.character.levels) hud.toast(`+${gain.character.points} skill points`, 'good', 1800);
   if (gain.levels > 0) {
     hud.toast(
@@ -2999,7 +3063,7 @@ function castBasic(spell, { quiet = false, strength = null, consecutive = false,
   syncSkillCounters();
 
   audio.cast(spell.element, spell.power);
-  wand.kick(0.55);
+  wand.kick(0.55, spell.id === 'windcutter' ? 'slash' : 'bolt', spell.element);
   player.shakeCamera(0.12);
   magicCircle.burst(spell.power * 0.45);
   hud.flashScreen(info.css);
@@ -3191,6 +3255,10 @@ function armComposer() {
  * runs in the capture phase so it sees them before anything else can.
  */
 window.addEventListener('keydown', (e) => {
+  if (!document.getElementById('journal-screen').classList.contains('hidden')) {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); closeJournal(); }
+    return;
+  }
   if (e.key === 'Tab' && net.getState().room && state.started && !hud.typing) { e.preventDefault(); scoreboardHeld = true; return; }
   if (skillTree.isOpen() && e.key !== 'Escape') return; // the tree owns the keyboard
 
@@ -3584,6 +3652,7 @@ function startGame({ mode = 'arena' } = {}) {
   hud.showStartScreen(false);
   hud.showMenu(false);
   hud.setPlaying(true);
+  if (mode === 'training') net.disconnect();
   training.setActive(mode === 'training');
   if (mode === 'training') training.reset();
 
@@ -3784,7 +3853,7 @@ const tutorialCopy = document.getElementById('tutorial-copy');
 let setupBuild = {};
 let setupAffinities = [];
 let selectedNaturalStat = 'health';
-let tutorialIndex = 0;
+
 const profileStorageKey = 'mage-arena.player-profile.v1';
 
 function readPlayerProfile() {
@@ -3831,7 +3900,10 @@ function renderProfileSetup() {
 }
 function openProfileSetup() {
   const profile = readPlayerProfile();
-  if (profile.naturalBuild && Array.isArray(profile.affinities) && profile.affinities.length) return false;
+  if (profile.naturalBuild && Array.isArray(profile.affinities) && profile.affinities.length) {
+    if (profile.tutorialComplete === false) beginTutorial();
+    return false;
+  }
   setupBuild = normalizeNaturalBuild(profile.naturalBuild || {});
   setupAffinities = Array.isArray(profile.affinities) ? profile.affinities.slice(0, 1) : [];
   renderProfileSetup();
@@ -3864,19 +3936,95 @@ function profileAffinityScale(elements) {
   return 1 + affinityBonus(profile.affinities || [], elements || []);
 }
 function beginTutorial() {
-  tutorialIndex = 0;
-  const show = () => {
-    const step = TUTORIAL_STEPS[tutorialIndex];
-    if (!step) return finishTutorial();
-    document.getElementById('tutorial-title').textContent = step.title;
-    tutorialCopy.textContent = `${tutorialIndex + 1} / ${TUTORIAL_STEPS.length} — ${step.body}`;
-    document.getElementById('tutorial-next').textContent = tutorialIndex === TUTORIAL_STEPS.length - 1 ? 'Finish' : 'Next';
-    tutorialOverlay?.classList.remove('hidden');
-  };
-  show();
-  document.getElementById('tutorial-next')?.addEventListener('click', () => { tutorialIndex += 1; show(); });
-  document.getElementById('tutorial-skip')?.addEventListener('click', finishTutorial);
+  document.getElementById('tutorial-title').textContent = 'Your first lesson';
+  tutorialCopy.textContent = 'Learn movement, casting, blocking, keywords and consecutive volleys in the offline Training Yard. You can skip now or pause and skip at any time. Your cast discoveries are saved to this profile. Dummies can strike back at close range.';
+  tutorialOverlay?.classList.remove('hidden');
 }
+const lessonPanel = document.getElementById('practice-lesson');
+let lessonStartPosition = null;
+function renderLesson() {
+  const steps = [
+    ['1 / 6 · Move', 'Use WASD to move. Click the world to look around.'],
+    ['2 / 6 · Bind', 'Hold Shift, type fireball, then release Shift to bind it.'],
+    ['3 / 6 · Cast', 'Aim at a dummy. Click the world to regain mouse look if needed, then click to cast Fireball.'],
+    ['4 / 6 · Guard', 'Hold F to raise your shield, then release it. Guard halves damage from the front; attacks from behind bypass it. Holding and blocking use mana.'],
+    ['5 / 6 · Keywords', 'Hold Shift and type burning fireball. Release Shift, then click to cast. Burning is a power word that boosts a named spell. Repeating a power word gives diminishing returns; element words such as fire shape chants.'],
+    ['6 / 6 · Consecutive', 'Hold Shift and type consecutive fireball. Release Shift, then click to cast. The initial shot and seven echoes share one damage budget over 3.5 seconds. The volley costs twice the spell mana, plus any long-line surcharge.'],
+  ];
+  const current = steps[lesson.step];
+  lessonPanel.hidden = !current;
+  document.getElementById('pause-skip-lesson').hidden = !current;
+  if (current) {
+    document.getElementById('lesson-title').textContent = current[0];
+    document.getElementById('lesson-copy').textContent = current[1];
+  }
+}
+function lessonAction(action) {
+  if (!state.started || state.mode !== 'training' || state.paused || lesson.step < 0) return;
+  const result = lesson.action(action);
+  if (result === 'complete') {
+    finishTutorial();
+    hud.toast('Lesson complete! Keep experimenting in the Training Yard.', 'good', 3500);
+  }
+  if (result) renderLesson();
+}
+function startLesson() {
+  tutorialOverlay.classList.add('hidden');
+  if (!accounts.active) return;
+  if (state.started) returnToMenu();
+  startGame({ mode: 'training' });
+  lesson.start();
+  lessonStartPosition = player.position.clone();
+  renderLesson();
+}
+document.getElementById('tutorial-next').addEventListener('click', startLesson);
+document.getElementById('tutorial-skip').addEventListener('click', finishTutorial);
+document.getElementById('replay-tutorial').addEventListener('click', () => {
+  if (!accounts.active) { if (accountNote) accountNote.textContent = 'Enter a name before practice.'; return; }
+  beginTutorial();
+});
+document.getElementById('pause-skip-lesson').addEventListener('click', () => {
+  lesson.stop(); renderLesson(); finishTutorial();
+});
+
+const journalScreen = document.getElementById('journal-screen');
+let journalOpener = null;
+function openJournal() {
+  if (!accounts.active) { if (accountNote) accountNote.textContent = 'Enter a name to view your journal.'; return; }
+  journalOpener = document.activeElement;
+  const records = discovery.list();
+  const starters = document.getElementById('journal-starters');
+  const discoveries = document.getElementById('journal-discoveries');
+  starters.replaceChildren(); discoveries.replaceChildren();
+  for (const spell of BASIC_SPELLS) {
+    const li = document.createElement('li');
+    const entry = records.find((r) => r.id === spell.id);
+    li.textContent = `${spell.name} · ${spell.element} · ${entry ? `cast ${entry.casts} time${entry.casts === 1 ? '' : 's'}` : 'not cast yet'}${spell.kind === 'regen' ? ' · restores health over time on recall' : ''}`;
+    starters.append(li);
+  }
+  for (const entry of records) {
+    const li = document.createElement('li');
+    const mastery = spellMastery(entry.casts);
+    li.textContent = `${entry.name} · ${entry.element} · ${entry.casts} cast${entry.casts === 1 ? '' : 's'} · ${mastery.title}${mastery.next ? ` (next at ${mastery.next})` : ''}`;
+    discoveries.append(li);
+  }
+  if (!records.length) { const li = document.createElement('li'); li.textContent = 'No casts recorded yet. Try a starter spell in the Training Yard.'; discoveries.append(li); }
+  document.getElementById('journal-summary').textContent = `${records.length} unique named spell${records.length === 1 ? '' : 's'} cast · ${BASIC_SPELLS.filter((s) => records.some((r) => r.id === s.id)).length} / ${BASIC_SPELLS.length} starters discovered`;
+  const achievements = document.getElementById('journal-achievements');
+  achievements.replaceChildren();
+  for (const goal of discoveryAchievements(records, BASIC_SPELLS.map((spell) => spell.id))) {
+    const li = document.createElement('li');
+    li.textContent = `${goal.progress >= goal.goal ? '✓' : '○'} ${goal.name} — ${goal.detail} (${goal.progress}/${goal.goal})`;
+    achievements.append(li);
+  }
+  document.getElementById('journal-mastery').textContent = ['fire', 'water', 'earth', 'air', 'light', 'dark'].map((school) => `${ELEMENT_INFO[school].name} ${progression.masteryOf(school)}`).join(' · ');
+  journalScreen.classList.remove('hidden');
+  document.getElementById('close-journal').focus();
+}
+function closeJournal() { journalScreen.classList.add('hidden'); journalOpener?.focus(); journalOpener = null; }
+document.getElementById('open-journal').addEventListener('click', openJournal);
+document.getElementById('pause-journal').addEventListener('click', openJournal);
+document.getElementById('close-journal').addEventListener('click', closeJournal);
 wheelRoot?.addEventListener('click', (event) => {
   const selector = event.target.closest('button[data-select-stat]');
   if (selector) {
@@ -4094,6 +4242,7 @@ function animate() {
   // Player
   player.enabled = !hud.typing && !state.paused && state.started;
   player.update(dt);
+  if (lesson.step === 0 && lessonStartPosition && Math.hypot(player.position.x - lessonStartPosition.x, player.position.z - lessonStartPosition.z) >= 0.5) lessonAction('move');
 
   /*
    * Status effects tick after movement, so a Chill applied this frame already
@@ -4198,6 +4347,7 @@ function animate() {
     }
   }
   shield.update(shieldUp, dt);
+  if (shieldUp && shield.blocking) lessonAction('guard-raised');
 
   // Keep the guard readout in step with the physical key.
   if (hud.setGuarding) hud.setGuarding(shieldUp);
@@ -4353,6 +4503,7 @@ function animate() {
   // Damage received by dummies is distinct from the swings they land on us.
   for (const hit of dummies.drainDamage()) {
     if (!hit.point || !(hit.amount > 0)) continue;
+    confirmHitFeedback();
     projected.copy(hit.point).project(camera);
     if (projected.z < 1) {
       hud.damageNumber(hit.point, { x: (projected.x * 0.5 + 0.5) * window.innerWidth,
@@ -4402,35 +4553,7 @@ function animate() {
       });
     }
 
-    /*
-     * Damage numbers on *mages*, too — the other half of the promise that
-     * hitting another player shows its number. This sits *outside* the
-     * dummy-hits block on purpose: a bolt that met a body files a
-     * `playerHit`, and the `hits` list is empty for it. The bolt carries the
-     * body's position from the instant of contact, and the number is pinned
-     * above the head where the shot connected. Hits on your *own* body are
-     * skipped here: your side of that blow is the server's DAMAGE message,
-     * which carries the authoritative amount — overuse multiplier and all.
-     */
-    if (
-      event.playerHit
-      && event.playerHit.id !== net.getState().you
-      && event.playerHit.position
-    ) {
-      const world = event.playerHit.position.clone();
-      world.y += 2.15;
-      projected.copy(world).project(camera);
-      if (projected.z < 1) {
-        const sx = (projected.x * 0.5 + 0.5) * window.innerWidth;
-        const sy = (-projected.y * 0.5 + 0.5) * window.innerHeight;
-        hud.damageNumber(
-          world,
-          { x: sx, y: sy },
-          event.playerHit.damage,
-          event.playerHit.element,
-        );
-      }
-    }
+    // Player damage numbers are shown only after server confirmation.
   }
 
   // A cast in progress builds, may be broken, and finally fires.
@@ -4489,7 +4612,7 @@ function animate() {
   } else if (treeFreezeAt) {
     treeFreezeAt = 0;
   }
-  if (!treeFreezeAt || performance.now() >= treeFreezeAt) {
+  if (shouldRenderScene(performance.now(), treeFreezeAt)) {
     postfx.render();
   }
 

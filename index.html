@@ -76,8 +76,8 @@
 
         <div id="round-banner" class="round-banner" hidden></div>
         <div id="arena-leaderboard" class="arena-leaderboard" hidden>
-          <h2>ARENA STANDINGS</h2><p>Hold Tab to view</p>
-          <table><thead><tr><th>Mage</th><th>Kills</th><th>Wins</th></tr></thead><tbody id="arena-leaderboard-body"></tbody></table>
+          <h2>ARENA STANDINGS</h2><p>Hold Tab · round damage shown after each round · current players only</p>
+          <table><thead><tr><th>Mage</th><th>Kills</th><th>Wins</th><th>Dealt</th><th>Taken</th></tr></thead><tbody id="arena-leaderboard-body"></tbody></table>
         </div>
         <div id="hud">
           <!--
@@ -101,7 +101,7 @@
           </button>
 
           <div id="crosshair">
-            <span class="ch-dot"></span>
+            <span class="ch-dot"></span><span id="hit-marker" aria-hidden="true"></span>
             <span class="ch-ring"></span>
           </div>
 
@@ -347,7 +347,7 @@
                       <div id="stat-inspector-content"></div>
                       <div class="affinity-block">
                         <h3>Element affinity</h3>
-                        <p>Choose exactly one element affinity. It empowers matching spells, with a smaller bonus for multi-element casts.</p>
+                        <p>Choose one element affinity. Matching starter spells have a shorter cooldown; matching skill-tree attacks also gain damage based on their primary school.</p>
                         <div id="affinity-picks" class="affinity-picks"></div>
                       </div>
                       <button id="profile-continue" class="acct-button" disabled>Apply &amp; continue</button>
@@ -360,7 +360,7 @@
                   <p class="tp-eyebrow">Mage Arena field guide</p>
                   <h2 id="tutorial-title">Your first lesson</h2>
                   <p id="tutorial-copy"></p>
-                  <div class="tutorial-controls"><button id="tutorial-skip" class="link-button">Skip tutorial</button><button id="tutorial-next" class="acct-button">Next</button></div>
+                  <div class="tutorial-controls"><button id="tutorial-skip" class="link-button">Skip tutorial</button><button id="tutorial-next" class="acct-button">Start practice</button></div>
                 </section>
               </div>
               <div id="start-screen" class="overlay-screen">
@@ -450,6 +450,8 @@
                     <div class="tp-actions">
                       <button id="start-button" class="cast-button">ENTER THE ARENA</button>
                       <button id="train-button" class="quiet-button">Training Yard</button>
+                      <button id="replay-tutorial" class="quiet-button">Practice lesson</button>
+                      <button id="open-journal" class="quiet-button">Spell Journal</button>
                       <button id="open-tree-button" class="quiet-button">Skill Tree</button>
                       <button id="open-cosmetics-button" class="quiet-button" data-cosmetics-open>Cosmetics</button>
                     </div>
@@ -507,6 +509,25 @@
                 </div>
               </div>
 
+              <aside id="practice-lesson" class="practice-lesson" hidden aria-live="polite">
+                <strong id="lesson-title"></strong><p id="lesson-copy"></p>
+                <small>Esc to pause or skip the lesson</small>
+              </aside>
+              <div id="journal-screen" class="overlay-screen hidden" role="dialog" aria-modal="true" aria-labelledby="journal-title">
+                <section class="profile-card journal-card">
+                  <h2 id="journal-title">Spell Journal</h2>
+                  <p id="journal-summary"></p>
+                  <p>Cast a named spell to discover it here. A stored card alone does not count. Unlock more named spells in the Skill Tree; fusion spells also require their schools in the chant.</p>
+                  <p>A bare starter name is weaker outside a Mana Zone. A fuller chant can strengthen a named spell; arbitrary combinations do not create new spells.</p>
+                  <p>Affinity: matching starter spells have 10% shorter cooldown, but no damage bonus. Skill-tree attacks use their primary school: a match gives 10% more damage and 10% shorter cooldown, including for multi-school abilities. Healing amounts are not increased.</p>
+                  <h3>Starter spells</h3><ul id="journal-starters"></ul>
+                  <h3>Cast discoveries</h3><ul id="journal-discoveries"></ul>
+                  <h3>Achievements</h3><p>Permanent, optional milestones. Spell mastery titles are cosmetic and give no stat bonuses.</p><ul id="journal-achievements"></ul>
+                  <h3>School mastery</h3><p>Projectile starters and most skill-tree casts earn school mastery. Heal and named self-buffs do not.</p><p id="journal-mastery"></p>
+                  <button id="close-journal" class="acct-button">Close</button>
+                </section>
+              </div>
+
               <!-- ============================ PAUSE MENU ========================= -->
               <div id="menu-screen" class="overlay-screen hidden">
                 <div class="screen-card small">
@@ -517,6 +538,8 @@
                   </div>
                   <div class="pause-actions">
                     <button id="resume-button" class="cast-button">RETURN TO THE ARENA</button>
+                    <button id="pause-journal" class="quiet-button">Spell Journal</button>
+                    <button id="pause-skip-lesson" class="quiet-button" hidden>Skip practice lesson</button>
                     <button id="pause-tree-button" class="quiet-button">Skill Tree · <b id="pause-points">0</b> pts · Lv <b id="pause-level">1</b></button>
                     <button id="pause-cosmetics-button" class="quiet-button" data-cosmetics-open>Cosmetics</button>
                     <button id="pause-settings-button" class="quiet-button" data-settings-open>Settings</button>
@@ -806,6 +829,9 @@
                     <div class="tabs-row">
                       <div class="map-legend" id="map-legend"></div>
                       <div class="map-actions">
+                        <label class="role-filter" title="Optional navigation hints; nodes can have multiple roles and prerequisites still apply.">Role <select id="tree-role" aria-label="Filter abilities by role">
+                          <option value="">All roles</option><option>Destruction</option><option>Protection</option><option>Mobility</option><option>Utility</option>
+                        </select></label>
                         <button type="button" class="map-btn wide" id="map-elements">Elements</button>
                         <button type="button" class="map-btn wide" id="map-fit">Everything</button>
                         <button type="button" class="map-btn" id="map-zoom-out" aria-label="Zoom out">−</button>

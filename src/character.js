@@ -37,6 +37,27 @@ const BODY_SCALE = 0.62;
  */
 export const REMOTE_BODY_SCALE = 1;
 
+// One soft, reusable particle texture for every character and aura. It does not
+// depend on a DOM canvas, so previews and headless geometry tests use it too.
+let auraParticleTexture;
+function getAuraParticleTexture() {
+  if (auraParticleTexture) return auraParticleTexture;
+  const size = 64;
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const dx = (x + 0.5 - size / 2) / (size / 2);
+    const dy = (y + 0.5 - size / 2) / (size / 2);
+    const d = Math.sqrt(dx * dx + dy * dy);
+    const alpha = Math.pow(Math.max(0, 1 - d), 2.2);
+    const i = (y * size + x) * 4;
+    data[i] = data[i + 1] = data[i + 2] = 255;
+    data[i + 3] = Math.round(alpha * 255);
+  }
+  auraParticleTexture = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  auraParticleTexture.needsUpdate = true;
+  return auraParticleTexture;
+}
+
 export function buildCharacter() {
   const root = new THREE.Group();
   root.scale.setScalar(BODY_SCALE);
@@ -386,6 +407,7 @@ export function buildCharacter() {
    */
   const skull = new THREE.Mesh(new THREE.SphereGeometry(0.148, 18, 16), skinMat);
   skull.scale.set(1, 1.08, 0.98);
+  skull.name = 'character-skull';
   skull.castShadow = true;
   head.add(skull);
 
@@ -542,18 +564,7 @@ export function buildCharacter() {
    * so applyLook can recolour it without touching geometry.
    */
   const hatGroup = new THREE.Group();
-  /*
-   * Every hat below is authored against the *original* 0.185 skull, because that
-   * is the head they were designed on and re-deriving a hundred cone radii for a
-   * smaller one would be a hundred chances to get one wrong. The head shrank to
-   * 0.148, so the whole hat is scaled by that ratio instead: one number, applied
-   * once, and every hat keeps the fit it was drawn for.
-   *
-   * Without this the hood swallowed the face — the muzzle of a hat built for a
-   * 0.185 head sits past the nose of a 0.148 one.
-   */
-  const HEAD_TO_HAT = 0.148 / 0.185;
-  hatGroup.scale.setScalar(HEAD_TO_HAT);
+  hatGroup.name = 'character-headwear';
   head.add(hatGroup);
 
   let hatMats = [];
@@ -608,6 +619,10 @@ export function buildCharacter() {
    */
   function buildHat(kind, color, accent) {
     clearHat();
+    // Hats are authored around the head, not scaled down inside it. The hood
+    // surrounds the face while brimmed hats sit a little higher on the crown.
+    hatGroup.scale.setScalar(kind === 'hood' ? 1.08 : 1.16);
+    hatGroup.position.y = kind === 'hood' ? 0 : 0.045;
     const cloth = hatMaterial(color, 0.92, THREE.DoubleSide);
     const metal = hatMetalMaterial(accent, 0.3);
     const glow = (hex) => {
@@ -656,53 +671,31 @@ export function buildCharacter() {
        * unmistakably cloth.
        */
       case 'hood': {
+        // An open-front shell plus a complete cap: the cloth wraps the sides
+        // and back without drawing a solid sphere over the eyes and nose.
+        const opening = 0.78;
         const hood = new THREE.Mesh(
-          // A full sphere, clipped at the mouth line: it covers the crown rather
-          // than perching on it, and the cut leaves the face clear.
-          new THREE.SphereGeometry(0.185, 16, 14, 0, Math.PI * 2, 0, Math.PI * 0.74),
-          cloth,
+          new THREE.SphereGeometry(0.188, 32, 20, Math.PI / 2 + opening,
+            Math.PI * 2 - opening * 2, 0, Math.PI * 0.74), cloth,
         );
-        /*
-         * Pulled back and up, not scaled forward. The first attempt sat the sphere
-         * over the face and swallowed the eyes, which traded one bad silhouette
-         * (bald head) for another (featureless egg).
-         */
-        hood.position.set(0, 0.062, -0.038);
-        hood.rotation.x = -0.22;
-        hood.scale.set(1.06, 1.02, 1.04);
+        hood.position.set(0, 0.002, -0.012);
         hatGroup.add(hood);
 
-        // The opening: a ring of cloth framing the face, tilted back so the
-        // brow is shaded and the eyes are still lit.
-        const frame = new THREE.Mesh(
-          new THREE.TorusGeometry(0.148, 0.019, 6, 20, Math.PI * 1.45),
-          cloth,
+        const cap = new THREE.Mesh(
+          new THREE.SphereGeometry(0.188, 24, 12, 0, Math.PI * 2, 0, Math.PI * 0.32), cloth,
         );
-        frame.position.set(0, 0.03, 0.062);
-        frame.rotation.set(1.24, 0, Math.PI * 0.78);
+        cap.position.copy(hood.position);
+        hatGroup.add(cap);
+
+        // A soft fabric opening frames the face instead of crossing it.
+        const frame = new THREE.Mesh(new THREE.TorusGeometry(0.165, 0.012, 8, 32), cloth);
+        frame.position.set(0, 0.005, 0.135);
+        frame.scale.set(1, 1.08, 1);
         hatGroup.add(frame);
 
-        /*
-         * The hood's hem, just above the brow.
-         *
-         * This was a gold torus, which at turntable scale read as a bright visor
-         * strapped across the face — the eye went to the band instead of the
-         * eyes. It is now a thin cloth roll in the darker robe tone, so it
-         * separates hood from face without competing with either.
-         */
-        const hemRoll = new THREE.Mesh(
-          new THREE.TorusGeometry(0.158, 0.009, 5, 22, Math.PI * 0.82),
-          hatMaterial(ROBE, 0.95, THREE.DoubleSide),
-        );
-        hemRoll.position.set(0, 0.078, 0.026);
-        hemRoll.rotation.set(1.5, 0, Math.PI * 0.59);
-        hatGroup.add(hemRoll);
-
-        // The point, falling back over the shoulders instead of standing up.
-        const tip = point(0.062, 0.26, 0, 0.2, -0.075, -0.62);
+        const tip = point(0.075, 0.27, 0, 0.225, -0.09, -0.55);
         tip.rotation.z = 0.12;
-        const tip2 = point(0.04, 0.16, 0.01, 0.31, -0.15, -1.02);
-        void tip2;
+        point(0.045, 0.16, 0.01, 0.32, -0.16, -0.95);
         break;
       }
 
@@ -1174,25 +1167,28 @@ export function buildCharacter() {
 
   // ---------------------------------------------------------------- aura
   /*
-   * Rings of light that turn around the mage. They live on the root rather than
-   * the head so they hang at the body, and are deliberately additive and faint:
-   * an aura is atmosphere, and must never obscure the arena behind it.
-   *
-   * `none` is a real option and builds nothing, which is what a player who has
-   * not summoned an aura yet wears.
+   * Each aura surrounds the whole body with softly animated light and motes,
+   * while its individual rings and ornaments retain its identity. The empty
+   * option builds nothing; geometry is cosmetic and never affects combat.
    */
   const auraGroup = new THREE.Group();
+  auraGroup.name = 'character-aura';
   root.add(auraGroup);
 
   let auraMats = [];
+  let auraAtmosphere = null;
   function clearAura() {
     while (auraGroup.children.length) {
       const child = auraGroup.children[0];
       auraGroup.remove(child);
       child.traverse((part) => part.geometry?.dispose());
     }
-    for (const mat of new Set(auraMats)) mat.dispose();
+    for (const mat of new Set(auraMats)) {
+      if (mat.userData.ownsAuraTexture) mat.map?.dispose();
+      mat.dispose();
+    }
     auraMats = [];
+    auraAtmosphere = null;
   }
 
   function auraMaterial(hex, opacity = 0.5) {
@@ -1208,11 +1204,106 @@ export function buildCharacter() {
     return m;
   }
 
+  /** Two soft translucent volumes and a single batched cloud of drifting lights. */
+  function buildAuraAtmosphere(kind, color, accent) {
+    const motion = {
+      emberdrift: 0.52, mothlight: 0.23, tidehalo: 0.19, verdancle: 0.3,
+      stormring: 0.58, solar: 0.28, voidwake: 0.17, aetherloop: 0.35, sunhaze: 0.24,
+    }[kind] ?? 0.28;
+    const shells = [];
+    const shell = (name, scale, strength, base, secondary) => {
+      const material = new THREE.ShaderMaterial({
+        uniforms: {
+          uColor: { value: new THREE.Color(base) },
+          uAccent: { value: new THREE.Color(secondary) },
+          uTime: { value: 0 },
+          uStrength: { value: strength },
+        },
+        transparent: true, depthWrite: false, side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        vertexShader: `
+          varying vec3 vLocal;
+          varying vec3 vNormalView;
+          varying vec3 vView;
+          void main() {
+            vLocal = position;
+            vNormalView = normalize(normalMatrix * normal);
+            vec4 viewPos = modelViewMatrix * vec4(position, 1.0);
+            vView = -viewPos.xyz;
+            gl_Position = projectionMatrix * viewPos;
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uColor;
+          uniform vec3 uAccent;
+          uniform float uTime;
+          uniform float uStrength;
+          varying vec3 vLocal;
+          varying vec3 vNormalView;
+          varying vec3 vView;
+          void main() {
+            float rim = pow(1.0 - abs(dot(normalize(vNormalView), normalize(vView))), 1.6);
+            float flow = 0.5 + 0.5 * sin(vLocal.y * 8.0 + vLocal.x * 4.0 - uTime * 1.4);
+            float wisps = 0.72 + 0.28 * sin(vLocal.z * 7.0 - vLocal.y * 5.0 + uTime * 0.8);
+            float fade = smoothstep(-1.02, -0.65, vLocal.y) * (1.0 - smoothstep(0.55, 1.02, vLocal.y));
+            vec3 tint = mix(uColor, uAccent, 0.12 + flow * 0.30);
+            gl_FragColor = vec4(tint * (1.0 + rim * 0.35), uStrength * (0.24 + rim * 0.76) * wisps * fade);
+            #include <tonemapping_fragment>
+            #include <colorspace_fragment>
+          }
+        `,
+      });
+      // Double-sided transparent meshes otherwise cost two draw calls each.
+      material.forceSinglePass = true;
+      auraMats.push(material);
+      const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 18), material);
+      mesh.name = name;
+      mesh.position.y = 0.95;
+      mesh.scale.set(...scale);
+      mesh.userData.auraAtmosphere = true;
+      auraGroup.add(mesh);
+      shells.push(mesh);
+    };
+    shell('aura-glow-inner', [0.61, 1.02, 0.61], 0.33, color, accent);
+    shell('aura-glow-outer', [0.82, 1.14, 0.82], 0.22, color, accent);
+
+    const count = 56;
+    const positions = new Float32Array(count * 3);
+    const seeds = Array.from({ length: count }, (_, i) => ({
+      angle: i * 2.399963,
+      radius: 0.42 + ((i * 17) % 29) / 29 * 0.34,
+      phase: ((i * 37) % count) / count,
+      speed: 0.7 + ((i * 13) % 11) / 20,
+    }));
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    // Each aura owns its texture wrapper, so removing a remote mage cannot
+    // dispose the texture still in use by another character.
+    const particleTexture = getAuraParticleTexture().clone();
+    particleTexture.needsUpdate = true;
+    const material = new THREE.PointsMaterial({
+      color: accent, map: particleTexture, size: 0.21, sizeAttenuation: true,
+      transparent: true, opacity: 0.82, depthWrite: false, blending: THREE.AdditiveBlending,
+    });
+    material.userData.auraRole = 'accent';
+    material.userData.ownsAuraTexture = true;
+    auraMats.push(material);
+    const particles = new THREE.Points(geometry, material);
+    particles.name = 'aura-glow-motes';
+    particles.frustumCulled = false;
+    particles.userData.auraAtmosphere = true;
+    auraGroup.add(particles);
+    auraAtmosphere = { shells, particles, positions, seeds, motion };
+  }
+
   function buildAura(kind, color, accent) {
     clearAura();
     if (!kind || kind === 'none') return;
     const hot = auraMaterial(accent, 0.55);
     const cool = auraMaterial(color, 0.4);
+    hot.userData.auraRole = 'accent';
+    cool.userData.auraRole = 'color';
+    buildAuraAtmosphere(kind, color, accent);
 
     switch (kind) {
       case 'emberdrift': {
@@ -1291,7 +1382,9 @@ export function buildCharacter() {
         ring.position.y = 0.75;
         ring.rotation.x = Math.PI / 2;
         auraGroup.add(ring);
-        const shell = new THREE.Mesh(new THREE.SphereGeometry(0.68, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.5), hot);
+        const veil = auraMaterial(accent, 0.10);
+        veil.userData.auraRole = 'accent';
+        const shell = new THREE.Mesh(new THREE.SphereGeometry(0.68, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.5), veil);
         shell.position.y = 0.85;
         auraGroup.add(shell);
         break;
@@ -1324,15 +1417,30 @@ export function buildCharacter() {
         auraGroup.add(ring);
       }
     }
+    updateAura(0);
   }
 
-  /** Turn the rings. Cheap enough to run every frame; nothing to animate if bare. */
+  /** Animate the surrounding glow, drifting motes and signature details. */
   function updateAura(t) {
     if (!auraGroup.children.length) return;
-    auraGroup.rotation.y = t * 0.45;
+    auraGroup.rotation.y = t * 0.25;
+    if (auraAtmosphere) {
+      const { shells, particles, positions, seeds, motion } = auraAtmosphere;
+      for (const mesh of shells) mesh.material.uniforms.uTime.value = t * (0.6 + motion);
+      for (let i = 0; i < seeds.length; i++) {
+        const seed = seeds[i];
+        const angle = seed.angle + t * motion * seed.speed;
+        const rise = (seed.phase + t * motion * 0.22 * seed.speed) % 1;
+        const radius = seed.radius + Math.sin(t * 0.8 + seed.angle) * 0.035;
+        positions[i * 3] = Math.cos(angle) * radius;
+        positions[i * 3 + 1] = 0.12 + rise * 1.8;
+        positions[i * 3 + 2] = Math.sin(angle) * radius;
+      }
+      particles.geometry.attributes.position.needsUpdate = true;
+    }
     for (let i = 0; i < auraGroup.children.length; i++) {
       const c = auraGroup.children[i];
-      // Each ring breathes on its own phase so the aura never pulses in unison.
+      if (c.userData.auraAtmosphere) continue;
       const bob = Math.sin(t * 1.1 + i * 0.9);
       if (c.geometry?.type === 'TorusGeometry') {
         c.userData.baseY ??= c.position.y;
@@ -1413,9 +1521,13 @@ export function buildCharacter() {
         buildAura(auraKind, look.auraColor ?? look.trim, look.auraAccent ?? look.trim);
         currentAura = auraKind;
       } else {
-        const [hot, cool] = auraMats;
-        if (cool && typeof look.auraColor === 'number') cool.color.setHex(look.auraColor);
-        if (hot && typeof look.auraAccent === 'number') hot.color.setHex(look.auraAccent);
+        for (const material of auraMats) {
+          const role = material.userData.auraRole;
+          if (role === 'color' && typeof look.auraColor === 'number') material.color.setHex(look.auraColor);
+          if (role === 'accent' && typeof look.auraAccent === 'number') material.color.setHex(look.auraAccent);
+          if (material.uniforms?.uColor && typeof look.auraColor === 'number') material.uniforms.uColor.value.setHex(look.auraColor);
+          if (material.uniforms?.uAccent && typeof look.auraAccent === 'number') material.uniforms.uAccent.value.setHex(look.auraAccent);
+        }
       }
     },
 

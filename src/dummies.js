@@ -248,6 +248,7 @@ function createDummy(x, z, index) {
 export function createDummies(scene) {
   const dummies = [];
   const count = 7;
+  let enabled = true;
 
   for (let i = 0; i < count; i++) {
     const a = (i / count) * Math.PI * 2 + 0.32;
@@ -264,6 +265,7 @@ export function createDummies(scene) {
   return {
     list: dummies,
     update(dt, cameraPos, elapsed, minions = []) {
+      if (!enabled) return;
       for (const d of dummies) d.update(dt, cameraPos, elapsed, minions);
     },
     /**
@@ -291,6 +293,7 @@ export function createDummies(scene) {
       return out;
     },
     respawnAll() {
+      if (!enabled) return;
       for (const d of dummies) {
         d.alive = true;
         d.hp = d.maxHp;
@@ -315,10 +318,15 @@ export function createDummies(scene) {
      * special-case "dead" dummies that are still standing there.
      */
     setEnabled(on) {
+      enabled = Boolean(on);
       for (const d of dummies) {
-        d.group.visible = Boolean(on);
-        d.alive = Boolean(on);
-        if (on) {
+        d.group.visible = enabled;
+        d.alive = enabled;
+        if (!enabled) {
+          d.hits.length = 0;
+          if (d.receivedHits) d.receivedHits.length = 0;
+        }
+        if (enabled) {
           d.hp = d.maxHp;
           d.group.rotation.z = 0;
           d.body.scale.setScalar(1);

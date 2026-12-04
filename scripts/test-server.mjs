@@ -193,6 +193,7 @@ console.log('arena behaviour (live server)');
   send(a, { t: 'hit', target: bId, amount: 18 });
   await wait(200);
   check('damage is blocked during preparation', !b.events.some((e) => e.t === 'damage'));
+  check('unaccepted prep hits are never confirmed to the attacker', !a.events.some((e) => e.t === 'hit-confirmed'));
   const live = await until(a, (e) => e.t === 'room' && e.round?.phase === 'live', (PREP_SECONDS + 2) * 1000);
   check('combat starts after the full prep deadline', Boolean(live) && live.round.serverTime >= two.round.endsAt);
   const c = client(url); await new Promise((res) => c.once('open', res));
@@ -214,35 +215,32 @@ console.log('arena behaviour (live server)');
     'the shooter is not told they hurt themselves',
     !a.events.some((e) => e.t === 'damage'),
   );
+  const confirmed = await until(a, (e) => e.t === 'hit-confirmed');
+  check('attacker sees the same server-confirmed damage and health as victim', confirmed?.target === bId && confirmed.amount === dmg?.amount && confirmed.hp === dmg?.hp);
+  const hpSnapshot = await until(b, (e) => e.t === 'snapshot' && e.players?.[bId]?.hp === STARTING_HP - 18);
+  check('position snapshots carry authoritative health to the victim', Boolean(hpSnapshot));
 
-  // 2. The rate limit: faster than the fastest spell could physically land.
-  send(a, { t: 'hit', target: bId, amount: 18 });
-  await wait(150);
-  check(
-    'a claim faster than the rate limit is refused',
-    b.events.filter((e) => e.t === 'damage').length === 1,
-    'the server must not machine-gun damage',
-  );
+  // Overlapping ticks and several targets are legitimate: no per-hit cooldown.
+  const previousCount = b.events.filter((e) => e.t === 'damage').length;
+  for (let i = 0; i < 4; i++) send(a, { t: 'hit', target: bId, amount: 2 });
+  await until(b, () => b.events.filter((e) => e.t === 'damage').length >= previousCount + 4, 3000);
+  check('rapid multi-hit claims all apply', b.events.filter((e) => e.t === 'damage').length === previousCount + 4);
+  check('rapid hits leave the expected authoritative health', b.events.filter((e) => e.t === 'damage').at(-1)?.hp === STARTING_HP - 26);
+  check('every accepted rapid hit is confirmed', a.events.filter((e) => e.t === 'hit-confirmed').length === 5);
 
-  // 3. After the gap, the next claim is fine again — and a nonsense amount
-  //    falls back to the default rather than to zero or NaN.
-  await wait(400);
   send(a, { t: 'hit', target: bId, amount: 'banana' });
-  const dmg2 = await until(b, (e) => e.t === 'damage' && e !== dmg, 3000);
-  check(
-    'a non-numeric claim amount falls back to 18',
-    dmg2?.amount === 18 && dmg2?.hp === STARTING_HP - 36,
-    `got ${JSON.stringify(dmg2)}`,
-  );
+  const dmg2 = await until(b, (e) => e.t === 'damage' && e.hp === STARTING_HP - 44, 3000);
+  check('a non-numeric claim amount falls back to 18', dmg2?.amount === 18, `got ${JSON.stringify(dmg2)}`);
 
   // 4. Hits on yourself, on the dead, and on nobody are all ignored.
   await wait(400);
+  const ackBeforeInvalid = a.events.filter((e) => e.t === 'hit-confirmed').length;
   send(a, { t: 'hit', target: aId, amount: 18 });
   send(a, { t: 'hit', target: 'no-such-mage', amount: 18 });
   await wait(300);
   check(
     'self-hits and hits on nobody change nothing',
-    !a.events.some((e) => e.t === 'damage'),
+    !a.events.some((e) => e.t === 'damage') && a.events.filter((e) => e.t === 'hit-confirmed').length === ackBeforeInvalid,
   );
 
   // 5. The killing blow: clamped damage, a kill broadcast worth 40, and the
@@ -251,6 +249,11 @@ console.log('arena behaviour (live server)');
   send(a, { t: 'hit', target: bId, amount: 999 });
   const kill = await until(a, (e) => e.t === 'kill', 3000);
   check('the killing blow produces a kill', Boolean(kill));
+  const finishedStats = await until(a, (e) => e.t === 'room' && e.round?.phase === 'finished');
+  check('round summary counts server-confirmed damage without overkill', finishedStats?.members.find((m) => m.id === aId)?.roundStats?.damageDealt === STARTING_HP && finishedStats?.members.find((m) => m.id === bId)?.roundStats?.damageTaken === STARTING_HP);
+  const killConfirm = [...a.events].reverse().find((e) => e.t === 'hit-confirmed');
+  const killDamage = [...b.events].reverse().find((e) => e.t === 'damage');
+  check('overkill confirmation reports the health actually removed', killConfirm?.amount === STARTING_HP - 44 && killConfirm?.hp === 0 && killDamage?.amount === killConfirm?.amount);
   check(
     `the kill pays exactly ${FRAGMENTS_PER_KILL} fragments`,
     kill?.fragments === FRAGMENTS_PER_KILL,
@@ -281,6 +284,7 @@ console.log('arena behaviour (live server)');
   const next = await until(b, (e) => e.t === 'room' && e.round?.phase === 'prep' && e.round.number === two.round.number + 1, (ROUND_END_SECONDS + 2) * 1000);
   check('next round starts automatically with a fresh ten second prep', Boolean(next) && Math.abs(next.round.endsAt - next.round.serverTime - PREP_SECONDS) < .3);
   check('eliminated and late mages return with full health', next?.members.filter((m) => m.alive && m.participating && m.hp === STARTING_HP).length === 3);
+  check('new round clears round damage statistics', next?.members.every((m) => m.roundStats?.damageDealt === 0 && m.roundStats?.damageTaken === 0 && m.roundStats?.hits === 0));
   c.close();
 
   a.close();
@@ -411,6 +415,9 @@ console.log('arena behaviour (live server)');
   await joinArena(defender, 'Defender');
   const room = await until(attacker, (e) => e.t === 'room' && e.members?.length === 2);
   const target = room.members.find((m) => m.name === 'Defender').id;
+  const secondTarget = client(url); await new Promise((res) => secondTarget.once('open', res));
+  const third = await joinArena(secondTarget, 'Third mage');
+  const secondId = third.welcome.you;
   await until(attacker, (e) => e.t === 'room' && e.round?.phase === 'live', (PREP_SECONDS + 2) * 1000);
   send(attacker, { t: 'state', x: 0, y: 0, z: -5, yaw: 0 });
   send(defender, { t: 'state', x: 0, y: 0, z: 0, yaw: 0, guarding: true });
@@ -418,6 +425,8 @@ console.log('arena behaviour (live server)');
   send(attacker, { t: 'hit', target, amount: 40 });
   const front = await until(defender, (e) => e.t === 'damage');
   check('front guard halves damage and reports blocked damage', front?.amount === 20 && front?.blocked === 20, JSON.stringify(front));
+  const guardAck = await until(attacker, (e) => e.t === 'hit-confirmed');
+  check('attacker confirmation reflects guarded damage', guardAck?.amount === 20 && guardAck.blocked === 20 && guardAck.hp === front?.hp);
   await wait(400);
   send(defender, { t: 'state', x: 0, y: 0, z: 0, yaw: Math.PI, guarding: true });
   await wait(120);
@@ -429,6 +438,23 @@ console.log('arena behaviour (live server)');
   send(attacker, { t: 'hit', target, amount: 40, dx: 0, dz: -1 });
   const incoming = await until(defender, (e) => e.t === 'damage' && e !== front && e !== back);
   check('guard follows the projectile path instead of the caster position', incoming?.amount === 20 && incoming?.blocked === 20, JSON.stringify(incoming));
+  const beforeFirst = defender.events.filter((e) => e.t === 'damage').length;
+  const beforeSecond = secondTarget.events.filter((e) => e.t === 'damage').length;
+  for (let i = 0; i < 4; i++) {
+    send(attacker, { t: 'hit', target, amount: 1 });
+    send(attacker, { t: 'hit', target: secondId, amount: 1 });
+  }
+  await until(secondTarget, () => secondTarget.events.filter((e) => e.t === 'damage').length >= beforeSecond + 4, 3000);
+  await wait(100);
+  check('simultaneous claims damage multiple players independently', defender.events.filter((e) => e.t === 'damage').length === beforeFirst + 4 && secondTarget.events.filter((e) => e.t === 'damage').length === beforeSecond + 4);
+  const spamBefore = defender.events.filter((e) => e.t === 'damage').length;
+  const spamAcks = attacker.events.filter((e) => e.t === 'hit-confirmed').length;
+  for (let i = 0; i < 100; i++) send(attacker, { t: 'hit', target, amount: 1 });
+  await wait(400);
+  const accepted = defender.events.filter((e) => e.t === 'damage').length - spamBefore;
+  check('spam remains bounded and only accepted claims are confirmed', accepted > 0 && accepted < 75 && attacker.events.filter((e) => e.t === 'hit-confirmed').length - spamAcks === accepted, `accepted ${accepted}`);
+  secondTarget.close();
+  await until(defender, (e) => e.t === 'peerleft' && e.id === secondId);
   attacker.close();
   const departureWin = await until(defender, (e) => e.t === 'room' && e.round?.phase === 'finished');
   check('last survivor wins when an opponent leaves', departureWin?.round?.winner?.name === 'Defender' && departureWin.members.find((m) => m.name === 'Defender').wins === 1);

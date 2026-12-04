@@ -10,6 +10,7 @@
  * screen, pointing forward.
  */
 import * as THREE from 'three';
+import { castGesture } from './cast-feedback.js';
 import { buildHand } from './hand.js';
 
 // Camera-space placement. The model is built at ~0.33m tall and then scaled
@@ -178,6 +179,7 @@ export function createWand(camera) {
   let kick = 0;
   let bob = 0;
   let charge = 0;
+  let gesture = null;
   const tint = neutral.clone();
   const targetTint = neutral.clone();
   let glowStrength = 1;
@@ -206,8 +208,9 @@ export function createWand(camera) {
     },
 
     /** Recoil pulse (0..1). */
-    kick(strength = 1) {
+    kick(strength = 1, delivery = 'bolt', element = 'arcane') {
       kick = Math.min(1, Math.max(kick, strength));
+      gesture = { elapsed: 0, duration: 0.3 + Math.min(1, Math.max(0, strength)) * 0.18, strength, delivery, element };
     },
 
     update(dt, { moving = 0, speed = 0, typing = false, charging = 0 } = {}) {
@@ -219,21 +222,23 @@ export function createWand(camera) {
       bob += ((moving ? Math.min(1, speed / 6) : 0) - bob) * Math.min(1, dt * 6);
       charge += (charging - charge) * Math.min(1, dt * 5);
 
+      if (gesture) { gesture.elapsed += dt; if (gesture.elapsed >= gesture.duration) gesture = null; }
+      const pose = gesture ? castGesture(gesture.delivery, gesture.element, gesture.elapsed / gesture.duration, gesture.strength) : { x: 0, y: 0, z: 0, pitch: 0, yaw: 0, roll: 0 };
       const breath = Math.sin(t * 1.6) * 0.0035;
       const walkY = Math.sin(t * 9) * 0.008 * bob;
       const walkRoll = Math.sin(t * 9 + 1.1) * 0.03 * bob;
       const breathRot = Math.sin(t * 1.6 + 0.7) * 0.014;
 
       root.position.set(
-        THREE.MathUtils.lerp(REST_POS.x, AIM_POS.x, raise) + breath * 0.5,
-        THREE.MathUtils.lerp(REST_POS.y, AIM_POS.y, raise) + breath + walkY,
-        THREE.MathUtils.lerp(REST_POS.z, AIM_POS.z, raise) - kick * 0.045,
+        THREE.MathUtils.lerp(REST_POS.x, AIM_POS.x, raise) + breath * 0.5 + pose.x,
+        THREE.MathUtils.lerp(REST_POS.y, AIM_POS.y, raise) + breath + walkY + pose.y,
+        THREE.MathUtils.lerp(REST_POS.z, AIM_POS.z, raise) - kick * 0.045 + pose.z,
       );
 
       root.rotation.set(
-        THREE.MathUtils.lerp(REST_ROT.x, AIM_ROT.x, raise) + breathRot + kick * 0.3,
-        THREE.MathUtils.lerp(REST_ROT.y, AIM_ROT.y, raise) + Math.sin(t * 1.05) * 0.03,
-        THREE.MathUtils.lerp(REST_ROT.z, AIM_ROT.z, raise) + walkRoll - kick * 0.12,
+        THREE.MathUtils.lerp(REST_ROT.x, AIM_ROT.x, raise) + breathRot + kick * 0.3 + pose.pitch,
+        THREE.MathUtils.lerp(REST_ROT.y, AIM_ROT.y, raise) + Math.sin(t * 1.05) * 0.03 + pose.yaw,
+        THREE.MathUtils.lerp(REST_ROT.z, AIM_ROT.z, raise) + walkRoll - kick * 0.12 + pose.roll,
       );
 
       // Element tint eases in so switching element doesn't snap.
