@@ -3,6 +3,7 @@
  * Bright blue sky, green grass, one wide-open arena field and rolling hills.
  */
 import * as THREE from 'three';
+import { ARENA_BOUNDARY_RADIUS } from './arena-bounds.js';
 
 function hash(x, y) {
   const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
@@ -94,6 +95,7 @@ export function createWorld(scene) {
       midColor: { value: new THREE.Color(0x5cc0ff) },
       bottomColor: { value: new THREE.Color(0xcbecff) },
       night: { value: 0 },
+      space: { value: 0 },
       sunDir: { value: new THREE.Vector3(-0.45, 0.72, 0.52).normalize() },
     },
     vertexShader: /* glsl */ `
@@ -110,6 +112,7 @@ export function createWorld(scene) {
       uniform vec3 bottomColor;
       uniform vec3 sunDir;
       uniform float night;
+      uniform float space;
       varying vec3 vWorld;
       void main() {
         vec3 dir = normalize(vWorld);
@@ -129,7 +132,15 @@ export function createWorld(scene) {
         color += vec3(1.0, 0.95, 0.82) * (sun * 1.6 + halo + warm);
         color += vec3(0.82, 0.91, 1.0) * haze;
         vec3 nightColor = mix(vec3(0.075, 0.10, 0.19), vec3(0.012, 0.018, 0.065), smoothstep(0.0, 0.85, h));
-        gl_FragColor = vec4(mix(color, nightColor, night), 1.0);
+        // Sparse procedural stars: no additional meshes or textures.
+        if (space > 0.001) {
+          vec3 cell = floor(dir * 420.0);
+          float star = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+          vec3 spaceColor = mix(vec3(0.025, 0.035, 0.12), vec3(0.003, 0.005, 0.025), h);
+          spaceColor += vec3(step(0.997, star) * 0.8);
+          color = mix(color, spaceColor, space);
+        }
+        gl_FragColor = vec4(mix(color, nightColor, night * (1.0 - space * 0.7)), 1.0);
       }
     `,
   });
@@ -138,12 +149,18 @@ export function createWorld(scene) {
   scene.add(sky);
   const dayFog = new THREE.Color(0x9fd9ff);
   const nightFog = new THREE.Color(0x192343);
-  let nightBlend = 0;
+  const spaceFog = new THREE.Color(0x10152e);
+  let nightBlend = 0, spaceBlend = 0;
+  world.setAltitude = (height, active, dt) => {
+    const target = active ? THREE.MathUtils.smoothstep(height, 45, 85) : 0;
+    spaceBlend += (target - spaceBlend) * (1 - Math.exp(-Math.max(0, dt) * 2));
+    skyMat.uniforms.space.value = spaceBlend;
+  };
   world.setZoneNight = (inside, dt) => {
     nightBlend += ((inside ? 1 : 0) - nightBlend) * (1 - Math.exp(-Math.max(0, dt) * 2));
     skyMat.uniforms.night.value = nightBlend;
-    scene.fog.color.copy(dayFog).lerp(nightFog, nightBlend);
-    scene.background.copy(dayFog).lerp(nightFog, nightBlend);
+    scene.fog.color.copy(dayFog).lerp(nightFog, nightBlend).lerp(spaceFog, spaceBlend);
+    scene.background.copy(scene.fog.color);
   };
 
   // -------------------------------------------------------------- lighting
@@ -288,6 +305,31 @@ export function createWorld(scene) {
     treeGroup.add(tree);
   }
 
+  // A visible arcane barrier matches the full-height circular movement limit.
+  // It is deliberately translucent so the landscape beyond remains visible.
+  const boundary = new THREE.Group();
+  boundary.name = 'arena-boundary';
+  const field = new THREE.Mesh(
+    new THREE.CylinderGeometry(ARENA_BOUNDARY_RADIUS, ARENA_BOUNDARY_RADIUS, 24, 96, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0x72bfff, transparent: true, opacity: .085,
+      depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }),
+  );
+  field.position.y = 10;
+  boundary.add(field);
+  const lineMat = new THREE.MeshBasicMaterial({ color: 0x9de9ff, transparent: true, opacity: .53,
+    depthWrite: false, blending: THREE.AdditiveBlending });
+  for (let i = 0; i < 48; i++) {
+    const a = i * Math.PI * 2 / 48;
+    const x = Math.cos(a) * ARENA_BOUNDARY_RADIUS, z = Math.sin(a) * ARENA_BOUNDARY_RADIUS;
+    const base = Math.max(0, groundHeight(x, z));
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(.035, .035, 8, 5), lineMat);
+    post.position.set(x, base + 4, z); boundary.add(post);
+  }
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(ARENA_BOUNDARY_RADIUS, .08, 6, 128), lineMat);
+  rim.rotation.x = Math.PI / 2; rim.position.y = 1.1; boundary.add(rim);
+  scene.add(boundary);
+  world.boundary = boundary;
+
   // --------------------------------------------------------------- grass tufts
   const tuftCount = 5200;
   // Three height segments, not one: the wind bends the blade along a curve,
@@ -365,6 +407,7 @@ export function createWorld(scene) {
   blades.castShadow = true;
   blades.receiveShadow = true;
   scene.add(blades);
+  world.setQuality = (preset) => { blades.count = Math.min(tuftCount, preset?.grassCount ?? tuftCount); };
   updaters.push((t) => {
     windUniform.value = t;
   });

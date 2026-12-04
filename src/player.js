@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import { groundHeight } from './world.js';
 import { surfaceAt } from './cover.js';
+import { PLAYER_BOUNDARY_RADIUS, PLAYER_COLLISION_RADIUS, clampArenaPosition } from './arena-bounds.js';
 
 /*
  * Exported because the multiplayer hitbox needs it: `player.position` is the
@@ -89,7 +90,7 @@ export function createPlayer(camera, domElement) {
   };
 
   /** How wide the player is, for pushing off walls. */
-  const PLAYER_RADIUS = 0.42;
+  const PLAYER_RADIUS = PLAYER_COLLISION_RADIUS;
   /*
    * Capsule height for collision, measured from the feet. A shade under the eye
    * height: the camera sits at the top of the head, and the body ends at the
@@ -263,14 +264,9 @@ export function createPlayer(camera, domElement) {
       }
     }
 
-    // Keep the player inside the arena grounds.
-    const maxRadius = 118;
-    const distFromCenter = Math.hypot(player.position.x, player.position.z);
-    if (distFromCenter > maxRadius) {
-      const k = maxRadius / distFromCenter;
-      player.position.x *= k;
-      player.position.z *= k;
-    }
+    // The boundary is a full-height cylinder: jumping cannot cross it.
+    const bounded = clampArenaPosition(player.position.x, player.position.z);
+    player.position.x = bounded.x; player.position.z = bounded.z;
 
     /*
      * Cover is solid, and it is *swept*.
@@ -323,12 +319,12 @@ export function createPlayer(camera, domElement) {
           lastSafe.x, lastSafe.z, mx, mz, PLAYER_RADIUS, feet, PLAYER_HEIGHT,
         );
         if (ahead && ahead.t < 1 && ahead.wall && ahead.wall.kind !== 'pillar') {
-          const tops = groundHeight(ahead.wall.x, ahead.wall.z) + ahead.wall.h;
+          const tops = ahead.wall.top ?? groundHeight(ahead.wall.x, ahead.wall.z) + ahead.wall.h;
           const rise = tops - feet;
           if (rise > 0 && rise <= STEP_UP) {
             const probe = player.collider.circleCastAt(
               lastSafe.x, lastSafe.z, mx, mz, PLAYER_RADIUS,
-              tops - EYE_HEIGHT, PLAYER_HEIGHT,
+              tops, PLAYER_HEIGHT,
             );
             if (!probe || probe.t >= 1) {
               player.position.y = tops + EYE_HEIGHT;
@@ -365,6 +361,8 @@ export function createPlayer(camera, domElement) {
         player.position.z = solved.z;
       }
 
+      const safe = clampArenaPosition(player.position.x, player.position.z, PLAYER_BOUNDARY_RADIUS);
+      player.position.x = safe.x; player.position.z = safe.z;
       lastSafe.x = player.position.x;
       lastSafe.z = player.position.z;
     }
@@ -440,7 +438,9 @@ export function createPlayer(camera, domElement) {
 
   player.reset = (position = new THREE.Vector3(0, EYE_HEIGHT, 9.5), yaw = Math.PI) => {
     player.position.copy(position);
-    player.position.y = player.getHeight(position.x, position.z);
+    const bounded = clampArenaPosition(player.position.x, player.position.z);
+    player.position.x = bounded.x; player.position.z = bounded.z;
+    player.position.y = player.getHeight(bounded.x, bounded.z, Math.max(0, position.y) + STEP_UP);
     lastSafe.x = player.position.x; lastSafe.z = player.position.z;
     releaseAll();
     player.velocity.set(0, 0, 0);
@@ -448,6 +448,9 @@ export function createPlayer(camera, domElement) {
     player.pitch = -0.03;
     player.onGround = true;
   };
+
+  // Teleports also have to reset the origin used by the swept collision solver.
+  player.syncCollisionOrigin = () => { lastSafe.x = player.position.x; lastSafe.z = player.position.z; };
 
   // Aim ray from the eye through the camera's forward direction.
   const aimDir = new THREE.Vector3();

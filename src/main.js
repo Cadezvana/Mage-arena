@@ -24,7 +24,9 @@ import { createMagicCircle } from './circle.js';
 import { createSpellSystem } from './spells.js';
 import { createPlayer, EYE_HEIGHT } from './player.js';
 import { createDummies } from './dummies.js';
-import { createParkour, isSoloWaitingRoom } from './parkour.js';
+import { createParkour, shouldShowSoloPractice, parkourBearing } from './parkour.js';
+import { PLAYER_BOUNDARY_RADIUS } from './arena-bounds.js';
+import { selectHomingTarget, HOMING_TURN, HOMING_TTL } from './homing.js';
 import { createHud } from './hud.js';
 import { createSettings, QUALITY_PRESETS } from './settings.js';
 import { createSettingsUi } from './settings-ui.js';
@@ -113,15 +115,19 @@ function confirmHitFeedback() {
 // Renderer / scene
 // ---------------------------------------------------------------------------
 
+const settings = createSettings();
+const initialQuality = QUALITY_PRESETS[settings.get('quality')] || QUALITY_PRESETS.performance;
 const canvas = document.getElementById('game');
 const renderer = new THREE.WebGLRenderer({
   canvas,
-  antialias: true,
+  // Higher presets use MSAA in the composer; avoid a costly multisampled
+  // default framebuffer that cannot be switched off after creation.
+  antialias: false,
   powerPreference: 'high-performance',
 });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, initialQuality.pixelRatio));
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.shadowMap.enabled = true;
+renderer.shadowMap.enabled = initialQuality.shadows;
 // Soft shadow filtering: the hard PCF edge on grass and tree dapples read as
 // jaggies at this light angle; the soft variant costs a few taps and removes
 // them. Presets still gate shadows entirely on the performance tier.
@@ -144,7 +150,6 @@ const world = createWorld(scene);
 const hud = createHud();
 const training = createTraining();
 const audio = createAudio();
-const settings = createSettings();
 const settingsUi = createSettingsUi(settings);
 // Progression persists to localStorage; the tree UI is opened from the title
 // page and from the pause menu.
@@ -687,13 +692,24 @@ const net = createMultiplayer({
     direction.normalize();
     const analysis = { substance: substanceForRemote(msg), power: msg.power };
     if (msg.kind === 'bolt' || !msg.kind) {
+      const targetId = msg.homingTarget;
+      const remoteTarget = targetId && targetId !== net.getState().you
+        ? net.remotes().find((r) => r.id === targetId) : null;
+      const target = targetId === net.getState().you ? {
+        get position() { return new THREE.Vector3(player.position.x, player.position.y - EYE_HEIGHT, player.position.z); },
+        get alive() { return !state.arenaDead; },
+      } : remoteTarget ? {
+        get position() { return remoteTarget.position; },
+        get alive() { return net.isRemoteAlive(targetId); },
+      } : null;
       spells.cast({
         element: msg.element || 'arcane',
         power: msg.power || 1,
         damage: msg.damage ?? 10,
         origin,
         direction,
-        speed: 34,
+        speed: msg.speed || 34,
+        homing: target ? { target, turn: msg.homingTurn, ttl: HOMING_TTL } : null,
         title: msg.title || 'Spell',
         spellId: msg.spellId || null,
         analysis,
@@ -773,7 +789,7 @@ const net = createMultiplayer({
         endArena();
       }
       if (st.room && st.status === 'fighting' && !state.arenaActive) enterArena();
-      if (state.arenaActive) syncSoloPractice(st);
+      syncSoloPractice(st);
       const me = st.members.find((m) => m.id === st.you);
       const round = st.round;
       if (st.room && round && me) {
@@ -1381,6 +1397,7 @@ function launchConsecutiveVolley({
       const dir = target.sub(origin).normalize();
       magicCircle.volleyKick(shot.side);
       const echoDamage = damageParts.echoes[index];
+      const homing = abilitySpell ? null : homingFor(dir);
       if (abilitySpell) {
         spells.strike({
           element, elements, delivery: abilitySpell.delivery, damage: echoDamage,
@@ -1394,13 +1411,13 @@ function launchConsecutiveVolley({
       } else {
         spells.cast({
           element, elements, delivery, power: power * CONSECUTIVE_POWER,
-          damage: echoDamage, origin, direction: dir, speed,
+          damage: echoDamage, origin, direction: dir, speed, homing,
           title: `${title} · echo`, spellId, analysis,
           ownerId: net.getState().you || null,
         });
       }
       net.sendCast({ element, title, kind: abilitySpell?.delivery || 'bolt',
-        power: power * CONSECUTIVE_POWER, damage: echoDamage, spellId, origin, direction: dir });
+        power: power * CONSECUTIVE_POWER, damage: echoDamage, spellId, origin, direction: dir, homing, speed });
       magicCircle.burst(0.3);
       audio.cast(element, 0.55);
       wand.kick(0.3, abilitySpell?.delivery || 'bolt', element);
@@ -2045,6 +2062,8 @@ function enterArena() {
   training.setActive(false);
   state.mode = 'arena';
   state.arenaActive = true;
+  state.soloPractice = false;
+  parkour.setEnabled(false);
   state.arenaDead = false;
   state.paused = false;
   state.arenaSince = state.time;
@@ -2123,6 +2142,8 @@ function returnToMenu() {
   // No volley sigils left burning over the menu.
   magicCircle.closeVolley();
   state.started = false;
+  state.soloPractice = false;
+  parkour.setEnabled(false);
   state.paused = false;
   state.arenaDead = false;
   hud.showMenu(false);
@@ -2146,24 +2167,40 @@ function setOnlineScenery(on) {
   dummies.setEnabled?.(!on);
 }
 
-/** Switch local practice props only when membership changes, never on every ping. */
+/** Toggle waiting props for local fallback or an online room with one mage. */
 function syncSoloPractice(netState) {
-  const solo = isSoloWaitingRoom(netState);
+  const solo = shouldShowSoloPractice({
+    started: state.started, mode: state.mode, arenaActive: state.arenaActive, netState,
+  });
   if (solo === state.soloPractice) return;
   state.soloPractice = solo;
   parkour.setEnabled(solo);
-  dummies.setEnabled(solo);
+  // Offline training has its own active dummies; multiplayer fights do not.
+  dummies.setEnabled(solo || (!state.arenaActive && state.mode === 'training'));
   if (solo) {
-    // Leaving a live round can leave its last spectator eliminated and paused.
-    // Solo practice must be playable immediately, without awarding a round win.
     arenaRoundKey = `solo:${performance.now()}`;
     if (state.arenaDead) state.paused = false;
     state.arenaDead = false;
     playerStatus.clear(); playerBuffs.clear(); spells.clearRound();
     state.regen = null;
-    hud.vitals.setVitals({ health: ARENA_HP, mana: hud.vitals.maxMana });
-    hud.toast('Solo practice: targets around the arena · green gate starts parkour', 'info', 4500);
+    if (state.arenaActive) hud.vitals.setVitals({ health: ARENA_HP, mana: hud.vitals.maxMana });
+    hud.toast('Solo practice · follow the PARKOUR arrow to the green beacon', 'info', 4500);
   }
+}
+
+const parkourGuide = document.getElementById('parkour-guide');
+const parkourArrow = document.getElementById('parkour-arrow');
+const parkourDistance = document.getElementById('parkour-distance');
+function updateParkourGuide() {
+  const visible = state.started && state.soloPractice && parkour.enabled;
+  parkourGuide.hidden = !visible;
+  if (!visible) return;
+  const stage = parkour.currentStage;
+  const next = stage >= 0 ? Math.min(stage + 1, parkour.layout.length - 1) : 0;
+  const bearing = parkourBearing(player.position, player.yaw, parkour.layout[next]);
+  parkourArrow.style.transform = `rotate(${bearing.angle}rad)`;
+  const label = stage >= 0 ? `stage ${stage + 1}/${parkour.layout.length}` : `${Math.round(bearing.distance)} m to start`;
+  parkourDistance.textContent = parkour.checkpoint > 0 ? `${label} · R: checkpoint` : label;
 }
 
 /** Elimination lasts until the server starts the next round. */
@@ -2192,6 +2229,10 @@ function updateArenaHud() {
   const remaining = round?.endsAt == null ? 0 : Math.max(0, Math.ceil(round.endsAt - (round.serverTime + performance.now() / 1000 - st.roundReceivedAt)));
   document.getElementById('dh-clock').textContent = round?.phase === 'prep' ? `Prep ${remaining}s` : round?.phase === 'live' ? `Round ${round.number}` : round?.phase === 'finished' ? `Next ${remaining}s` : 'Waiting';
   document.getElementById('dh-ping').textContent = st.ping != null ? `${st.ping}ms` : '';
+  const myStanding = st.members.find((m) => m.id === st.you);
+  const title = document.getElementById('dh-title');
+  title.hidden = !myStanding?.title;
+  title.textContent = myStanding?.title || '';
   banner.hidden = !round || round.phase === 'live';
   if (round?.phase === 'prep') banner.textContent = `ROUND ${round.number} · PREPARE ${remaining}`;
   else if (round?.phase === 'finished') banner.textContent = round.winner ? `${round.winner.name} · MAGUS PERFECTUS` : 'ROUND OVER · NO WINNER';
@@ -2211,6 +2252,26 @@ function updateArenaHud() {
         body.append(row);
       }
     }
+    const honorBody = document.getElementById('honor-leaderboard-body');
+    const boardEntries = st.leaderboard || [];
+    const honorSignature = JSON.stringify(boardEntries);
+    if (honorBody.dataset.signature !== honorSignature) {
+      honorBody.dataset.signature = honorSignature;
+      honorBody.replaceChildren();
+      if (!boardEntries.length) {
+        const row = document.createElement('tr'), cell = document.createElement('td');
+        cell.colSpan = 3; cell.textContent = 'No Honor earned yet.'; row.append(cell); honorBody.append(row);
+      }
+      for (const entry of boardEntries) {
+        const row = document.createElement('tr');
+        if (entry.rank === 1) row.className = 'honor-champion';
+        for (const value of [entry.rank, entry.name + (entry.title ? ` · ${entry.title}` : ''), entry.honor]) {
+          const cell = document.createElement('td'); cell.textContent = value; row.append(cell);
+        }
+        honorBody.append(row);
+      }
+    }
+    document.getElementById('honor-personal').textContent = `Your Honor: ${myStanding?.honor || 0}${myStanding?.title ? ` · ${myStanding.title}` : ''}`;
   }
 }
 
@@ -2378,35 +2439,10 @@ function fireHeldSpell() {
   const origin = castCircleOrigin();
   const direction = player.getAimDirection();
 
-  // Slight aim assist toward what's near the crosshair.
-  const aimPoint = new THREE.Vector3();
-  const ray = new THREE.Raycaster(camera.position.clone(), direction.clone());
-  let bestScore = Infinity;
-  let bestTarget = null;
-  for (const d of dummies.list) {
-    if (!d.alive) continue;
-    const center = d.position.clone().setY(d.position.y + 1.4);
-    const toTarget = center.clone().sub(camera.position);
-    const dist = toTarget.length();
-    if (dist > 90) continue;
-    const angle = toTarget.normalize().angleTo(direction);
-    // generous cone, tighter at range
-    const maxAngle = Math.atan2(1.15, Math.max(3, dist)) + 0.035;
-    if (angle < maxAngle) {
-      const score = angle * 10 + dist * 0.01;
-      if (score < bestScore) {
-        bestScore = score;
-        bestTarget = d;
-      }
-    }
-  }
-  if (bestTarget) {
-    aimPoint.copy(bestTarget.position).setY(bestTarget.position.y + 1.35);
-    direction.copy(aimPoint).sub(origin).normalize();
-  }
-  // Centered on the reticle? Then the bolt gets a little leash toward them.
-  const homing = homingFor(bestTarget);
-  ray.ray.direction.copy(direction);
+  // Acquire near the reticle, but leave the initial aim untouched so the
+  // guided arc is visible rather than snapping instantly to the target.
+  const homing = homingFor(direction);
+  if (homing) showHomingLock();
 
   state.lastFiredAnalysis = analysis;
   spells.cast({
@@ -2425,7 +2461,7 @@ function fireHeldSpell() {
   state.lastCastDamage = mainDamage;
   net.sendCast({
     element, title: analysis.title, kind: 'bolt', power, damage: mainDamage,
-    origin, direction,
+    origin, direction, homing, speed: element === 'earth' ? 27 : element === 'air' ? 40 : 33,
   });
 
   // Mastery is earned by casting, not bought.
@@ -2551,43 +2587,26 @@ function castCircleOrigin() {
   return CAST_CIRCLE_OFFSET.clone().applyQuaternion(camera.quaternion).add(camera.position);
 }
 
-/*
- * The small centre circle — and the bit of homing it earns.
- *
- * The reticle ring is 17 px in radius. When a target's centre of mass sits
- * inside that ring at the moment of release, with slack so the promise does
- * not depend on pixel-perfect aim, the bolt is given a gentle leash toward
- * them: it may bend at a capped rate for a capped time. This is not a guided
- * missile — the leash expires in about a second and the turn rate is slow
- * enough that a target who changes mind mid-flight still outruns it. It only
- * ever arms on a target the aim assist would already have chosen, so a wild
- * shot stays wild.
- */
-const HOMING_RING_PX = 17;
-const HOMING_SLACK = 1.35;
-const _homingProj = new THREE.Vector3();
-function inSmallCentreCircle(point) {
-  _homingProj.copy(point).project(camera);
-  if (!Number.isFinite(_homingProj.x) || !Number.isFinite(_homingProj.y)) return false;
-  // Behind the camera projects to nonsense; the assist loop already excludes
-  // it, but a spell should never be leashed toward something it cannot see.
-  if (_homingProj.z > 1 || _homingProj.z < -1) return false;
-  const radiusNdc = (HOMING_RING_PX * HOMING_SLACK) / (window.innerHeight / 2);
-  return Math.hypot(_homingProj.x * camera.aspect, _homingProj.y) < radiusNdc;
+function showHomingLock() {
+  const crosshair = document.getElementById('crosshair');
+  crosshair.classList.remove('homing-lock');
+  void crosshair.offsetWidth;
+  crosshair.classList.add('homing-lock');
 }
-function homingFor(target) {
-  if (!target || !target.alive) return null;
-  const chest = target.position.clone().setY(target.position.y + 1.2);
-  /*
-   * Training dummies are deliberately stationary and much wider than the tiny
-   * reticle leash was designed for. The aim-assist chooser has already selected
-   * the dummy the player is aiming toward, so permit that chosen training target
-   * to receive the leash even when its centre falls just outside the precision
-   * ring; live arena targets still require the original centre-circle aim.
-   */
-  const isTrainingDummy = training.active && dummies.list.includes(target);
-  if (!isTrainingDummy && !inSmallCentreCircle(chest)) return null;
-  return { target, turn: 1.4 * naturalBonuses().homingScale, ttl: 1.1 };
+
+/** Select visible practice targets or live remote mages, never hidden dummies. */
+function homingFor(direction) {
+  const candidates = state.arenaActive && !state.soloPractice ? net.remotes() : dummies.list;
+  const selected = selectHomingTarget(camera.position, direction, candidates);
+  if (!selected) return null;
+  // A remote's interpolation vector is live, and the getter drops the lock on
+  // death or departure instead of tracking a stale copy of its alive flag.
+  const target = selected.id && state.arenaActive && !state.soloPractice ? {
+    id: selected.id,
+    get position() { return selected.position; },
+    get alive() { return net.isRemoteAlive(selected.id); },
+  } : selected;
+  return { target, turn: HOMING_TURN * naturalBonuses().homingScale, ttl: HOMING_TTL };
 }
 
 function fireAbility(analysis) {
@@ -2684,9 +2703,9 @@ function fireAbility(analysis) {
   const move = moveKind(spell);
   if (move) {
     const result = performMove(spell, player, {
-      limit: world.arenaRadius,
-      // Head height: a mage blinks past a knee-high crate but not a pillar.
-      blocked: (x, z) => Boolean(cover.blockedAtHeight(x, 1.0, z)),
+      limit: PLAYER_BOUNDARY_RADIUS,
+      // Check at the caster's actual height, including on floating platforms.
+      blocked: (x, z) => Boolean(cover.blockedAtHeight(x, player.position.y - EYE_HEIGHT + 1.0, z)),
       // "Behind the target" has to mean the same target the aiming reticle does.
       target: aimTarget(player.getAimDirection()),
     });
@@ -2962,32 +2981,8 @@ function castBasic(spell, { quiet = false, strength = null, consecutive = false,
   const origin = castCircleOrigin();
   const direction = player.getAimDirection();
 
-  // The same gentle aim assist the chant path uses, so a bolt goes where the
-  // crosshair is pointing rather than straight past a near target.
-  let bestScore = Infinity;
-  let bestTarget = null;
-  for (const d of dummies.list) {
-    if (!d.alive) continue;
-    const center = d.position.clone().setY(d.position.y + 1.4);
-    const toTarget = center.clone().sub(camera.position);
-    const dist = toTarget.length();
-    if (dist > 90) continue;
-    const angle = toTarget.normalize().angleTo(direction);
-    const maxAngle = Math.atan2(1.15, Math.max(3, dist)) + 0.035;
-    if (angle < maxAngle) {
-      const score = angle * 10 + dist * 0.01;
-      if (score < bestScore) {
-        bestScore = score;
-        bestTarget = d;
-      }
-    }
-  }
-  if (bestTarget) {
-    const aimPoint = bestTarget.position.clone().setY(bestTarget.position.y + 1.35);
-    direction.copy(aimPoint).sub(origin).normalize();
-  }
-  // The same leash the chant path gives a centred target.
-  const homing = homingFor(bestTarget);
+  const homing = homingFor(direction);
+  if (homing) showHomingLock();
 
   state.lastFiredAnalysis = analysis;
   spells.cast({
@@ -3044,7 +3039,7 @@ function castBasic(spell, { quiet = false, strength = null, consecutive = false,
     damage: mainDamage,
     spellId: spell.id,
     origin,
-    direction,
+    direction, homing, speed: spell.speed,
   });
 
   // Basic spells still earn mastery for their school: the tree should reward
@@ -3102,10 +3097,13 @@ function applyLook() {
 function applyQuality() {
   const preset = QUALITY_PRESETS[settings.get('quality')] || QUALITY_PRESETS.high;
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, preset.pixelRatio));
+  const shadowsChanged = renderer.shadowMap.enabled !== preset.shadows;
   renderer.shadowMap.enabled = preset.shadows;
   postfx.setQuality(preset);
-  // Toggling shadows needs every material to recompile.
-  scene.traverse((obj) => {
+  world.setQuality(preset);
+  spells.setQuality(preset);
+  // Only a shadow toggle requires material recompilation.
+  if (shadowsChanged) scene.traverse((obj) => {
     if (!obj.isMesh || !obj.material) return;
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
     for (const m of mats) m.needsUpdate = true;
@@ -3268,6 +3266,12 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.key === 'Tab' && net.getState().room && state.started && !hud.typing) { e.preventDefault(); scoreboardHeld = true; return; }
   if (skillTree.isOpen() && e.key !== 'Escape') return; // the tree owns the keyboard
+  if (!hud.typing && !document.getElementById('arena-leaderboard').hidden && (e.key === 'PageDown' || e.key === 'PageUp')) {
+    e.preventDefault();
+    const board = document.getElementById('arena-leaderboard');
+    board.scrollTop += e.key === 'PageDown' ? 240 : -240;
+    return;
+  }
 
   if (e.key === 'Shift') {
     /*
@@ -3312,6 +3316,15 @@ window.addEventListener('keydown', (e) => {
    * a chant in progress.
    */
   if (!hud.typing && state.started && !state.paused) {
+    if (e.code === 'KeyR' && state.soloPractice && parkour.checkpoint > 0 && !e.repeat && !e.target?.closest?.('input, textarea, [contenteditable=true]')) {
+      const point = parkour.layout[parkour.checkpoint];
+      player.reset(new THREE.Vector3(point.x, 0, point.z), player.yaw);
+      player.position.y = point.top + EYE_HEIGHT;
+      player.syncCollisionOrigin();
+      hud.toast(`Returned to checkpoint ${point.stage}`, 'info', 1800);
+      e.preventDefault();
+      return;
+    }
     if (e.code === 'KeyF') {
       e.preventDefault();
       state.shieldHeld = true;
@@ -3676,7 +3689,12 @@ function startGame({ mode = 'arena' } = {}) {
    * The multiplayer path turns the yard off again the moment a session enters
    * the arena, in `enterArena`.
    */
-  if (!state.arenaActive) { parkour.setEnabled(false); setOnlineScenery(false); }
+  if (!state.arenaActive) {
+    state.soloPractice = false;
+    parkour.setEnabled(false);
+    setOnlineScenery(false);
+    syncSoloPractice(net.getState());
+  }
 
   if (mode === 'training') {
     // Stand among the dummies, facing the middle, so the first cast has a target.
@@ -4249,6 +4267,9 @@ function animate() {
   // Player
   player.enabled = !hud.typing && !state.paused && state.started;
   player.update(dt);
+  if (state.soloPractice && parkour.updateCheckpoint(player.position, player.onGround, EYE_HEIGHT)) {
+    hud.toast(`Checkpoint ${parkour.checkpoint + 1} reached · press R to return`, 'good', 3000);
+  }
   if (lesson.step === 0 && lessonStartPosition && Math.hypot(player.position.x - lessonStartPosition.x, player.position.z - lessonStartPosition.z) >= 0.5) lessonAction('move');
 
   /*
@@ -4330,6 +4351,7 @@ function animate() {
   character.updateAura(state.time);
 
   // The sky follows the same spherical domain check as its gameplay effects.
+  world.setAltitude(player.position.y, state.soloPractice, dt);
   world.setZoneNight(spells.zoneAt(camera.position).inside, dt);
   // World ambience
   for (const u of world.updaters) u(state.time);
@@ -4503,6 +4525,7 @@ function animate() {
    */
   net.update(dt, state.time);
   updateArenaHud();
+  updateParkourGuide();
 
   // Spells + impacts
   spells.update(dt, state.time);
@@ -4591,19 +4614,21 @@ function animate() {
 
   /*
    * Mana comes back at `BASE_REGEN` per second — halved while Mana Overuse
-   * runs, and not at all while an ultimate has the mage locked out. The rule
-   * itself lives in `mana.js` so it can be stepped directly by a test; this
-   * loop only feeds it the clock.
+   * runs, and not at all during a cast lockout or while the guard is active.
+   * Count both the initial raise and the blocking fade-out; the separate cast
+   * lockout still ticks down while guarding.
    */
+  const shielding = shieldUp || shield.blocking;
   const restored = manaRegenStep(manaState, dt, {
     rate: BASE_REGEN * playerStatus.regenScale(),
     max: hud.vitals.maxMana,
     current: hud.vitals.mana,
+    shielding,
   });
   if (restored > 0) hud.vitals.restoreMana(restored);
   // A lockout is worth showing: the bar ticks down on its own, but the reason
   // it is *not* moving is invisible unless the HUD says so.
-  hud.setManaLockout?.(manaState.lockout);
+  hud.setManaLockout?.(manaState.lockout, shielding);
   if (!net.getState().room) hud.vitals.tick(dt);
 
   /*

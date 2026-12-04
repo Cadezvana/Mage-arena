@@ -21,6 +21,7 @@
  * and world and does the imperatively unavoidable part.
  */
 import * as THREE from 'three';
+import { EYE_HEIGHT } from './player.js';
 
 /** Words that make a spell a movement spell, from its name or its status. */
 /*
@@ -149,7 +150,7 @@ export function resolveDestination({
   limit = Infinity,
   step = 0.4,
 } = {}) {
-  const start = { x: Number(origin?.x) || 0, z: Number(origin?.z) || 0 };
+  const start = clampToArena({ x: Number(origin?.x) || 0, z: Number(origin?.z) || 0 }, { limit });
   const reach = Math.max(0, Number(range) || 0);
   const dir = new THREE.Vector2(Number(direction?.x) || 0, Number(direction?.z) || 0);
   if (dir.lengthSq() < 1e-6) dir.set(0, -1);
@@ -296,8 +297,10 @@ export function performMove(spell, player, { blocked, limit, target } = {}) {
    * blink ends at the same elevation a walk would, including on the arena's
    * slopes. A literal `y = 0` puts you under the hill.
    */
-  const y = typeof player.getHeight === 'function' ? player.getHeight(x, z) : player.position.y;
+  const feet = player.position.y - EYE_HEIGHT;
+  const y = typeof player.getHeight === 'function' ? player.getHeight(x, z, feet + .45) : player.position.y;
   if (Number.isFinite(y)) player.position.y = y;
+  player.syncCollisionOrigin?.();
   /*
    * A launch is vertical as well.
    *

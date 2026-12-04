@@ -72,14 +72,23 @@
           <span class="ah-count" id="dh-count">—</span>
           <span class="ah-clock" id="dh-clock">0:00</span>
           <span class="ah-ping" id="dh-ping"></span>
+          <span class="ah-title" id="dh-title" hidden></span>
         </div>
 
         <div id="round-banner" class="round-banner" hidden></div>
         <div id="arena-leaderboard" class="arena-leaderboard" hidden>
-          <h2>ARENA STANDINGS</h2><p>Hold Tab · round damage shown after each round · current players only</p>
+          <h2>ARENA STANDINGS</h2><p>Hold Tab · PgUp/PgDn to scroll · round damage shown after each round</p>
           <table><thead><tr><th>Mage</th><th>Kills</th><th>Wins</th><th>Dealt</th><th>Taken</th></tr></thead><tbody id="arena-leaderboard-body"></tbody></table>
+          <h2 class="honor-heading">GLOBAL HONOR · TOP 10</h2>
+          <p>+10 Honor per elimination · +50 per round win. The highest-ranked mage is Magia Vender.</p>
+          <table aria-label="Global Honor leaderboard"><thead><tr><th>Rank</th><th>Mage</th><th>Honor</th></tr></thead><tbody id="honor-leaderboard-body"></tbody></table>
+          <p id="honor-personal"></p>
         </div>
         <div id="hud">
+          <div id="parkour-guide" hidden aria-label="Direction to parkour start">
+            <span id="parkour-arrow" aria-hidden="true">▲</span>
+            <span>PARKOUR · <span id="parkour-distance">0 m</span></span>
+          </div>
           <!--
             The in-game exit: a small menu button in the top-right corner, the
             one corner the HUD never uses. It is visible for the whole session
@@ -492,7 +501,7 @@
                         <button type="button" data-q="balanced" role="radio">Balanced</button>
                         <button type="button" data-q="performance" role="radio">Fast</button>
                       </div>
-                      <p class="setting-note" id="quality-note">Full detail</p>
+                      <p class="setting-note" id="quality-note">Smoothest</p>
                     </div>
 
                     <div class="setting setting-row">
@@ -663,7 +672,7 @@
                           <button type="button" data-q="balanced" role="radio">Balanced</button>
                           <button type="button" data-q="performance" role="radio">Fast</button>
                         </div>
-                        <p class="setting-note" id="m-quality-note">Full detail</p>
+                        <p class="setting-note" id="m-quality-note">Smoothest</p>
                       </div>
                     </section>
 

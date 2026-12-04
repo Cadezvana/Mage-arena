@@ -2,6 +2,8 @@
 import { facesSource } from '../src/guard-direction.js';
 import { takeFrame } from './traffic.mjs';
 import { damageMultiplier } from '../src/shield.js';
+import { clampArenaPosition } from '../src/arena-bounds.js';
+import { createHonorStore, honorKey } from './honor-store.mjs';
 /**
  * MAGE ARENA — LAN room server.
  *
@@ -23,8 +25,8 @@ import { damageMultiplier } from '../src/shield.js';
  *     where the server last saw them, and smooth in between on the client.
  *   - **Rounds are authoritative.** Two players start a ten-second prep;
  *     the last survivor wins, followed by a short intermission and a reset.
- *   - **The arena is ephemeral.** It exists while the server runs. No accounts,
- *     no persistence, no database.
+ *   - **Honor is server-owned.** Standings are stored on disk; the room and
+ *     local account profiles remain ephemeral and name-based.
  */
 import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
@@ -56,6 +58,7 @@ const DIST = join(ROOT, 'dist');
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
+const honor = createHonorStore(process.env.HONOR_FILE || join(ROOT, 'data', 'honor.json'));
 
 /**
  * The most a client may move in one second before the server assumes a warp.
@@ -231,7 +234,10 @@ function broadcast(room, type, data = {}, exceptId = null) {
 }
 
 function roomSnapshot(room) {
+  const leaderboard = honor.leaderboard();
+  const champion = leaderboard[0];
   return {
+    leaderboard,
     id: room.id,
     host: room.hostId,
     /*
@@ -250,6 +256,8 @@ function roomSnapshot(room) {
       slot: p.slot ?? i,
       kills: p.score.kills,
       wins: p.score.wins,
+      honor: honor.get(p.name)?.honor || 0,
+      title: champion && honorKey(champion.name) === honorKey(p.name) ? champion.title : null,
       roundStats: { ...p.roundStats },
     })),
     count: room.players.size,
@@ -313,7 +321,10 @@ function finishRound(room, t = now()) {
   const alive = [...room.players.values()].filter((p) => p.participating && p.alive);
   if (alive.length > 1) return;
   const winner = alive[0] || null;
-  if (winner) winner.score.wins += 1;
+  if (winner) {
+    winner.score.wins += 1;
+    honor.award(winner.name, 'win');
+  }
   room.round = { ...room.round, phase: 'finished', endsAt: t + ROUND_END_SECONDS,
     winner: winner ? { id: winner.id, name: winner.name } : null };
 }
@@ -484,6 +495,9 @@ wss.on('connection', (ws) => {
       const state = sanitizeState(msg);
       if (!state) return;
       const t = now();
+      // Enforce the same radial boundary on server snapshots, even if a
+      // client sends an out-of-bounds pose.
+      Object.assign(state, clampArenaPosition(state.x, state.z));
       // Reject absurd teleports rather than clamping: a clamped client would
       // rubber-band, and a rejected one merely pauses where it was.
       const jump = Math.hypot(state.x - player.x, state.z - player.z);
@@ -556,10 +570,10 @@ wss.on('connection', (ws) => {
         target.alive = false;
         target.anim = 'dead';
         player.score.kills += 1;
+        honor.award(player.name, 'kill');
         /*
-         * Kills pay in Astral Fragments — 40 each, and nothing else. There is
-         * no round to win any more, so there is no win bonus to pay on top;
-         * the pace of the unlock economy is simply "every kill is worth 40".
+         * Kills pay Astral Fragments separately from server-owned Honor.
+         * The last surviving mage also earns Honor when the round finishes.
          *
          * The payout rides in the KILL broadcast rather than a private message
          * because every client needs it: the victim's HUD shows what the blow
@@ -602,8 +616,11 @@ wss.on('connection', (ws) => {
         power: num(msg.power, 0, 12, 1),
         damage: num(msg.damage, 0, 400, 10),
         spellId: typeof msg.spellId === 'string' ? msg.spellId.slice(0, 40) : null,
+        homingTarget: room.players.has(msg.homingTarget) && msg.homingTarget !== player.id ? msg.homingTarget : null,
+        homingTurn: num(msg.homingTurn, 0, 12, 0),
+        speed: msg.speed == null ? 34 : num(msg.speed, 1, 100, 34),
         x: num(msg.x, -ARENA_LIMIT, ARENA_LIMIT, 0),
-        y: num(msg.y, -10, 40, 1.3),
+        y: num(msg.y, -10, 120, 1.3),
         z: num(msg.z, -ARENA_LIMIT, ARENA_LIMIT, 0),
         dx: num(msg.dx, -1, 1, 0),
         dy: num(msg.dy, -1, 1, 0),

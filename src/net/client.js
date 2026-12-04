@@ -104,7 +104,7 @@ function createRemoteModel(tint) {
 }
 
 /** Draw a name onto a sprite's canvas, once per name change. */
-function paintLabel(model, name) {
+function paintLabel(model, name, title = null) {
   const canvas = document.createElement('canvas');
   canvas.width = 256;
   canvas.height = 64;
@@ -114,13 +114,19 @@ function paintLabel(model, name) {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = 'rgba(6,10,18,0.55)';
-  const w = Math.min(248, ctx.measureText(name).width + 26);
+  const w = title ? 248 : Math.min(248, ctx.measureText(name).width + 26);
   ctx.beginPath();
   ctx.roundRect?.(128 - w / 2, 12, w, 40, 10);
   if (!ctx.roundRect) ctx.rect(128 - w / 2, 12, w, 40);
   ctx.fill();
   ctx.fillStyle = '#eaf4ff';
-  ctx.fillText(name, 128, 33);
+  if (title) {
+    ctx.font = '600 24px Inter, system-ui, sans-serif';
+    ctx.fillText(name, 128, 24, 238);
+    ctx.fillStyle = '#ffdb86';
+    ctx.font = '700 17px Inter, system-ui, sans-serif';
+    ctx.fillText(title, 128, 46, 238);
+  } else ctx.fillText(name, 128, 33, 238);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -150,6 +156,7 @@ export function createMultiplayer({
     you: null,
     host: null,
     members: [],
+    leaderboard: [],
     error: null,
     ping: null,
     serverUrl: null,
@@ -340,6 +347,7 @@ export function createMultiplayer({
           host: msg.host,
           you: msg.you || state.you,
           members: msg.members || [],
+          leaderboard: Array.isArray(msg.leaderboard) ? msg.leaderboard : [],
           round: msg.round || null,
           roundReceivedAt: performance.now() / 1000,
           status: msg.id ? 'fighting' : 'lobby',
@@ -410,9 +418,10 @@ export function createMultiplayer({
       seen.add(m.id);
       if (remotes.has(m.id)) {
         const r = remotes.get(m.id);
-        if (r.name !== m.name) {
+        if (r.name !== m.name || r.title !== m.title) {
           r.name = m.name;
-          paintLabel(r.model, m.name);
+          r.title = m.title || null;
+          paintLabel(r.model, m.name, r.title);
         }
         r.hp = m.hp;
         r.alive = m.alive;
@@ -420,10 +429,10 @@ export function createMultiplayer({
       }
       const tint = ROOM_TINTS[tintCursor++ % ROOM_TINTS.length];
       const model = createRemoteModel(tint);
-      paintLabel(model, m.name);
+      paintLabel(model, m.name, m.title);
       model.group.position.set(0, 0, 0);
       scene.add(model.group);
-      remotes.set(m.id, { model, name: m.name, hp: m.hp, alive: m.alive, buffer: [] });
+      remotes.set(m.id, { model, name: m.name, title: m.title || null, hp: m.hp, alive: m.alive, buffer: [] });
     }
     // Anyone who left.
     for (const [id, r] of remotes) {
@@ -454,7 +463,7 @@ export function createMultiplayer({
       r.alive = p.alive;
       if (p.name && p.name !== r.name) {
         r.name = p.name;
-        paintLabel(r.model, r.name);
+        paintLabel(r.model, r.name, r.title);
       }
     }
     clock = serverNow;
@@ -602,6 +611,9 @@ export function createMultiplayer({
       power: payload.power,
       damage: payload.damage,
       spellId: payload.spellId || null,
+      homingTarget: payload.homing?.target?.id || null,
+      homingTurn: payload.homing?.turn || null,
+      speed: payload.speed || null,
       x: +payload.origin.x.toFixed(2),
       y: +payload.origin.y.toFixed(2),
       z: +payload.origin.z.toFixed(2),
@@ -656,6 +668,7 @@ export function createMultiplayer({
     sendChat,
     sendHit,
     remotes: remotesList,
+    isRemoteAlive: (id) => remotes.get(id)?.alive === true,
     setServerUrl(url) {
       if (url) localStorage.setItem('mage-arena.net.url', url);
       else localStorage.removeItem('mage-arena.net.url');

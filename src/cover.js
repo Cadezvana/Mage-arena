@@ -143,6 +143,39 @@ export function useWalls(walls) {
 export const PILLARS = [];
 
 
+/** Footprint shared by floors, projectiles and course progress. */
+export function wallContains(wall, x, z, pad = 0) {
+  const dx = x - wall.x, dz = z - wall.z;
+  if (wall.shape === 'disc') return Math.hypot(dx, dz) <= wall.w / 2 + pad;
+  const c = Math.cos(-wall.rot), s = Math.sin(-wall.rot);
+  return Math.abs(dx * c - dz * s) <= wall.w / 2 + pad &&
+    Math.abs(dx * s + dz * c) <= wall.d / 2 + pad;
+}
+
+/** Sweep against a circular footprint expanded by the mover's radius. */
+function sweepDisc(wall, x, z, dx, dz, radius) {
+  const ox = x - wall.x, oz = z - wall.z;
+  const reach = wall.w / 2 + radius;
+  const a = dx * dx + dz * dz, b = 2 * (ox * dx + oz * dz);
+  const cc = ox * ox + oz * oz - reach * reach;
+  if (cc < 0) return { t: 0, nx: 0, nz: 0 };
+  if (a < 1e-12) return null;
+  const disc = b * b - 4 * a * cc;
+  if (disc < 0) return null;
+  const t = (-b - Math.sqrt(disc)) / (2 * a);
+  if (t < 0 || t > 1) return null;
+  const hx = ox + dx * t, hz = oz + dz * t, len = Math.hypot(hx, hz) || 1;
+  return { t, nx: hx / len, nz: hz / len };
+}
+
+function pushFromDisc(wall, x, z, radius) {
+  const dx = x - wall.x, dz = z - wall.z, distance = Math.hypot(dx, dz);
+  const reach = wall.w / 2 + radius;
+  if (distance >= reach) return { x, z };
+  if (distance < 1e-8) return { x: wall.x + reach, z: wall.z };
+  return { x: wall.x + dx * reach / distance, z: wall.z + dz * reach / distance };
+}
+
 /**
  * Is a point inside (or within `pad` of) any piece of cover?
  *
@@ -151,13 +184,7 @@ export const PILLARS = [];
  */
 export function blockedAt(x, z, pad = 0, walls = ACTIVE_WALLS) {
   for (const wall of walls) {
-    const dx = x - wall.x;
-    const dz = z - wall.z;
-    const c = Math.cos(-wall.rot);
-    const s = Math.sin(-wall.rot);
-    const lx = dx * c - dz * s;
-    const lz = dx * s + dz * c;
-    if (Math.abs(lx) <= wall.w / 2 + pad && Math.abs(lz) <= wall.d / 2 + pad) return wall;
+    if (wallContains(wall, x, z, pad)) return wall;
   }
   for (const pillar of PILLARS) {
     const reach = Math.max(pillar.radius, pillar.capRadius) + pad;
@@ -194,6 +221,11 @@ export function circleCast(x, z, dx, dz, radius, walls = ACTIVE_WALLS) {
 
   // ---- boxes
   for (const wall of walls) {
+    if (wall.shape === 'disc') {
+      const hit = sweepDisc(wall, x, z, dx, dz, radius);
+      if (hit) consider(hit.t, hit.nx, hit.nz, wall);
+      continue;
+    }
     // Work in the wall's local frame: its faces become axis-aligned.
     const c = Math.cos(-wall.rot);
     const s = Math.sin(-wall.rot);
@@ -298,16 +330,10 @@ export function surfaceAt(x, z, maxY = Infinity) {
   if (top > maxY) return top; // the terrain itself is high ground
 
   for (const wall of ACTIVE_WALLS) {
-    const c = Math.cos(-wall.rot);
-    const s = Math.sin(-wall.rot);
-    const lx = (x - wall.x) * c - (z - wall.z) * s;
-    const lz = (x - wall.x) * s + (z - wall.z) * c;
-    // Standing on the rim counts as standing on the wall, so the footprint is
-    // not shrunk by the body radius here — the horizontal solver already keeps
-    // the centre inside the top face.
-    if (Math.abs(lx) > wall.w / 2 || Math.abs(lz) > wall.d / 2) continue;
-    const wallTop = groundHeight(wall.x, wall.z) + wall.h;
-    if (wallTop <= maxY && wallTop > top) top = wallTop;
+    const wallTop = wall.top ?? groundHeight(wall.x, wall.z) + wall.h;
+    if (wallTop > maxY || wallTop <= top) continue;
+    if (!wallContains(wall, x, z)) continue;
+    top = wallTop;
   }
 
   for (const pillar of PILLARS) {
@@ -346,15 +372,21 @@ export function circleCastAt(x, z, dx, dz, radius, feet, height, walls = ACTIVE_
   };
 
   for (const wall of walls) {
-    const ground = groundHeight(wall.x, wall.z);
+    const ground = wall.bottom ?? groundHeight(wall.x, wall.z);
+    const top = wall.top ?? ground + wall.h;
     /*
      * `feet` sits exactly on the top when you are standing on a wall, and a bare
      * `>=` is decided by floating-point noise: the player who had just landed was
      * pushed sideways off the surface they were standing on. A millimetre of
      * grace makes "standing on it" unequivocally not "inside it".
      */
-    if (feet >= ground + wall.h - 0.02) continue; // standing on / above the stone
+    if (feet >= top - 0.02) continue; // standing on / above the stone
     if (head <= ground) continue; // entirely under a raised lintel
+    if (wall.shape === 'disc') {
+      const hit = sweepDisc(wall, x, z, dx, dz, radius);
+      if (hit) consider(hit.t, hit.nx, hit.nz, wall);
+      continue;
+    }
     const c = Math.cos(-wall.rot);
     const s = Math.sin(-wall.rot);
     const px = (x - wall.x) * c - (z - wall.z) * s;
@@ -427,12 +459,17 @@ export function circleCastAt(x, z, dx, dz, radius, feet, height, walls = ACTIVE_
 export function depenetrateAt(x, z, radius, feet, height, walls = ACTIVE_WALLS) {
   const head = feet + height;
   const solidBox = (wall) => {
-    const ground = groundHeight(wall.x, wall.z);
+    const ground = wall.bottom ?? groundHeight(wall.x, wall.z);
+    const top = wall.top ?? ground + wall.h;
     // Same millimetre of grace as the cast: standing on a wall is not inside it.
-    return feet < ground + wall.h - 0.02 && head > ground;
+    return feet < top - 0.02 && head > ground;
   };
   for (const wall of walls) {
     if (!solidBox(wall)) continue;
+    if (wall.shape === 'disc') {
+      ({ x, z } = pushFromDisc(wall, x, z, radius));
+      continue;
+    }
     const c = Math.cos(-wall.rot);
     const s = Math.sin(-wall.rot);
     const lx = (x - wall.x) * c - (z - wall.z) * s;
@@ -483,6 +520,10 @@ export function depenetrateAt(x, z, radius, feet, height, walls = ACTIVE_WALLS) 
 export function depenetrate(x, z, radius, walls = ACTIVE_WALLS) {
   let ca = PILLARS[0];
   for (const wall of walls) {
+    if (wall.shape === 'disc') {
+      ({ x, z } = pushFromDisc(wall, x, z, radius));
+      continue;
+    }
     const c = Math.cos(-wall.rot);
     const s = Math.sin(-wall.rot);
     const lx = (x - wall.x) * c - (z - wall.z) * s;
@@ -650,20 +691,19 @@ export function resolveMove(x, z, mx, mz, { radius, feet, height, walls = ACTIVE
 
 /** Is a point clear of cover at the given height? Used for spawns and shots. */
 export function blockedAtHeight(x, y, z, walls = ACTIVE_WALLS) {
-  const wall = blockedAt(x, z, 0, walls);
-  if (!wall) return null;
-  const ground = groundHeight(wall.x, wall.z);
-  /*
-   * A bolt that passes above the top of the wall sails over it. This is what
-   * makes the low slices cover you can shoot over and the tall pillars cover you
-   * have to walk around — without it every wall would be an invisible wall, and
-   * the arena would have no verticality at all.
-   *
-   * A pillar stores an absolute `height`; a wall stores `h`. Both are measured
-   * from the ground under them, which `groundHeight` gives.
-   */
-  const top = ground + (wall.kind === 'pillar' ? wall.height : wall.h);
-  return y < top ? wall : null;
+  // Several floating slabs can share an x/z footprint at different heights.
+  for (const wall of walls) {
+    const bottom = wall.bottom ?? groundHeight(wall.x, wall.z);
+    const top = wall.top ?? bottom + wall.h;
+    if (y < bottom || y >= top) continue;
+    if (wallContains(wall, x, z)) return wall;
+  }
+  for (const pillar of PILLARS) {
+    if (Math.hypot(x - pillar.x, z - pillar.z) > Math.max(pillar.radius, pillar.capRadius)) continue;
+    const ground = groundHeight(pillar.x, pillar.z);
+    if (y >= ground && y < ground + pillar.height) return pillar;
+  }
+  return null;
 }
 
 /*

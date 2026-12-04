@@ -181,7 +181,7 @@ export function sanitizeState(raw) {
   if (x === null || z === null) return null;
   return {
     x,
-    y: num(raw.y, -10, 40, 0),
+    y: num(raw.y, -10, 120, 0),
     z,
     yaw: num(raw.yaw, -Math.PI * 4, Math.PI * 4, 0),
     // Which pose to draw: idle, walk, cast, dead. Free-form strings are not

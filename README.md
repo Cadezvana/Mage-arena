@@ -161,6 +161,23 @@ next cast picks up a newly bound node immediately.
 Progress saves to `localStorage`; there is a **Restore defaults** button in the
 settings if you want a clean slate.
 
+### Global Honor leaderboard
+
+Hold **Tab** in the online arena to see the current round standings and the
+global top 10. Server-confirmed eliminations award **10 Honor**, and each round
+win awards **50 Honor** (including a win when the last opponent leaves). The
+highest-ranked mage holds the title **Magia Vender**, displayed in the arena and
+on the leaderboard; ties are broken by case-insensitive alphabetical name.
+Offline practice and training do not earn Honor.
+
+Honor belongs to the server, not browser storage. By default the server saves it
+atomically to the ignored file `data/honor.json`; set `HONOR_FILE` to a path on a
+persistent volume for hosted deployments. Render's free instance has an ephemeral
+filesystem, so its leaderboard will reset when the instance is replaced unless a
+persistent storage service or volume is configured. One shared server must own
+the file; it is not a distributed database. Names are not authenticated and hit
+claims come from clients, so Honor is not secure against impersonation or cheating.
+
 ### Settings
 
 The title page carries real, live settings rather than a static menu: mouse

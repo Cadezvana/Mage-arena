@@ -92,7 +92,7 @@ async function joinArena(ws, name) {
 const port = await freePort();
 const server = spawn(process.execPath, [resolve(root, 'server/room-server.mjs')], {
   cwd: root,
-  env: { ...process.env, PORT: String(port) },
+  env: { ...process.env, HONOR_FILE: ':memory:', PORT: String(port) },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 let serverLog = '';
@@ -458,6 +458,7 @@ console.log('arena behaviour (live server)');
   attacker.close();
   const departureWin = await until(defender, (e) => e.t === 'room' && e.round?.phase === 'finished');
   check('last survivor wins when an opponent leaves', departureWin?.round?.winner?.name === 'Defender' && departureWin.members.find((m) => m.name === 'Defender').wins === 1);
+  check('a departure win awards Honor once', departureWin?.members.find((m) => m.name === 'Defender')?.honor === 50);
   defender.close();
 }
 
