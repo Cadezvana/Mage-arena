@@ -7641,6 +7641,7 @@ body.typing .nt {
 /* A persistent bearing to the course, only while solo practice is active. */
 #parkour-guide {
   position: absolute; top: 105px; left: 24px; display: flex; align-items: center; gap: 10px;
+  max-width: calc(100vw - 48px); box-sizing: border-box;
   padding: 8px 12px; color: #d9ffe6; background: rgba(5, 32, 25, .84);
   border: 1px solid rgba(113, 248, 165, .7); border-radius: 6px;
   font: 700 12px var(--font-mono, monospace); letter-spacing: .08em; pointer-events: none;
