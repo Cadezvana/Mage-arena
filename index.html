@@ -476,6 +476,13 @@
 
                   <!-- Right: settings, always visible, no modal needed. -->
                   <aside class="tp-settings" aria-label="Settings">
+                    <section class="menu-honor" aria-labelledby="menu-honor-title">
+                      <div class="menu-honor-head"><div><p class="menu-honor-kicker">The arena's finest</p><h2 id="menu-honor-title">Honor leaderboard</h2></div>
+                        <button type="button" id="menu-honor-refresh" aria-label="Refresh Honor leaderboard">↻</button></div>
+                      <p class="menu-honor-awards">+2 per elimination · +10 per win</p>
+                      <ol id="menu-honor-list" class="menu-honor-list" aria-live="polite"></ol>
+                      <p id="menu-honor-status" class="menu-honor-status" role="status">Loading standings…</p>
+                    </section>
                     <h2>Settings</h2>
 
                     <div class="setting">

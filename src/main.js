@@ -80,7 +80,8 @@ import {
   CONSECUTIVE_WINDOW,
 } from './consecutive.js';
 import { moveKind, performMove, buildRift, previewMove } from './movement.js';
-import { substanceOf } from './substance.js';
+import { createRemoteCastRenderer } from './net/remote-casts.js';
+import { createHonorBoard } from './honor-board.js';
 import { abilityAnalysis, namedStrength, weakenBuff, MISSPELLED_POWER } from './named-casts.js';
 import { createShield, damageMultiplier, shieldManaCost } from './shield.js';
 import { facesSource } from './guard-direction.js';
@@ -115,6 +116,19 @@ function confirmHitFeedback() {
 // ---------------------------------------------------------------------------
 // Renderer / scene
 // ---------------------------------------------------------------------------
+
+const menuHonor = createHonorBoard({
+  list: document.getElementById('menu-honor-list'),
+  status: document.getElementById('menu-honor-status'),
+  refreshButton: document.getElementById('menu-honor-refresh'),
+});
+menuHonor.refresh();
+setInterval(() => {
+  if (!document.hidden && !document.getElementById('start-screen').classList.contains('hidden')) menuHonor.refresh();
+}, 30000);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && !document.getElementById('start-screen').classList.contains('hidden')) menuHonor.refresh();
+});
 
 const settings = createSettings();
 const initialQuality = QUALITY_PRESETS[settings.get('quality')] || QUALITY_PRESETS.performance;
@@ -665,6 +679,9 @@ let arenaUi = null;
 let arenaRoundKey = null;
 let arenaPracticeMaxHealth = null;
 let scoreboardHeld = false;
+let remoteVolleyUntil = 0;
+let remoteVolleyElement = null;
+let lastWinNotice = null;
 const net = createMultiplayer({
   scene,
   getLocalPose: () => {
@@ -676,7 +693,13 @@ const net = createMultiplayer({
       y: player.position.y,
       z: player.position.z,
       yaw: player.yaw,
+      pitch: player.pitch,
+      grounded: player.onGround,
       anim: state.arenaDead ? 'dead' : anim,
+      castElement: !state.arenaDead && (state.cast || state.time < remoteVolleyUntil)
+        ? (state.cast?.pending?.element || remoteVolleyElement || 'arcane') : null,
+      castMain: !!state.cast,
+      castVolley: !!state.cast?.consecutive || (!state.arenaDead && state.time < remoteVolleyUntil),
       hp: Math.round(hud.vitals.health),
       // Declared while the strain runs: the server takes 20% more damage off
       // this mage for as long as the flag is true. Strictly a cost to us.
@@ -684,70 +707,7 @@ const net = createMultiplayer({
       guarding: shield.blocking,
     };
   },
-  onCast: (msg) => {
-    // Another mage cast a spell: draw it here, from their origin and direction.
-    if (!msg || !msg.from) return;
-    const origin = new THREE.Vector3(msg.x, msg.y, msg.z);
-    const direction = new THREE.Vector3(msg.dx, msg.dy, msg.dz);
-    if (direction.lengthSq() < 1e-6) return;
-    direction.normalize();
-    const analysis = { substance: substanceForRemote(msg), power: msg.power };
-    const targetId = msg.homingTarget;
-    const remoteTarget = targetId && targetId !== net.getState().you
-      ? net.remotes().find((r) => r.id === targetId) : null;
-    const target = targetId === net.getState().you ? {
-      get position() { return new THREE.Vector3(player.position.x, player.position.y - EYE_HEIGHT, player.position.z); },
-      get alive() { return !state.arenaDead; },
-    } : remoteTarget ? {
-      get position() { return remoteTarget.position; },
-      get alive() { return net.isRemoteAlive(targetId); },
-    } : null;
-    const homing = target ? { target, turn: msg.homingTurn, ttl: HOMING_TTL } : null;
-    if (msg.kind === 'bolt' || !msg.kind) {
-      spells.cast({
-        element: msg.element || 'arcane',
-        power: msg.power || 1,
-        damage: msg.damage ?? 10,
-        origin,
-        direction,
-        speed: msg.speed || 34,
-        homing,
-        range: msg.range ?? null,
-        abilityBolt: msg.abilityBolt === true,
-        splashRadius: msg.spellId === 'fire-fireball' && msg.abilityBolt ? 2.4 : 0,
-        title: msg.title || 'Spell',
-        spellId: msg.spellId || null,
-        analysis,
-        /*
-         * Whose bolt this is. It lets the contact test skip the shooter's own
-         * body, and tells `onPlayerContact` that a claim for this bolt belongs
-         * to *them*, not to us — we never file hits on someone else's spell.
-         */
-        ownerId: msg.from,
-      });
-    } else {
-      /*
-       * A shaped spell on someone else's screen is drawn here with the same
-       * delivery, but with its damage zeroed: the server is the only thing that
-       * decides whether it hurt, and this copy exists purely so the arena looks
-       * like two people fighting rather than two people firing into nothing.
-       */
-      spells.strike({
-        element: msg.element || 'arcane',
-        delivery: msg.kind,
-        damage: 0,
-        origin,
-        direction,
-        radius: 4,
-        range: msg.range ?? 30,
-        speed: msg.speed || 34,
-        homing,
-        title: msg.title || 'Spell',
-        analysis,
-      });
-    }
-    audio.cast(msg.element || 'arcane', msg.power || 1);
-  },
+  onCast: createRemoteCastRenderer({ spells, audio, player, isDead: () => state.arenaDead, getNet: () => net, tree: TREE, eyeHeight: EYE_HEIGHT }),
   onHealth: (hp) => {
     // Snapshots repair a missed/stale HUD update and prevent client-only healing
     // from advertising health that the authoritative server has not restored.
@@ -808,12 +768,17 @@ const net = createMultiplayer({
           playerStatus.clear();
           playerBuffs.clear();
           spells.clearRound();
+          remoteVolleyUntil = 0;
           state.regen = null;
           hud.vitals.setVitals({ health: hud.vitals.maxHealth, mana: hud.vitals.maxMana });
           const spawn = spawnPoint(me.slot, MAX_ARENA_PLAYERS);
           player.reset(new THREE.Vector3(spawn.x, 0, spawn.z), spawn.yaw);
         }
         if (round.phase === 'live' && !me.alive && !state.arenaDead) markArenaDeath();
+        if (round.phase === 'finished' && round.winner?.id === st.you && lastWinNotice !== key) {
+          lastWinNotice = key;
+          hud.toast('Round won · +10 Honor', 'good', 3000);
+        }
       }
 
     }
@@ -844,7 +809,7 @@ const net = createMultiplayer({
       if (k.killer === st.you && k.fragments > 0) {
         wardrobe.addFragments(k.fragments);
         cosmeticsUi?.refreshPurse?.();
-        hud.toast(`Kill · +${k.fragments} ✧`, 'info', 2600);
+        hud.toast(`Elimination · +2 Honor · +${k.fragments} ✧`, 'info', 2600);
         audio.rhyme();
       }
     }
@@ -1347,6 +1312,8 @@ function launchConsecutiveVolley({
    * their own when it is up.
    */
   magicCircle.volleyWindow(CONSECUTIVE_WINDOW + 1.1);
+  remoteVolleyUntil = state.time + CONSECUTIVE_WINDOW + 1.1;
+  remoteVolleyElement = element;
   const damageParts = consecutiveDamage(damage, shots.length);
 
   const volleyRound = arenaRoundKey;
@@ -1388,6 +1355,7 @@ function launchConsecutiveVolley({
       net.sendCast({ element, title, kind: abilitySpell?.delivery || 'bolt',
         power: abilitySpell ? 1 : power * CONSECUTIVE_POWER, damage: echoDamage, spellId, origin, direction: dir, homing, speed,
         range: abilitySpell ? projectileRange(abilitySpell.delivery, abilitySpell.range) : null,
+        radiusScale: abilitySpell ? naturalBonuses().manaControlScale : 1,
         abilityBolt: abilitySpell?.delivery === 'bolt' });
       magicCircle.burst(0.3);
       audio.cast(element, 0.55);
@@ -1544,6 +1512,7 @@ function beginCast(analysis, payload, { consecutive = false } = {}) {
   state.cast = {
     total,
     elapsed: 0,
+    consecutive,
     pending: analysis,
     payload,
     /*
@@ -1662,6 +1631,8 @@ function payZoneGrant(spell) {
     spellId: spell.id,
     ownerId: net.getState().you || null,
   });
+  net.sendCast({ element: spell.element, title: spell.name, kind: 'bolt', power: 1.4, damage: spell.damage,
+    spellId: spell.id, origin: player.position.clone().add(new THREE.Vector3(0, 1.4, 0)), direction: dir, speed: spell.speed || 30 });
   discovery.record({ id: spell.id, name: spell.name, element: spell.element });
 }
 
@@ -1769,6 +1740,7 @@ function submitChant(text) {
     else playerBuffs.apply(selfBuff[0]);
     discovery.record({ id: `buff-${first.id}`, name: first.name, element: first.school });
     hud.toast(`${first.name} · ${first.blurb}`, first.school, 2200);
+    net.sendCast({ element: first.school, title: first.name, kind: 'self', power: 1, origin: castCircleOrigin(), direction: player.getAimDirection() });
     audio.cast(first.school, 0.6);
     hud.flashScreen(ELEMENT_INFO[first.school]?.css || '#fff');
     magicCircle.burst(0.6);
@@ -1837,6 +1809,9 @@ function submitChant(text) {
     }
     if (surcharge) spendManaForCast(surcharge);
     discovery.record({ id: ability.spell.id, name: 'Mana Zone', element: verdict.elements[0] });
+    net.sendCast({ element: verdict.elements[0], title: 'Mana Zone', kind: 'manazone', power: 1,
+      spellId: ability.spell.id, origin: player.position, direction: player.getAimDirection(),
+      zoneElements: verdict.elements, zoneRank: ability.spell.rank });
     const names = verdict.elements.map((el) => ELEMENT_INFO[el]?.name || el).join(' + ');
     const css = ELEMENT_INFO[verdict.elements[0]]?.css || '#cfd8ff';
     hud.toast(`MANA ZONE · ${names} · ${zone.shape.radius.toFixed(0)}m for ${Math.round(zone.maxLife)}s`, 'good', 3000);
@@ -2005,22 +1980,6 @@ function cardAnalysis(card) {
 // Multiplayer
 // ---------------------------------------------------------------------------
 
-/**
- * Which substance to draw someone else's spell with.
- *
- * The wire carries the spell's id and title but not its substance — that is
- * derived from the name, and the name is already in the message. Re-deriving it
- * here rather than adding a field keeps the protocol smaller and, more
- * importantly, keeps one definition of "what is this spell made of".
- */
-function substanceForRemote(msg) {
-  try {
-    return substanceOf(msg.title || '', msg.element || 'arcane', '')?.id || null;
-  } catch {
-    return null;
-  }
-}
-
 /*
  * Hit claims no longer live here.
  *
@@ -2084,6 +2043,7 @@ function enterArena() {
 
 /** Leave the arena: back to the practice yard, single-player rules. */
 function endArena() {
+  menuHonor.refresh();
   if (!state.arenaActive) return;
   state.arenaActive = false;
   state.soloPractice = false;
@@ -2114,6 +2074,7 @@ function endArena() {
  */
 function returnToMenu() {
   if (!state.started) return;
+  menuHonor.refresh();
   lesson.stop();
   renderLesson();
   if (state.arenaActive) endArena();
@@ -2452,7 +2413,7 @@ function fireHeldSpell() {
   state.lastCastDamage = mainDamage;
   net.sendCast({
     element, title: analysis.title, kind: 'bolt', power, damage: mainDamage,
-    origin, direction, homing, speed: element === 'earth' ? 27 : element === 'air' ? 40 : 33,
+    origin, direction, homing, radiusScale: naturalBonuses().manaControlScale, speed: element === 'earth' ? 27 : element === 'air' ? 40 : 33,
   });
 
   // Mastery is earned by casting, not bought.
@@ -2735,6 +2696,7 @@ function fireAbility(analysis) {
           life: spell.effectLife,
         });
       }
+      net.sendCast({ element: spell.element, title: spell.name, kind: 'self', power: 1, spellId: spell.id, origin: exitAt, direction: player.getAimDirection() });
       audio.cast(spell.element, 0.9);
       hud.flashScreen(info.css);
       magicCircle.burst(0.8);
@@ -2766,6 +2728,7 @@ function fireAbility(analysis) {
   // A healing ability is a self-buff, like the basic Heal.
   if (analysis.healTotal > 0 && spell.delivery === 'self') {
     state.regen = createRegen(analysis.healTotal, analysis.healDuration || 5);
+    net.sendCast({ element: spell.element, title: spell.name, kind: 'self', power: 1, spellId: spell.id, origin: castCircleOrigin(), direction: player.getAimDirection() });
     audio.cast(spell.element, analysis.power);
     hud.flashScreen(info.css);
     hud.toast(`${spell.name} · ${analysis.healTotal} health over ${analysis.healDuration || 5}s`, spell.element, 1800);
@@ -2830,7 +2793,7 @@ function fireAbility(analysis) {
       spellId: spell.id,
       origin,
       direction, homing, speed: spell.speed || 34, range: projectileRange(spell.delivery, spell.range),
-      abilityBolt: spell.delivery === 'bolt',
+      abilityBolt: spell.delivery === 'bolt', radiusScale: naturalBonuses().manaControlScale,
     });
 
     const dealt = dummies.list.reduce((sum, d, i) => sum + Math.max(0, before[i] - d.hp), 0);
@@ -2954,6 +2917,7 @@ function castBasic(spell, { quiet = false, strength = null, consecutive = false,
     // Regeneration is an effect over time, not an instant top-up. A second cast
     // replaces the first rather than stacking, so it cannot be spammed to full.
     state.regen = createRegen(analysis.healTotal, spell.healDuration);
+    net.sendCast({ element: spell.element, title: spell.name, kind: 'self', power: 1, spellId: spell.id, origin: castCircleOrigin(), direction: player.getAimDirection() });
     audio.cast(spell.element, analysis.power);
     hud.flashScreen(info.css);
     hud.toast(
@@ -3028,7 +2992,7 @@ function castBasic(spell, { quiet = false, strength = null, consecutive = false,
     damage: mainDamage,
     spellId: spell.id,
     origin,
-    direction, homing, speed: spell.speed,
+    direction, homing, speed: spell.speed, radiusScale: naturalBonuses().manaControlScale,
   });
 
   // Basic spells still earn mastery for their school: the tree should reward
@@ -4329,14 +4293,11 @@ function animate() {
   );
   character.group.rotation.y = player.yaw + Math.PI;
 
-  // Simple walk cycle: arms swing out of phase with the stride.
-  const walkPhase = state.time * (6 + speedNow * 0.6);
-  const swing = Math.min(1, speedNow / 6) * (player.onGround ? 1 : 0.25);
-  character.arms.left.group.rotation.x = Math.sin(walkPhase) * 0.55 * swing;
-  character.arms.right.group.rotation.x = -Math.sin(walkPhase) * 0.55 * swing;
-  character.arms.left.group.rotation.z = 0.08 + swing * 0.06;
-  character.arms.right.group.rotation.z = -0.08 - swing * 0.06;
-  character.group.position.y += Math.abs(Math.sin(walkPhase)) * 0.03 * swing;
+  const forwardSpeed = -Math.sin(player.yaw) * player.velocity.x - Math.cos(player.yaw) * player.velocity.z;
+  const sideSpeed = Math.cos(player.yaw) * player.velocity.x - Math.sin(player.yaw) * player.velocity.z;
+  character.animateMotion(dt, { speed: speedNow, forward: speedNow > .1 ? forwardSpeed / speedNow : 0,
+    strafe: speedNow > .1 ? sideSpeed / speedNow : 0, grounded: player.onGround,
+    casting: !!state.cast, guarding: shield.blocking });
   character.updateAura(state.time);
 
   // The sky follows the same spherical domain check as its gameplay effects.

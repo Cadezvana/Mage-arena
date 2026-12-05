@@ -2,9 +2,8 @@
  * MAGE ARENA — the player character model.
  *
  * A slim robed mage, seen only in third person (mirror) or in the wand hand.
- * Built low-poly to match the arena's faceted style: a tall tapered robe, a
- * hooded head, and two sleeved arms. The whole thing hangs from a pivot at the
- * hips so the walk cycle can swing it without the feet sliding.
+ * Built low-poly to match the arena's faceted style: a short layered robe,
+ * hooded head and jointed limbs that read clearly while moving.
  */
 import * as THREE from 'three';
 import { createWandModel } from './wand-model.js';
@@ -73,53 +72,37 @@ export function buildCharacter() {
   const skinMat = new THREE.MeshStandardMaterial({ color: SKIN, roughness: 0.75 });
   const beltMat = new THREE.MeshStandardMaterial({ color: BELT, roughness: 0.85 });
 
-  // ------------------------------------------------------------ lower robe
-  /*
-   * The robe is a bell, but a *split* one: a flared skirt to the floor, and a
-   * separate leggings block under a pair of boots that show through the front
-   * opening. The old body was one unbroken cone from waist to ground, which at
-   * any distance is a traffic cone — you could not tell which end was the head.
-   *
-   * Splitting the hem does two things at once: it gives the eye a place to stop
-   * (the gold trim at the knee), and it puts two dark shapes at the bottom of the
-   * silhouette so the figure stands rather than tapers.
-   */
-  /*
-   * The front gap. A narrow wedge of the darker tone set *into* the skirt, so
-   * the robe reads as slit and the legs behind it are visible. It is deliberately
-   * dark: a light wedge would read as a panel pinned to the front.
-   */
-  const slitMat = new THREE.MeshStandardMaterial({
-    color: ROBE_DARK,
-    roughness: 0.95,
-    side: THREE.DoubleSide,
-  });
-  const slit = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.208, 0.352, 0.86, 6, 1, true, -0.09, 0.18),
-    slitMat,
-  );
-  slit.position.y = 0.5;
-  slit.scale.set(1, 1, 0.86);
-  root.add(slit);
-
-  // Legs, only ever seen through that gap.
+  // Short layered coat and jointed legs. Each hip and knee has its own pivot,
+  // so the gait is visible from the front, rear and sides rather than being
+  // hidden inside a floor-length cone.
   const bootMat = new THREE.MeshStandardMaterial({ color: 0x2a1f18, roughness: 0.95 });
   const shinMat = new THREE.MeshStandardMaterial({ color: 0x1d2b38, roughness: 0.95 });
+  const legs = {};
   for (const side of [-1, 1]) {
-    const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.055, 0.36, 8), shinMat);
-    shin.position.set(side * 0.085, 0.24, 0.02);
-    root.add(shin);
-
-    const boot = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.1, 0.2), bootMat);
-    boot.position.set(side * 0.085, 0.05, 0.045);
+    const hip = new THREE.Group();
+    hip.name = side < 0 ? 'left-leg' : 'right-leg';
+    hip.position.set(side * 0.115, 0.72, 0);
+    root.add(hip);
+    const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.072, 0.19, 4, 8), shinMat);
+    thigh.position.y = -0.15;
+    thigh.castShadow = true;
+    hip.add(thigh);
+    const knee = new THREE.Group();
+    knee.position.y = -0.31;
+    hip.add(knee);
+    const shin = new THREE.Mesh(new THREE.CapsuleGeometry(0.058, 0.18, 4, 8), shinMat);
+    shin.position.y = -0.14;
+    shin.castShadow = true;
+    knee.add(shin);
+    const boot = new THREE.Mesh(new THREE.BoxGeometry(0.135, 0.12, 0.22), bootMat);
+    boot.position.set(0, -0.35, 0.045);
     boot.castShadow = true;
-    root.add(boot);
-
-    // A turned-up toe, which is the whole silhouette of a boot in one wedge.
-    const toe = new THREE.Mesh(new THREE.ConeGeometry(0.058, 0.1, 6), bootMat);
-    toe.position.set(side * 0.085, 0.055, 0.16);
+    knee.add(boot);
+    const toe = new THREE.Mesh(new THREE.ConeGeometry(0.067, 0.08, 6), bootMat);
+    toe.position.set(0, -0.345, 0.17);
     toe.rotation.x = Math.PI / 2;
-    root.add(toe);
+    knee.add(toe);
+    legs[side < 0 ? 'left' : 'right'] = { hip, knee, thigh, shin, boot };
   }
 
   /*
@@ -132,7 +115,7 @@ export function buildCharacter() {
    * and reads as cloth bound in metal rather than as jewellery.
    */
   const hemTrim = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.354, 0.359, 0.05, 24, 1, true),
+    new THREE.CylinderGeometry(0.28, 0.282, 0.04, 24, 1, true),
     new THREE.MeshStandardMaterial({
       color: TRIM,
       roughness: 0.34,
@@ -140,7 +123,7 @@ export function buildCharacter() {
       side: THREE.DoubleSide,
     }),
   );
-  hemTrim.position.y = 0.045;
+  hemTrim.position.y = 0.575;
   hemTrim.scale.set(1, 1, 0.86);
   root.add(hemTrim);
 
@@ -152,7 +135,7 @@ export function buildCharacter() {
    */
   // Its hem: the same shape trick, small.
   const overHem = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.286, 0.29, 0.026, 20, 1, true),
+    new THREE.CylinderGeometry(0.272, 0.275, 0.026, 20, 1, true),
     new THREE.MeshStandardMaterial({
       color: TRIM,
       roughness: 0.34,
@@ -160,7 +143,7 @@ export function buildCharacter() {
       side: THREE.DoubleSide,
     }),
   );
-  overHem.position.y = 0.52;
+  overHem.position.y = 0.625;
   overHem.scale.set(1, 1, 0.86);
   root.add(overHem);
 
@@ -183,29 +166,11 @@ export function buildCharacter() {
    * side you could see where one tube stopped and the next began. A lathe takes
    * a single outline and revolves it, so the body is continuous by construction.
    */
-  /*
-   * A hem that is a hem, not a cone.
-   *
-   * The old profile was one straight taper from a 0.398 hem to a 0.213 shoulder
-   * shelf — a bell, and at turntable distance it read as exactly that: a robed
-   * traffic cone with a face on the narrow end. Real clothing does not taper
-   * linearly, it *breaks*: the cloth falls from the shoulders almost straight,
-   * gathers at the waist, and then flares only in the last third. The three
-   * things that make the difference are a knee that is wider than the thigh, an
-   * ankle that is wider than the knee (the hem pooling on the ground), and a
-   * waist that is genuinely narrow rather than merely the midpoint of an
-   * interpolation.
-   *
-   * Heights are in the same 0-to-1.33 frame as before, so every joint, trim and
-   * accessory below keeps its position.
-   */
+  // Tailored coat ends above the knee, leaving the lower legs unobstructed.
   const trunkProfile = [
-    new THREE.Vector2(0.0, 0.0), // closed at the hem: no hole to see up
-    new THREE.Vector2(0.352, 0.0), // the hem, pooled on the floor
-    new THREE.Vector2(0.336, 0.055), // it draws in immediately above the pool
-    new THREE.Vector2(0.302, 0.24), // ankle level
-    new THREE.Vector2(0.288, 0.4), // the calf, where a robe gathers
-    new THREE.Vector2(0.283, 0.52), // knee — the widest point above the hem
+    new THREE.Vector2(0.0, 0.56), // close the short coat above the legs
+    new THREE.Vector2(0.28, 0.56), // knee-length hem
+    new THREE.Vector2(0.276, 0.62),
     new THREE.Vector2(0.262, 0.68), // thigh
     new THREE.Vector2(0.231, 0.82), // hip
     new THREE.Vector2(0.203, 0.9), // waist (narrowest)
@@ -258,8 +223,7 @@ export function buildCharacter() {
   // Embroidered seams follow the flare of the skirt, set just off the
   // curved surface so they remain visible without flickering through the robe.
   for (const side of [-1, 1]) {
-    const points = [[0.08, 0.339], [0.24, 0.305], [0.4, 0.291],
-      [0.52, 0.286], [0.68, 0.265], [0.8, 0.237]].map(([y, r]) => {
+    const points = [[0.57, 0.281], [0.62, 0.278], [0.68, 0.265], [0.8, 0.237]].map(([y, r]) => {
       const x = side * 0.1;
       return new THREE.Vector3(x, y, Math.sqrt(r * r - x * x) * 0.86 + 0.009);
     });
@@ -271,8 +235,7 @@ export function buildCharacter() {
   // Follow the body contour so the hems stay attached for every robe palette.
   for (const side of [-1, 1]) {
     const vertices = [], indices = [];
-    const rows = [[.1, .33, .16], [.25, .307, .145], [.45, .289, .13],
-      [.65, .268, .11], [.84, .228, .075]];
+    const rows = [[.57, .28, .13], [.62, .276, .12], [.68, .262, .11], [.84, .228, .075]];
     rows.forEach(([y, radius, width], row) => {
       for (const edge of [0, 1]) {
         const x = side * (edge ? width : .015);
@@ -1406,13 +1369,44 @@ export function buildCharacter() {
   let currentAura = null;
   buildAura('none', 0xd8c8ff, 0x8a7ab0);
 
-  // ------------------------------------------------------------ walk pivot
-  // Everything above the hips lives in `body`, so bobbing it doesn't move the
-  // feet. The root stays at ground level.
+  // Continuous locomotion is shared by first-person and remote models.
+  // The phase is advanced by distance, so pauses do not restart a stride and
+  // a slower mage does not cycle their feet at a sprinting cadence.
+  let stridePhase = 0, walkBlend = 0, airBlend = 0, castPulse = 0, hitPulse = 0;
+  function animateMotion(dt, { speed = 0, forward = 1, strafe = 0, grounded = true, casting = false, guarding = false } = {}) {
+    dt = Math.max(0, Math.min(0.1, Number(dt) || 0));
+    const target = Math.max(0, Math.min(1, speed / 6.4));
+    walkBlend += (target - walkBlend) * (1 - Math.exp(-dt * 10));
+    airBlend += ((grounded ? 0 : 1) - airBlend) * (1 - Math.exp(-dt * 9));
+    stridePhase += dt * Math.max(0, speed) * 1.35;
+    castPulse = Math.max(0, castPulse - dt * 3.8);
+    hitPulse = Math.max(0, hitPulse - dt * 4.5);
+    const stride = Math.sin(stridePhase) * walkBlend * (1 - airBlend * 0.8);
+    const travel = forward < -0.2 ? -1 : 1;
+    for (const [name, sign] of [['left', 1], ['right', -1]]) {
+      const leg = legs[name];
+      leg.hip.rotation.x = sign * stride * .52 * travel - airBlend * .18;
+      leg.hip.rotation.z = sign * (Math.max(-1, Math.min(1, strafe)) * walkBlend * .12 + airBlend * .08);
+      leg.knee.rotation.x = Math.max(0, sign * stride) * .45 + airBlend * .36;
+    }
+    const wandPose = Math.max(casting ? .7 : 0, castPulse);
+    arms.left.group.rotation.x = -stride * .4 - (guarding ? .95 : 0) - airBlend * .18;
+    arms.right.group.rotation.x = stride * .4 - wandPose * 1.05 - airBlend * .18;
+    arms.left.group.rotation.z = .08 + walkBlend * .06 + (guarding ? .16 : 0);
+    arms.right.group.rotation.z = -.08 - walkBlend * .06 - wandPose * .1;
+    // Subtle lean and hit reaction; never changes the network hitbox or aim.
+    root.rotation.z = Math.max(-.09, Math.min(.09, -strafe * walkBlend * .055)) + hitPulse * .07;
+    root.rotation.x = walkBlend * .025 - hitPulse * .09;
+  }
+
   return {
     group: root,
     arms,
+    legs,
     head,
+    animateMotion,
+    triggerCast() { castPulse = 1; },
+    triggerHit() { hitPulse = 1; },
     setVisible(v) {
       root.visible = v;
     },
@@ -1437,12 +1431,7 @@ export function buildCharacter() {
         cuffMat.color.setHex(look.robeDark);
         mantleTrim.material.color.setHex(look.robeDark);
         collar.material.color.setHex(look.robeDark);
-        // The overskirt sits a touch darker than the robe so the layering reads
-        // even on a dark outfit, where a straight tone match would vanish.
-        // The trunk's darker layer: the slit and the chest panel pick this up so
-        // a robe change repaints the whole outfit, not just its outer surface.
-        const blend = new THREE.Color(look.robeDark).lerp(new THREE.Color(look.robe), 0.3);
-        slitMat.color.copy(blend);
+        // Front panels share the darker cloth tone.
         chestMat.color.setHex(look.robeDark);
       }
       if (typeof look.trim === 'number') {

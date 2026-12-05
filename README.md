@@ -163,9 +163,9 @@ settings if you want a clean slate.
 
 ### Global Honor leaderboard
 
-Hold **Tab** in the online arena to see the current round standings and the
-global top 10. Server-confirmed eliminations award **10 Honor**, and each round
-win awards **50 Honor** (including a win when the last opponent leaves). The
+The main menu shows the global top 10 without joining a match. Hold **Tab**
+in the online arena to see current round standings and the same Honor leaderboard. Server-confirmed eliminations award **2 Honor**, and each round
+win awards **10 Honor** (including a win when the last opponent leaves). The
 highest-ranked mage holds the title **Magia Vender**, displayed in the arena and
 on the leaderboard; ties are broken by case-insensitive alphabetical name.
 Offline practice and training do not earn Honor.

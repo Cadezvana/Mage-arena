@@ -63,7 +63,7 @@ const honor = createHonorStore(process.env.HONOR_FILE || join(ROOT, 'data', 'hon
 /**
  * The most a client may move in one second before the server assumes a warp.
  *
- * Set well above the game's own top speed (sprinting is about 9 units/s) so an
+ * Set well above the game's own walking speed and buffed movement so an
  * honest player is never rejected, but low enough that a client cannot simply
  * teleport across the arena in one frame.
  */
@@ -124,6 +124,15 @@ async function serveStatic(req, res) {
 }
 
 const http = createServer((req, res) => {
+  if ((req.url || '').split('?')[0] === '/api/honor') {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.writeHead(405, { allow: 'GET, HEAD' }).end();
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(req.method === 'HEAD' ? undefined : JSON.stringify({ leaderboard: honor.leaderboard() }));
+    return;
+  }
   if (req.url === '/healthz') {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ ok: true, rooms: rooms.size }));
@@ -304,6 +313,7 @@ function resetPlayer(player) {
   player.x = spawn.x; player.z = spawn.z; player.y = 0; player.yaw = spawn.yaw;
   player.hp = STARTING_HP; player.alive = true; player.participating = true;
   player.anim = 'idle'; player.guarding = false; player.overuse = false;
+  player.pitch = 0; player.grounded = true; player.castElement = null; player.castMain = false; player.castVolley = false;
   player.roundStats = { damageDealt: 0, damageTaken: 0, hits: 0 };
   player.hitTokens = HIT_BURST; player.hitTokenAt = now(); player.lastStateAt = 0;
 }
@@ -507,7 +517,12 @@ wss.on('connection', (ws) => {
       player.y = state.y;
       player.z = state.z;
       player.yaw = state.yaw;
+      player.pitch = state.pitch;
+      player.grounded = state.grounded;
       player.anim = state.anim;
+      player.castElement = state.castElement;
+      player.castMain = state.castMain;
+      player.castVolley = state.castVolley;
       // The strain flag rides along with the pose: the client declares it,
       // the server mirrors it, and the HIT handler pays for it.
       player.overuse = state.overuse;
@@ -566,6 +581,8 @@ wss.on('connection', (ws) => {
         element,
       });
 
+      if (dealt > 0) broadcast(room, MSG.IMPACT, { target: target.id, hp: target.hp, element, blocked });
+
       if (target.hp <= 0 && target.alive) {
         target.alive = false;
         target.anim = 'dead';
@@ -620,6 +637,10 @@ wss.on('connection', (ws) => {
         homingTurn: num(msg.homingTurn, 0, 12, 0),
         speed: msg.speed == null ? 34 : num(msg.speed, 1, 100, 34),
         range: msg.range == null ? null : num(msg.range, 1, 90, 30),
+        radiusScale: num(msg.radiusScale, 0.1, 3, 1),
+        zoneElements: Array.isArray(msg.zoneElements)
+          ? [...new Set(msg.zoneElements.filter(el => ['fire', 'water', 'air', 'earth', 'light', 'dark'].includes(el)))].slice(0, 6) : null,
+        zoneRank: msg.zoneRank == null ? 1 : num(msg.zoneRank, 1, 10, 1),
         abilityBolt: msg.abilityBolt === true && (msg.kind === 'bolt' || !msg.kind),
         x: num(msg.x, -ARENA_LIMIT, ARENA_LIMIT, 0),
         y: num(msg.y, -10, 120, 1.3),
@@ -784,7 +805,9 @@ setInterval(() => {
       const snapshot = {};
       for (const p of room.players.values()) {
         snapshot[p.id] = {
-          x: p.x, y: p.y, z: p.z, yaw: p.yaw, anim: p.anim,
+          x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch || 0, anim: p.anim,
+          grounded: p.grounded !== false, guarding: p.guarding === true,
+          castElement: p.castElement || null, castMain: p.castMain === true, castVolley: p.castVolley === true,
           hp: p.hp, alive: p.alive, name: p.name, slot: p.slot ?? 0,
         };
       }

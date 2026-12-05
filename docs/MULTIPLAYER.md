@@ -44,9 +44,9 @@ in the same shared field.)
 
 - **Free-for-all.** Each round starts with ten seconds of preparation. The last
   surviving mage wins; after a short intermission the next round starts.
-- **Honor.** A confirmed elimination earns 10 Honor and a round win earns 50,
-  including a win when the last opponent leaves. Hold Tab for the current room
-  standings and global top 10. First place is **Magia Vender**; alphabetical
+- **Honor.** A confirmed elimination earns 2 Honor and a round win earns 10,
+  including a win when the last opponent leaves. The main menu shows the global
+  top 10; hold Tab in the arena for room standings and the Honor leaderboard. First place is **Magia Vender**; alphabetical
   case-insensitive name order breaks ties. Practice does not earn Honor.
 - **Up to 8 mages** share the field. The server assigns distinct spawn slots.
 - **Persistence.** Honor is written to `data/honor.json` by default. Set
@@ -168,8 +168,8 @@ resizes the renderer in the same call — see `applyQuality()` in `src/main.js`.
 
 - **Resolution** — the canvas fills the window; `renderer.setSize` is called on
   resize.
-- **FOV** — `70°` base, kicked `+7°` while sprinting, eased with
-  `camera.fov += (target - fov) * min(1, dt * 6)`.
+- **FOV** — configurable base (74° by default), eased with
+  `camera.fov += (target - fov) * min(1, dt * 6)`. There is no built-in sprint.
 - **Eye height** — `1.68` units.
 - **Pitch limit** — `±(π/2 − 0.04)`.
 - **Mouse sensitivity** — `0.0021` rad/px default, adjustable `0.0004`–`0.008`,
