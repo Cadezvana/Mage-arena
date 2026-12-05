@@ -1811,7 +1811,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
    *   knows which contact claims are *its* business. `null` in single player.
    * @returns {object} the projectile
    */
-  function cast({ element, elements, delivery, power, damage, origin, direction, speed, title, analysis, spellId, ownerId = null, homing = null, radiusScale = 1, range = null, abilityBolt = false, splashRadius = 0 }) {
+  function cast({ element, elements, delivery, power, damage, origin, direction, speed, title, analysis, spellId, ownerId = null, homing = null, radiusScale = 1, range = null, abilityBolt = false, splashRadius = 0, visualOnly = false }) {
     const info = ELEMENT_INFO[element] || ELEMENT_INFO.arcane;
     /*
      * A spell may override its element's visual when its name promises a shape
@@ -1874,6 +1874,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
        */
       prevPos: origin.clone(),
       ownerId: ownerId || null,
+      visualOnly,
       /*
        * A lock acquired near the reticle steers toward a live moving target.
        * Turning is bounded and speed is preserved; the lock expires or breaks
@@ -1928,6 +1929,33 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
     lightT = 0.34;
 
     return projectile;
+  }
+
+  function castCircle(position, direction, element) {
+    const color = (ELEMENT_INFO[element] || ELEMENT_INFO.arcane).color;
+    const group = new THREE.Group();
+    for (const radius of [0.48, 0.36, 0.23]) {
+      const ring = new THREE.Mesh(new THREE.RingGeometry(radius - 0.025, radius, radius === 0.23 ? 3 : 40),
+        additiveMat({ color, opacity: 0.8, side: THREE.DoubleSide }));
+      ring.material.side = THREE.DoubleSide;
+      group.add(ring);
+    }
+    group.position.copy(position);
+    group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), direction.clone().normalize());
+    scene.add(group);
+    effects.push({
+      kind: 'cast-circle', object: group, t: 0,
+      update(dt) {
+        this.t += dt;
+        group.rotateZ(dt * 2);
+        for (const ring of group.children) ring.material.opacity = 0.8 * Math.max(0, 1 - this.t / 0.4);
+        return this.t >= 0.4;
+      },
+      dispose() {
+        scene.remove(group);
+        group.traverse((obj) => { obj.geometry?.dispose(); obj.material?.dispose(); });
+      },
+    });
   }
 
   function spawnFlash(position, color, strength = 1) {
@@ -3294,7 +3322,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
     const radius = p.radiusDamage;
     let totalDamage = 0;
     const hits = [];
-    const targets = p.piercing ? [] : (getTargets ? getTargets() : []);
+    const targets = p.piercing || p.visualOnly ? [] : (getTargets ? getTargets() : []);
     for (const target of targets) {
       if (!target.alive) continue;
       tempVec.copy(target.position);
@@ -3519,10 +3547,10 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
         if (p.homing && (p.homing.target === struck || (struck.id && p.homing.target.id === struck.id))) p.homing = null;
         if (hit.player) {
           p.hitBodies.add(`player:${hit.player.id}`);
-          if (p.ownerId && onPlayerContact) onPlayerContact(hit.player, p);
+          if (!p.visualOnly && p.ownerId && onPlayerContact) onPlayerContact(hit.player, p);
         } else {
           p.hitBodies.add(hit.target);
-          const dealt = applyHit(hit.target, p.damage, {
+          const dealt = p.visualOnly ? 0 : applyHit(hit.target, p.damage, {
             element: p.element, elements: p.elements, spellId: p.spellId,
             title: p.title, delivery: p.delivery, direction: p.velocity.clone().normalize(),
           });
@@ -3557,11 +3585,11 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
             // interpolated to by the time the event is drained.
             position: hit.player.position.clone(),
           };
-          if (p.ownerId && onPlayerContact) onPlayerContact(hit.player, p);
+          if (!p.visualOnly && p.ownerId && onPlayerContact) onPlayerContact(hit.player, p);
         }
         // The skill-tree fireball retains its splash against nearby mages,
         // but each damage claim still originates only from the shooter's client.
-        if (p.abilityBolt && p.splashRadius > 0 && p.ownerId && onPlayerContact) {
+        if (!p.visualOnly && p.abilityBolt && p.splashRadius > 0 && p.ownerId && onPlayerContact) {
           for (const other of players) {
             if (!other || other.alive === false || other.id === p.ownerId || other.id === hit.player?.id) continue;
             const point = other.position.clone().add(new THREE.Vector3(0, 1.2, 0));
@@ -3714,6 +3742,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
     circle = null,
     radiusScale = 1,
     homing = null,
+    visualOnly = false,
   }) {
     /*
      * The colour a shaped spell draws in comes from its *substance* when it has
@@ -3726,7 +3755,11 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
     const info = sub
       ? { ...baseInfo, color: sub.glow, accent: sub.accent, css: baseInfo.css }
       : baseInfo;
-    const targets = combatTargets(ownerId);
+    if (visualOnly) damage = 0;
+    const targets = visualOnly
+      ? [...(getTargets ? getTargets() : []), ...(getPlayers ? getPlayers() : [])
+          .filter((player) => player && player.id !== ownerId).map((player) => ({ ...player, _arenaMage: true }))]
+      : combatTargets(ownerId);
     let hits = 0;
 
     const aim = direction.clone().normalize();
@@ -3836,7 +3869,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
         spellId,
         // Pools restore health to the mage standing in them, which is the half
         // of "a pool of healing" that damage alone cannot express.
-        healRate: archetype.heals ? Math.max(3, Math.round(damage * 0.05)) : 0,
+        healRate: !visualOnly && archetype.heals ? Math.max(3, Math.round(damage * 0.05)) : 0,
         tick: 0,
         damage: 0,
         maxLife: life || 4,
@@ -3845,7 +3878,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
 
     /** Damage one target, with a floating number at its chest. */
     const smite = (target, amount, point) => {
-      if (!target || !target.alive) return;
+      if (visualOnly || !target || !target.alive) return;
       const dealt = Math.round(combatHit(target, amount, {
         element,
         // The schools, so a fusion in a strike still knows both halves.
@@ -3886,7 +3919,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
         // Skill bolts are actual travelling shots, not an instant ray with a
         // decorative projectile. This keeps damage on the same curved path.
         cast({ element, elements, delivery, power: 1, damage, origin: origin2,
-          direction: aim, speed, title, spellId, analysis, ownerId, homing,
+          direction: aim, speed, title, spellId, analysis, ownerId, homing, visualOnly,
           radiusScale, range: projectileRange('bolt', range), abilityBolt: true,
           splashRadius: spellId === 'fire-fireball' ? (radius > 0 ? radius : 2.4) : 0 });
         break;
@@ -3931,7 +3964,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
         scene.add(visual.group);
 
         abilities.push({
-          kind: 'slash', group: visual.group, visual, element, damage, ownerId,
+          kind: 'slash', group: visual.group, visual, element, damage, visualOnly, ownerId,
           // Carried so a hit can say what spell made it — the status system
           // reads the title to decide whether a cut bleeds.
           title, spellId,
@@ -4167,7 +4200,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
           const shardOrigin = origin2.clone().addScaledVector(lateral, (i - 1) * .3);
           cast({ element, elements, delivery, power: 1, damage: damageShare(damage, 3, i),
             origin: shardOrigin, direction: aim, speed, title, spellId, analysis, ownerId,
-            homing, radiusScale, range: shardRange, abilityBolt: true });
+            homing, visualOnly, radiusScale, range: shardRange, abilityBolt: true });
         }
         break;
       }
@@ -4281,6 +4314,12 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
   /** Clear active combat effects between authoritative arena rounds. */
   function clearRound() {
     clearConstructs();
+    for (let i = effects.length - 1; i >= 0; i--) {
+      if (effects[i].kind === 'cast-circle' || effects[i].kind === 'remote-mana-zone') {
+        effects[i].dispose();
+        effects.splice(i, 1);
+      }
+    }
     const geometries = new Set(), materials = new Set();
     const disposeObject = (obj) => {
       if (!obj) return;
@@ -4378,7 +4417,11 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
         a.visual.update(a.life);
 
         // Sweep the entire blade width through the unobstructed segment.
-        for (const target of combatTargets(a.ownerId)) {
+        const bladeTargets = a.visualOnly
+          ? [...(getTargets ? getTargets() : []), ...(getPlayers ? getPlayers() : [])
+              .filter((player) => player && player.id !== a.ownerId).map((player) => ({ ...player, _arenaMage: true }))]
+          : combatTargets(a.ownerId);
+        for (const target of bladeTargets) {
           const hitKey = target._arenaMage ? `player:${target.id}` : target;
           if (!target.alive || a.hit.has(hitKey)) continue;
           const contact = bladeContact(from, a.group.position, a.direction, a.halfWidth, target);
@@ -4386,7 +4429,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
           a.hit.add(hitKey);
           if (a.homing && (a.homing.target === target || (target.id && a.homing.target.id === target.id))) a.homing = null;
           const point = target.position.clone().setY(target.position.y + 1.2);
-          const dealt = combatHit(target, a.damage, {
+          const dealt = a.visualOnly ? 0 : combatHit(target, a.damage, {
             element: a.element, title: a.title, spellId: a.spellId, delivery: 'slash', point,
           }, a.ownerId, a.direction);
           if (dealt > 0) (target.receivedHits || (target.receivedHits = [])).push({
@@ -4521,7 +4564,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
    * @param {{elements: string[], position?: THREE.Vector3, tier?: string}} opts
    * @returns {object|null} the zone
    */
-  function raiseZone({ elements = [], position = null, rank = 1, pool = [], powerScale = 1 } = {}) {
+  function raiseZone({ elements = [], position = null, rank = 1, pool = [], powerScale = 1, visualOnly = false } = {}) {
     const shape = zoneShape(elements);
     const scale = Math.max(0, Math.min(1, powerScale));
     shape.damageReduction *= scale;
@@ -4574,7 +4617,12 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
        */
       grantPool: Array.isArray(pool) ? pool.slice() : [],
     };
-    zones.push(zone);
+    if (visualOnly) {
+      // Remote zones are visuals only, not a source of local buffs, damage or grants.
+      effects.push({ kind: 'remote-mana-zone', object: visual.object, t: 0,
+        update(dt) { this.t += dt; return visual.update(dt, zone.maxLife) || this.t >= zone.maxLife; },
+        dispose() { visual.dispose(); } });
+    } else zones.push(zone);
     return zone;
   }
 
@@ -4681,6 +4729,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
     clearConstructs,
     clearRound,
     cast,
+    castCircle,
     strike,
     update,
     drainEvents,

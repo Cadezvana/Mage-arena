@@ -18,6 +18,7 @@ import * as THREE from 'three';
 import { buildCharacter, REMOTE_BODY_SCALE } from '../character.js';
 import { groundHeight } from '../world.js';
 import { EYE_HEIGHT } from '../player.js';
+import { ELEMENT_INFO } from '../magic.js';
 import {
   MSG, PROTOCOL_VERSION, STATE_HZ, STARTING_HP, sanitizeName,
 } from './protocol.js';
@@ -100,7 +101,45 @@ function createRemoteModel(tint) {
   label.position.y = 2.1;
   group.add(label);
 
-  return { group, char, ring, label, tint };
+  // A readable guard and a compact health bar make combat decisions visible.
+  const guard = new THREE.Mesh(new THREE.RingGeometry(.48, .56, 32),
+    new THREE.MeshBasicMaterial({ color: 0x8ed8ff, transparent: true, opacity: .7,
+      side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }));
+  guard.position.set(0, 1.05, .65); guard.visible = false; group.add(guard);
+  const hitGlow = new THREE.Mesh(new THREE.RingGeometry(.34, .48, 24),
+    new THREE.MeshBasicMaterial({ color: 0xffe5ac, transparent: true, opacity: 0,
+      side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }));
+  hitGlow.position.set(0, 1.05, .18); group.add(hitGlow);
+  const healthBack = new THREE.Sprite(new THREE.SpriteMaterial({ color: 0x1b1521, depthWrite: false }));
+  healthBack.position.y = 1.98; healthBack.scale.set(.86, .085, 1); healthBack.renderOrder = 2; group.add(healthBack);
+  const healthFill = new THREE.Sprite(new THREE.SpriteMaterial({ color: 0x83d9b2, depthWrite: false }));
+  healthFill.position.y = 1.98; healthFill.scale.set(.82, .05, 1); healthFill.renderOrder = 3; group.add(healthFill);
+  healthBack.visible = healthFill.visible = false;
+
+  // World-space sigils in front of the remote model. The main and two side
+  // glyphs are independent of the first-person camera-attached circle.
+  const sigils = new THREE.Group();
+  sigils.position.y = EYE_HEIGHT;
+  const glyphs = [0, -1, 1].map((side) => {
+    const glyph = new THREE.Group();
+    glyph.position.set(side * 0.85, -0.1, 1.35);
+    for (const radius of [0.48, 0.36]) {
+      const ringMesh = new THREE.Mesh(new THREE.RingGeometry(radius - 0.025, radius, 40),
+        new THREE.MeshBasicMaterial({ color: 0xd8c8ff, transparent: true, opacity: 0.8,
+          side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }));
+      glyph.add(ringMesh);
+    }
+    const rune = new THREE.Mesh(new THREE.RingGeometry(0.22, 0.24, 3),
+      new THREE.MeshBasicMaterial({ color: 0xd8c8ff, transparent: true, opacity: 0.75,
+        side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }));
+    glyph.add(rune);
+    if (side) glyph.scale.setScalar(0.65);
+    sigils.add(glyph);
+    return glyph;
+  });
+  sigils.visible = false;
+  group.add(sigils);
+  return { group, char, ring, label, tint, sigils, glyphs, guard, hitGlow, healthBack, healthFill };
 }
 
 /** Draw a name onto a sprite's canvas, once per name change. */
@@ -164,7 +203,7 @@ export function createMultiplayer({
   let accum = 0;
   let clock = 0;
   let lastPingAt = 0;
-  let lastFrameAt = 0;
+  let snapshotReceivedAt = 0;
 
   const ROOM_TINTS = [0x6fb3ff, 0xff9b6f, 0x9be58a, 0xd79bff, 0xffe083, 0x8ce3dc];
   let tintCursor = 0;
@@ -360,6 +399,26 @@ export function createMultiplayer({
         applySnapshot(msg);
         break;
 
+      case MSG.CAST:
+        // The server relays a cast only to other players. Without this dispatch
+        // a received projectile never reached the renderer at all.
+        if (msg.from && msg.from !== state.you && state.room) {
+          remotes.get(msg.from)?.model.char.triggerCast();
+          onCast?.(msg);
+        }
+        break;
+
+      case MSG.IMPACT: {
+        const remote = remotes.get(msg.target);
+        if (remote) {
+          remote.model.char.triggerHit();
+          if (Number.isFinite(msg.hp)) remote.hp = msg.hp;
+          remote.hitGlow = 1;
+          remote.model.hitGlow.material.color.set(msg.blocked > 0 ? 0x8ed8ff : (ELEMENT_INFO[msg.element] || ELEMENT_INFO.arcane).color);
+        }
+        break;
+      }
+
       case MSG.DAMAGE:
         onDamage(msg);
         onEvent({ t: 'damage', msg });
@@ -456,7 +515,7 @@ export function createMultiplayer({
       }
       const r = remotes.get(id);
       if (!r) continue;
-      r.buffer.push({ at: serverNow, x: p.x, y: p.y, z: p.z, yaw: p.yaw, anim: p.anim });
+      r.buffer.push({ at: serverNow, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch || 0, grounded: p.grounded !== false, guarding: p.guarding === true, anim: p.anim, castElement: p.castElement, castMain: p.castMain, castVolley: p.castVolley });
       // Keep about half a second of history and no more.
       while (r.buffer.length > 10) r.buffer.shift();
       r.hp = p.hp;
@@ -467,16 +526,17 @@ export function createMultiplayer({
       }
     }
     clock = serverNow;
+    snapshotReceivedAt = performance.now() / 1000;
   }
 
   /** Pick the two samples straddling (now - delay) and lerp between them. */
   function sampleBuffer(r, at) {
     const buf = r.buffer;
     if (!buf.length) return null;
-    if (buf.length === 1) return buf[0];
+    if (buf.length === 1) return { ...buf[0], vx: 0, vz: 0 };
     let a = buf[0];
-    let b = buf[buf.length - 1];
-    for (let i = 0; i < buf.length - 1; i++) {
+    let b = buf[1];
+    for (let i = 0; at > buf[0].at && i < buf.length - 1; i++) {
       if (buf[i].at <= at && buf[i + 1].at >= at) {
         a = buf[i];
         b = buf[i + 1];
@@ -493,7 +553,12 @@ export function createMultiplayer({
       z: a.z + (b.z - a.z) * k,
       // Shortest-way rotation, so a mage turning past ±PI does not spin.
       yaw: lerpAngle(a.yaw, b.yaw, k),
+      pitch: a.pitch + (b.pitch - a.pitch) * k,
+      vx: span > 1e-6 ? (b.x - a.x) / span : 0,
+      vz: span > 1e-6 ? (b.z - a.z) / span : 0,
+      grounded: b.grounded, guarding: b.guarding,
       anim: b.anim,
+      castElement: b.castElement, castMain: b.castMain, castVolley: b.castVolley,
     };
   }
 
@@ -512,7 +577,7 @@ export function createMultiplayer({
    */
   function update(dt, elapsed) {
     const nowSec = performance.now() / 1000;
-    lastFrameAt = nowSec;
+
 
     // ---- outgoing pose
     if (state.room && state.status === 'fighting') {
@@ -527,7 +592,10 @@ export function createMultiplayer({
             y: +pose.y.toFixed(2),
             z: +pose.z.toFixed(2),
             yaw: +pose.yaw.toFixed(3),
+            pitch: +(pose.pitch || 0).toFixed(3),
+            grounded: pose.grounded !== false,
             anim: pose.anim || 'idle',
+            castElement: pose.castElement || null, castMain: pose.castMain === true, castVolley: pose.castVolley === true,
             hp: Math.round(pose.hp ?? STARTING_HP),
             // The Mana Overuse strain, declared while it runs: the server
             // takes 20% more damage off us for as long as this is true.
@@ -544,7 +612,10 @@ export function createMultiplayer({
     }
 
     // ---- remote mages
-    const drawAt = clock - INTERP_DELAY;
+    // Advance the interpolation clock between snapshots instead of freezing it
+    // at each 15 Hz arrival; cap extrapolation when the network stalls.
+    const sinceSnapshot = Math.max(0, nowSec - snapshotReceivedAt);
+    const drawAt = clock + Math.min(.12, sinceSnapshot) - INTERP_DELAY;
     for (const [, r] of remotes) {
       const sample = sampleBuffer(r, drawAt);
       const g = r.model.group;
@@ -555,28 +626,41 @@ export function createMultiplayer({
         continue;
       }
       g.position.set(sample.x, remoteFeetY(sample.x, sample.y, sample.z), sample.z);
-      g.rotation.y = sample.yaw;
+      // The model faces +Z, while camera yaw zero looks toward -Z.
+      g.rotation.y = sample.yaw + Math.PI;
 
       const dead = !r.alive || sample.anim === 'dead';
       // A dead mage slumps rather than vanishing, so the kill reads.
       const targetTilt = dead ? 1.35 : 0;
       g.rotation.z += (targetTilt - g.rotation.z) * Math.min(1, dt * 7);
 
-      // Walk cycle on the remote body, driven by how fast they are moving.
-      const speed = Math.hypot(
-        sample.x - (r.lastX ?? sample.x),
-        sample.z - (r.lastZ ?? sample.z),
-      ) / Math.max(1e-4, dt);
-      r.lastX = sample.x;
-      r.lastZ = sample.z;
-      const swing = Math.min(1, speed / 6);
-      const phase = elapsed * 7.6;
-      const arms = r.model.char?.arms;
-      if (arms) {
-        arms.left.group.rotation.x = Math.sin(phase) * 0.55 * swing;
-        arms.right.group.rotation.x = -Math.sin(phase) * 0.55 * swing;
-      }
+      const vx = sinceSnapshot > .3 ? 0 : sample.vx || 0;
+      const vz = sinceSnapshot > .3 ? 0 : sample.vz || 0;
+      const speed = Math.hypot(vx, vz);
+      const forward = speed > .05 ? (-Math.sin(sample.yaw) * vx - Math.cos(sample.yaw) * vz) / speed : 0;
+      const strafe = speed > .05 ? (Math.cos(sample.yaw) * vx - Math.sin(sample.yaw) * vz) / speed : 0;
+      r.model.char.animateMotion(dt, { speed: dead ? 0 : speed, forward, strafe,
+        grounded: sample.grounded !== false, casting: !!sample.castMain, guarding: !!sample.guarding });
+      r.model.guard.visible = !dead && !!sample.guarding;
+      r.model.guard.rotation.z += dt * .9;
+      r.hitGlow = Math.max(0, (r.hitGlow || 0) - dt * 4);
+      r.model.hitGlow.material.opacity = r.hitGlow * .65;
+      const health = Math.max(0, Math.min(1, (r.hp ?? STARTING_HP) / STARTING_HP));
+      r.model.healthBack.visible = r.model.healthFill.visible = !dead && health < .999;
+      r.model.healthFill.scale.x = .82 * health;
+      r.model.healthFill.position.x = -.41 * (1 - health);
+      r.model.healthFill.material.color.set(health < .3 ? 0xff826c : 0x83d9b2);
       r.model.char?.updateAura?.(elapsed);
+      r.model.sigils.rotation.x = -(sample.pitch || 0);
+      r.model.sigils.visible = !dead && !!sample.castElement;
+      if (r.model.sigils.visible) {
+        const color = (ELEMENT_INFO[sample.castElement] || ELEMENT_INFO.arcane).color;
+        r.model.glyphs.forEach((glyph, index) => {
+          glyph.visible = index === 0 ? sample.castMain === true : sample.castVolley === true;
+          glyph.rotation.z = elapsed * (index === 1 ? -1.4 : 1.4);
+          glyph.children.forEach((part) => part.material.color.set(color));
+        });
+      }
       r.model.ring.visible = !dead;
       r.model.ring.material.opacity = 0.4 + Math.sin(elapsed * 2.4) * 0.12;
     }
@@ -616,6 +700,8 @@ export function createMultiplayer({
       speed: payload.speed || null,
       range: payload.range ?? null,
       abilityBolt: payload.abilityBolt === true,
+      radiusScale: payload.radiusScale ?? 1,
+      zoneElements: payload.zoneElements || null, zoneRank: payload.zoneRank || null,
       x: +payload.origin.x.toFixed(2),
       y: +payload.origin.y.toFixed(2),
       z: +payload.origin.z.toFixed(2),

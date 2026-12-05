@@ -458,7 +458,7 @@ console.log('arena behaviour (live server)');
   attacker.close();
   const departureWin = await until(defender, (e) => e.t === 'room' && e.round?.phase === 'finished');
   check('last survivor wins when an opponent leaves', departureWin?.round?.winner?.name === 'Defender' && departureWin.members.find((m) => m.name === 'Defender').wins === 1);
-  check('a departure win awards Honor once', departureWin?.members.find((m) => m.name === 'Defender')?.honor === 50);
+  check('a departure win awards Honor once', departureWin?.members.find((m) => m.name === 'Defender')?.honor === 10);
   defender.close();
 }
 

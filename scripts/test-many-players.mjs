@@ -44,13 +44,23 @@ try {
   }
   await until(() => last(sockets[0], 'room', e => e.round.phase === 'live'), (PREP_SECONDS + 3) * 1000);
   const member = roster.members[0];
-  sockets[0].send(JSON.stringify({ t: 'state', x: 4, y: 1.68, z: 3, yaw: .3, anim: 'walk' }));
-  await until(() => last(sockets[7], 'snapshot', e => e.players?.[member.id]?.x === 4));
+  sockets[0].send(JSON.stringify({ t: 'state', x: 4, y: 1.68, z: 3, yaw: .3, anim: 'cast', grounded: false, guarding: true, castElement: 'fire', castMain: true, castVolley: true }));
+  const windup = await until(() => last(sockets[7], 'snapshot', e => e.players?.[member.id]?.castMain === true));
+  assert.equal(windup.players[member.id].castElement, 'fire');
+  assert.equal(windup.players[member.id].castVolley, true);
+  assert.equal(windup.players[member.id].guarding, true); assert.equal(windup.players[member.id].grounded, false);
+  sockets[0].send(JSON.stringify({ t: 'state', x: 4, y: 1.68, z: 3, yaw: .3, anim: 'idle', castElement: null }));
+  await until(() => last(sockets[7], 'snapshot', e => e.players?.[member.id]?.castElement === null));
   sockets[0].send(JSON.stringify({ t: 'cast', element: 'fire', title: 'Fireball', kind: 'bolt', power: 1, damage: 30,
     homingTarget: roster.members[1].id, homingTurn: 4.2, speed: 27, range: 38, abilityBolt: true,
-    origin: { x: 4, y: 1.7, z: 3 }, direction: { x: 1, y: 0, z: 0 } }));
+    x: 4, y: 1.7, z: 3, dx: 1, dy: 0, dz: 0, radiusScale: 1.3 }));
   const relayed = await Promise.all(sockets.slice(1, MAX_ARENA_PLAYERS).map(ws => until(() => last(ws, 'cast', e => e.from === member.id))));
   assert.ok(relayed.every(cast => cast.homingTarget === roster.members[1].id && cast.homingTurn === 4.2 && cast.speed === 27 && cast.range === 38 && cast.abilityBolt === true), 'homing lock, speed, range and projectile type are relayed to observers');
+  assert.ok(relayed.every(cast => cast.x === 4 && cast.y === 1.7 && cast.z === 3 && cast.dx === 1 && cast.dy === 0 && cast.dz === 0 && cast.radiusScale === 1.3));
+  for (let i = 0; i < 7; i++) sockets[0].send(JSON.stringify({ t: 'cast', element: 'fire', title: `Echo ${i}`, kind: 'bolt', power: .4, damage: 12,
+    x: 4 + i * .1, y: 1.7, z: 3, dx: 1, dy: 0, dz: 0 }));
+  await Promise.all(sockets.slice(1, MAX_ARENA_PLAYERS).map(ws => until(() => ws.events.filter(e => e.t === 'cast' && e.title.startsWith('Echo ')).length === 7)));
+  assert.equal(sockets[0].events.some(e => e.t === 'cast' && e.from === member.id), false, 'sender does not draw a duplicate');
   sockets[0].send(JSON.stringify({ t: 'cast', element: 'air', title: 'Homing Cut', kind: 'slash', power: 1, damage: 20,
     homingTarget: roster.members[2].id, homingTurn: 5.1, speed: 30, range: 25,
     x: 4, y: 1.7, z: 3, dx: 1, dy: 0, dz: 0 }));
@@ -64,10 +74,17 @@ try {
   assert.equal(cutter.kind, 'bolt'); assert.equal(cutter.spellId, 'windcutter');
   assert.equal(cutter.homingTarget, roster.members[1].id);
   assert.equal(cutter.homingTurn, 4.2); assert.equal(cutter.speed, 42);
+  sockets[0].send(JSON.stringify({ t: 'cast', kind: 'manazone', element: 'fire', title: 'Mana Zone',
+    zoneElements: ['fire', 'water', 'fire', 'bogus'], zoneRank: 3,
+    x: 4, y: 1.7, z: 3, dx: 0, dy: 0, dz: 1 }));
+  const zone = await until(() => last(sockets[1], 'cast', e => e.kind === 'manazone'));
+  assert.deepEqual(zone.zoneElements, ['fire', 'water']); assert.equal(zone.zoneRank, 3);
   for (const target of roster.members.slice(1, 4)) sockets[0].send(JSON.stringify({ t: 'hit', target: target.id, amount: 30, element: 'fire' }));
   for (let i = 1; i <= 3; i++) {
     const damage = await until(() => last(sockets[i], 'damage', e => e.amount === 30));
     assert.equal(damage.hp, STARTING_HP - 30);
+    const impact = await until(() => last(sockets[7], 'impact', e => e.target === roster.members[i].id));
+    assert.equal(impact.hp, STARTING_HP - 30, 'all observers see confirmed impact and health');
   }
   await until(() => sockets[0].events.filter(e => e.t === 'hit-confirmed' && e.amount === 30).length === 3);
   const snapshot = await until(() => last(sockets[7], 'snapshot', e => roster.members.slice(1, 4).every(m => e.players?.[m.id]?.hp === STARTING_HP - 30)));

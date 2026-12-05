@@ -172,6 +172,25 @@ assert.equal(geometryDisposed, 1);
 assert.equal(textureDisposed, 1);
 assert.equal(auraGroup.children.length, 0);
 
+// The shortened coat reveals both individually jointed legs at rest and in motion.
+const walker = buildCharacter();
+const cloth = walker.group.getObjectByName('robe-folded-body').geometry;
+cloth.computeBoundingBox();
+assert.ok(cloth.boundingBox.min.y >= .55, 'robe no longer covers the calves');
+assert.ok(walker.legs.left.hip !== walker.legs.right.hip && walker.legs.left.knee && walker.legs.right.knee);
+for (let i = 0; i < 25; i++) walker.animateMotion(.016, { speed: 6.4, forward: 1, grounded: true });
+assert.ok(Math.abs(walker.legs.left.hip.rotation.x) > .05, 'walking moves the legs');
+assert.ok(walker.legs.left.hip.rotation.x * walker.legs.right.hip.rotation.x < 0, 'legs stride opposite one another');
+assert.ok(walker.arms.left.group.rotation.x * walker.arms.right.group.rotation.x < 0, 'arms counter-swing');
+for (let i = 0; i < 50; i++) walker.animateMotion(.016, { speed: 0, grounded: true });
+assert.ok(Math.abs(walker.legs.left.hip.rotation.x) < .02, 'motion settles on stopping');
+for (let i = 0; i < 20; i++) walker.animateMotion(.016, { speed: 1, grounded: false });
+assert.ok(walker.legs.left.knee.rotation.x > .25, 'jump bends the knees');
+walker.animateMotion(.016, { guarding: true });
+assert.ok(walker.arms.left.group.rotation.x < -.8, 'guard raises an arm');
+walker.triggerCast(); walker.animateMotion(.016, {});
+assert.ok(walker.arms.right.group.rotation.x < -.8, 'cast gestures raise the wand arm');
+
 console.log('Projectile and character visual structure passed.');
 
 // Beams hold visibly and split exactly the original integer damage over ticks.

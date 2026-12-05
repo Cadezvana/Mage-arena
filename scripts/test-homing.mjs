@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { selectHomingTarget, HOMING_TURN, HOMING_TTL, HOMING_STRAIGHT_TIME, advanceGuided } from '../src/homing.js';
+import { selectHomingTarget, HOMING_TURN, HOMING_TTL, HOMING_STRAIGHT_TIME, HOMING_MAX_DEVIATION, HOMING_MAX_SCALE, advanceGuided } from '../src/homing.js';
 import { naturalStatValue } from '../src/player-profile.js';
 import { createSettings, DEFAULTS, QUALITY_PRESETS } from '../src/settings.js';
 import { useWalls } from '../src/cover.js';
@@ -33,11 +33,11 @@ const shot = system.projectiles[0];
 for (let i = 0; i < 10; i++) system.update(.01, i * .01);
 assert.ok(shot.mesh.position.x === 0 && shot.velocity.x === 0, 'locked shots start straight for the initial flight');
 for (let i = 10; i < 40; i++) system.update(.01, i * .01);
-assert.ok(shot.velocity.x > .5, 'locked projectile visibly curves toward an off-centre target');
+assert.ok(shot.velocity.x > .2, 'locked projectile visibly curves toward an off-centre target');
 assert.ok(Math.abs(shot.velocity.length() - 20) < 1e-6, 'homing does not change projectile speed');
 target.position.x = -8;
 for (let i = 0; i < 40; i++) system.update(.01, .4 + i * .01);
-assert.ok(shot.velocity.x < -1, 'bolt changes course as its target moves');
+assert.ok(shot.velocity.x < 0, 'bolt changes course as its target moves');
 target.alive = false;
 system.update(.01, .81);
 assert.equal(shot.homing, null, 'dead or departed target breaks lock');
@@ -52,7 +52,7 @@ for (const element of ['fire', 'water', 'air', 'earth']) {
   assert.ok(Math.abs(straight.mesh.position.x) < 1e-8 && Math.abs(straight.mesh.position.y - 20) < 1e-8, `${element} flies straight without homing`);
   assert.ok(Math.abs(straight.velocity.length() - 20) < 1e-8, `${element} keeps launch speed`);
 }
-assert.equal(HOMING_TURN, 3.1, 'guidance is slightly weaker than the previous 3.6 turn rate');
+assert.ok(HOMING_TURN < 1, 'guidance curves gently');
 assert.ok(HOMING_STRAIGHT_TIME > 0);
 const launchPosition = origin.clone(), launchVelocity = direction.clone().multiplyScalar(20);
 const launchLock = { target, turn: HOMING_TURN, ttl: HOMING_TTL, t: 0 };
@@ -74,6 +74,15 @@ const highTurn = HOMING_TURN * (1 + naturalStatValue('manaControl', 7) * .8);
 const low = guided(lowTurn, .01), high = guided(highTurn, .01);
 assert.ok(high.velocity.x > low.velocity.x && high.mesh.position.x > low.mesh.position.x,
   'higher Mana Control produces a stronger curve, not an instant snap');
+// A target moving across and behind a shot cannot make it loop around.
+const capPos = origin.clone(), capVel = direction.clone().multiplyScalar(20);
+const capTarget = { position: new THREE.Vector3(10, 0, 20), alive: true };
+const capLock = { target: capTarget, turn: highTurn, ttl: HOMING_TTL, t: 0 };
+for (let i = 0; i < 180; i++) {
+  if (i === 80) capTarget.position.set(-30, 0, -20);
+  advanceGuided(capLock, capPos, capVel, .01);
+  assert.ok(direction.angleTo(capVel.clone().normalize()) <= HOMING_MAX_DEVIATION * HOMING_MAX_SCALE + 1e-6);
+}
 const coarse = guided(highTurn, .02);
 assert.ok(coarse.mesh.position.distanceTo(high.mesh.position) < .06, 'guided path is similar at different frame rates');
 
@@ -93,7 +102,7 @@ for (const delivery of ['bolt', 'slash', 'spear']) {
 }
 
 // The same flight can claim a real multiplayer contact; it is not just cosmetic.
-const enemy = { id: 'enemy', position: new THREE.Vector3(2.5, 0, 24), alive: true, radius: .5, height: 1.75 };
+const enemy = { id: 'enemy', position: new THREE.Vector3(1.1, 0, 24), alive: true, radius: .5, height: 1.75 };
 let contact = 0;
 const multiplayer = createSpellSystem(new THREE.Scene(), { getTargets: () => [], getPlayers: () => [enemy], onPlayerContact: (p) => { if (p.id === enemy.id) contact++; } });
 multiplayer.cast({ element: 'fire', power: 1, damage: 10, origin, direction, speed: 20, ownerId: 'caster',
@@ -102,7 +111,7 @@ for (let i = 0; i < 180 && !contact; i++) multiplayer.update(.01, i * .01);
 assert.equal(contact, 1, 'a guided bolt contacts an enemy player');
 // Skill projectiles claim damage only when their real curved flight reaches a mage.
 for (const delivery of ['bolt', 'spear', 'slash']) {
-  const victim = { id: 'victim', position: new THREE.Vector3(2.5, 0, 20), alive: true, radius: .5, height: 1.75 };
+  const victim = { id: 'victim', position: new THREE.Vector3(0.9, 0, 20), alive: true, radius: .5, height: 1.75 };
   const hits = [];
   const flight = createSpellSystem(new THREE.Scene(), { getTargets: () => [], getPlayers: () => [victim],
     onPlayerContact: (p, shot) => hits.push({ id: p.id, damage: shot.damage }) });

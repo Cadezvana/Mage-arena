@@ -44,6 +44,7 @@ async function stopServer(proc) {
   proc.kill('SIGTERM'); await exited;
 }
 try {
+  assert.equal(HONOR_PER_KILL, 2); assert.equal(HONOR_PER_WIN, 10);
   const honor = createHonorStore(file);
   assert.deepEqual(honor.leaderboard(), [], 'zero-Honor mages do not hold the title');
   honor.award('Nera', 'win');
@@ -55,9 +56,19 @@ try {
   ties.award('Zed', 'kill'); ties.award('anna', 'kill');
   assert.equal(ties.leaderboard()[0].name, 'anna', 'ties use deterministic name order');
   assert.equal(ties.leaderboard().filter(p => p.title === CHAMPION_TITLE).length, 1);
+  const legacyFile = join(dir, 'legacy.json');
+  writeFileSync(legacyFile, JSON.stringify({ version: 1, players: [{ name: 'Veteran', honor: 50, kills: 0, wins: 1 }] }));
+  const legacy = createHonorStore(legacyFile);
+  legacy.award('Veteran', 'kill');
+  assert.equal(legacy.get('Veteran').honor, 52, 'existing Honor is retained; new kills use the new rate');
   const badFile = join(dir, 'bad.json'); writeFileSync(badFile, '{broken');
   assert.throws(() => createHonorStore(badFile), 'corrupt data is not overwritten silently');
   server = await startServer();
+  const standingsUrl = server.url.replace('ws://', 'http://').replace('/ws', '/api/honor');
+  const response = await fetch(standingsUrl);
+  assert.equal(response.status, 200); assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.equal((await response.json()).leaderboard[0].name, 'Nera', 'menu standings need no arena join');
+  assert.equal((await fetch(standingsUrl, { method: 'POST' })).status, 405);
   const a = await connect(server.url, 'Anna');
   const b = await connect(server.url, 'Bea');
   const prep = await until(() => last(a, 'room', e => e.members.length === 2 && e.round.phase === 'prep'));
@@ -77,9 +88,12 @@ try {
   assert.equal(finished.leaderboard[0].title, CHAMPION_TITLE);
   assert.equal(finished.leaderboard[1].name, 'Nera');
   assert.equal(finished.round.winner.name, 'Anna');
+  assert.equal((await (await fetch(standingsUrl)).json()).leaderboard[0].honor, 12, 'menu sees new kills and wins');
   for (const ws of sockets) ws.terminate();
   await stopServer(server.proc); server = null;
   server = await startServer();
+  const restartUrl = server.url.replace('ws://', 'http://').replace('/ws', '/api/honor');
+  assert.equal((await (await fetch(restartUrl)).json()).leaderboard[0].honor, 12, 'menu standings survive restart');
   const c = await connect(server.url, 'ANNA');
   const restored = last(c, 'room');
   assert.equal(restored.leaderboard[0].name, 'Anna');

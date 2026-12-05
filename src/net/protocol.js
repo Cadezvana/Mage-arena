@@ -52,7 +52,8 @@ export const MSG = {
   ROOM: 'room', // room snapshot: id, host, members
   SNAPSHOT: 'snapshot', // everyone else's position, ~15/s
   DAMAGE: 'damage', // authoritative damage to you
-  HIT_CONFIRMED: 'hit-confirmed', // damage actually accepted by the server
+  HIT_CONFIRMED: 'hit-confirmed',
+  IMPACT: 'impact', // damage actually accepted by the server
   KILL: 'kill',
   ERROR: 'error',
   PONG: 'pong',
@@ -184,9 +185,14 @@ export function sanitizeState(raw) {
     y: num(raw.y, -10, 120, 0),
     z,
     yaw: num(raw.yaw, -Math.PI * 4, Math.PI * 4, 0),
+    pitch: num(raw.pitch, -Math.PI / 2, Math.PI / 2, 0),
     // Which pose to draw: idle, walk, cast, dead. Free-form strings are not
     // allowed into the renderer.
     anim: ['idle', 'walk', 'cast', 'dead'].includes(raw.anim) ? raw.anim : 'idle',
+    grounded: raw.grounded !== false,
+    castElement: typeof raw.castElement === 'string' ? raw.castElement.slice(0, 12) : null,
+    castMain: raw.castMain === true,
+    castVolley: raw.castVolley === true,
     hp: num(raw.hp, 0, STARTING_HP, STARTING_HP),
     /*
      * The Mana Overuse flag: true while the caster is under the strain. It

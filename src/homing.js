@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 
-export const HOMING_TURN = 3.1; // guidance response per second, scaled by Mana Control
+export const HOMING_TURN = 0.85; // guidance response per second, scaled by Mana Control
+// Guidance cannot turn a projectile around: even at maximum Mana Control it
+// remains close to the direction originally aimed.
+export const HOMING_MAX_DEVIATION = 0.12;
+export const HOMING_MAX_SCALE = 1.6;
 export const HOMING_TTL = 2.8;
 export const HOMING_CONE = 0.24; // deliberate lock near the reticle
 export const HOMING_STRAIGHT_TIME = 0.12;
@@ -26,6 +30,7 @@ export function selectHomingTarget(origin, direction, targets, maxDistance = 90)
 /** Update a projectile's steering without changing its speed. Returns false on lock loss. */
 export function steerHoming(lock, position, velocity, dt) {
   if (!lock || !lock.target || lock.target.alive === false || !lock.target.position) return false;
+  if (!lock.launchDirection && velocity.lengthSq() > 1e-12) lock.launchDirection = velocity.clone().normalize();
   const previous = lock.t;
   lock.t += dt;
   if (previous >= lock.ttl) return false;
@@ -41,7 +46,15 @@ export function steerHoming(lock, position, velocity, dt) {
   const rotation = new THREE.Quaternion().setFromUnitVectors(forward, desired);
   const fraction = 1 - Math.exp(-lock.turn * activeDt);
   const partial = new THREE.Quaternion().slerp(rotation, fraction);
-  velocity.applyQuaternion(partial).normalize().multiplyScalar(speed);
+  const next = forward.applyQuaternion(partial).normalize();
+  const launch = lock.launchDirection;
+  const limit = HOMING_MAX_DEVIATION * Math.min(HOMING_MAX_SCALE, Math.max(0, lock.turn / HOMING_TURN));
+  const deviation = launch ? launch.angleTo(next) : 0;
+  if (launch && deviation > limit) {
+    const towardNext = new THREE.Quaternion().setFromUnitVectors(launch, next);
+    next.copy(launch).applyQuaternion(new THREE.Quaternion().slerp(towardNext, limit / deviation));
+  }
+  velocity.copy(next).normalize().multiplyScalar(speed);
   return true;
 }
 

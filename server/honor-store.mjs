@@ -3,8 +3,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileS
 import { dirname, resolve } from 'node:path';
 import { MAX_NAME_LENGTH, sanitizeName } from '../src/net/protocol.js';
 
-export const HONOR_PER_KILL = 10;
-export const HONOR_PER_WIN = 50;
+export const HONOR_PER_KILL = 2;
+export const HONOR_PER_WIN = 10;
 export const LEADERBOARD_SIZE = 10;
 export const CHAMPION_TITLE = 'Magia Vender';
 export const honorKey = (name) => String(name || '').trim().toLowerCase();
