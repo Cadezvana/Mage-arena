@@ -614,6 +614,8 @@ export function createMultiplayer({
       homingTarget: payload.homing?.target?.id || null,
       homingTurn: payload.homing?.turn || null,
       speed: payload.speed || null,
+      range: payload.range ?? null,
+      abilityBolt: payload.abilityBolt === true,
       x: +payload.origin.x.toFixed(2),
       y: +payload.origin.y.toFixed(2),
       z: +payload.origin.z.toFixed(2),

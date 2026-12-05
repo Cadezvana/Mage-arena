@@ -816,9 +816,22 @@ export function powerTier(power) {
   return 'Worldbreaker';
 }
 
+/** The old generated name must not turn into a different generic spell. */
+export function namesGenericCantrip(text) {
+  const words = String(text || '').toLowerCase().match(/[a-z]+/g) || [];
+  return words.includes('cantrip') && words.some((word) => ELEMENTS.includes(word));
+}
+
+/** Generic cantrips are no longer castable; named basic spells are unaffected. */
+export function isGenericCantrip(analysis) {
+  return Boolean(analysis && analysis.tier === 'Cantrip' && !analysis.basic && !analysis.basicId && !analysis.ability && !analysis.abilityId && !analysis.spellbookSpell);
+}
+
 export function powerTitle(element, power) {
+  const tier = powerTier(power);
+  if (tier === 'Cantrip') return 'Unbound chant';
   const name = (ELEMENT_INFO[element] || ELEMENT_INFO.arcane).name;
-  return `${name} ${powerTier(power)}`;
+  return `${name} ${tier}`;
 }
 
 /** Tokenize text into words with positions. */
@@ -1050,7 +1063,7 @@ export function analyzeChant(text, { named = false, bareIsFull = false } = {}) {
   power = Math.min(8.5, Math.round(power * 100) / 100);
 
   const tier = powerTier(power);
-  const title = `${info.name} ${tier}`;
+  const title = powerTitle(element, power);
 
   analysis.power = power;
   analysis.rawPower = Math.round(rawPower * 100) / 100;

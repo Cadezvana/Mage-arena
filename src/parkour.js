@@ -41,26 +41,22 @@ export function parkourLayout(seed = 0x4d414745) {
   const centerX = -13, centerZ = 20;
   const base = Math.max(0, groundHeight(centerX - 9, centerZ));
   let distance = 0, height = base + .12;
-  return Array.from({ length: PARKOUR_STAGES }, (_, i) => {
+  const layout = [];
+  for (let i = 0; i < PARKOUR_STAGES; i++) {
     const progress = i / (PARKOUR_STAGES - 1);
     const section = Math.min(PARKOUR_SECTIONS.length - 1, Math.floor(i * PARKOUR_SECTIONS.length / PARKOUR_STAGES));
     if (i) {
-      distance += 7.0 + .65 * progress + (section === 3 && i % 6 === 0 ? .2 : 0);
+      // The former course needed sprint speed. These steps are short enough
+      // to clear at ordinary walking speed while retaining visible air gaps.
+      distance += 5.8 + .25 * progress + (section === 3 && i % 6 === 0 ? .1 : 0);
       height += .78 + .34 * progress;
     }
-    const track = courseTrack(distance);
     const stagger = i === 0 ? 0 : (section === 1 ? .65 : section === 3 ? .55 : .22) * (i % 2 ? 1 : -1);
-    // Slowly rotate the entire route as it rises, producing crossing traverses
-    // instead of stacking the same ring directly on top of itself.
     const angle = .32 * Math.sin(i * .035);
     const ca = Math.cos(angle), sa = Math.sin(angle);
-    const nx = ca * track.nx - sa * track.nz, nz = sa * track.nx + ca * track.nz;
-    const originX = centerX + ca * track.x - sa * track.z + nx * stagger;
-    const originZ = centerZ + sa * track.x + ca * track.z + nz * stagger;
     const checkpoint = i > 0 && i % CHECKPOINT_INTERVAL === 0;
     const summit = i === PARKOUR_STAGES - 1;
     const type = Math.floor(sample(seed, i, 0) * 4);
-    // The causeway favours narrow ledges; drifting ruins have obvious round stones.
     const shape = i === 0 || checkpoint || summit ? 'square' : section === 1 && i % 3 !== 0 ? 'plank'
       : section === 2 && i % 3 === 0 ? 'disc' : ['square', 'diamond', 'plank', 'disc'][type];
     const size = i === 0 ? 4.8 : checkpoint ? 4.4 : summit ? 4.6
@@ -72,12 +68,82 @@ export function parkourLayout(seed = 0x4d414745) {
     const moving = section === 2 && i % 3 === 0 && !checkpoint;
     const phase = sample(seed, i, 3) * Math.PI * 2;
     const offset = moving ? .4 * Math.sin(phase) : 0;
-    const x = originX + nx * offset, z = originZ + nz * offset;
     const h = .32;
-    return { x, z, originX, originZ, w, d, h, bottom: height - h, top: height,
-      rot, shape, section, moving, motionX: nx, motionZ: nz,
-      phase, stage: i + 1, checkpoint, summit };
-  });
+
+    // Curves and rotated shapes can shrink a straight-line gap much more than
+    // the track distance suggests. Advance slightly when two tops would touch,
+    // rather than making a bridge of overlapping islands for some seeds.
+    let candidate;
+    for (let attempt = 0; attempt < 30; attempt++) {
+      const track = courseTrack(distance);
+      const nx = ca * track.nx - sa * track.nz, nz = sa * track.nx + ca * track.nz;
+      const originX = centerX + ca * track.x - sa * track.z + nx * stagger;
+      const originZ = centerZ + sa * track.x + ca * track.z + nz * stagger;
+      const x = originX + nx * offset, z = originZ + nz * offset;
+      candidate = { x, z, originX, originZ, w, d, h, bottom: height - h, top: height,
+        rot, shape, section, moving, motionX: nx, motionZ: nz,
+        phase, stage: i + 1, checkpoint, summit };
+      if (!i) break;
+      const previous = layout[i - 1];
+      const dx = x - previous.x, dz = z - previous.z, span = Math.hypot(dx, dz);
+      const ux = dx / span, uz = dz / span;
+      const edge = (p, direction) => {
+        let low = 0, high = Math.max(p.w, p.d);
+        for (let n = 0; n < 20; n++) {
+          const mid = (low + high) / 2;
+          if (wallContains(p, p.x + direction * ux * mid, p.z + direction * uz * mid)) low = mid;
+          else high = mid;
+        }
+        return low;
+      };
+      if (span - edge(previous, 1) - edge(candidate, -1) >= .2) break;
+      distance += .1;
+    }
+    layout.push(candidate);
+  }
+  return layout;
+}
+
+// A faceted, tapered mass beneath the exact landing footprint. The top ring
+// meets the turf slab; the asymmetric lower rings make it read as earth and
+// stone rather than a platform with a decorative spike.
+function islandRockGeometry(round) {
+  const outline = round
+    ? Array.from({ length: 12 }, (_, i) => {
+        const angle = i * Math.PI * 2 / 12;
+        return [Math.cos(angle) * .5, Math.sin(angle) * .5];
+      })
+    : [[-.5, -.5], [0, -.5], [.5, -.5], [.5, 0], [.5, .5], [0, .5], [-.5, .5], [-.5, 0]];
+  const rings = [
+    outline.map(([x, z]) => [x, 0, z]),
+    outline.map(([x, z], i) => [x * (.75 + .08 * Math.sin(i * 4.1)), -.35 - .05 * Math.cos(i * 2), z * (.75 + .08 * Math.sin(i * 4.1))]),
+    outline.map(([x, z], i) => [x * (.37 + .08 * Math.cos(i * 3.7)), -.72 - .06 * Math.sin(i * 2.8), z * (.37 + .08 * Math.cos(i * 3.7))]),
+  ];
+  const positions = [], colors = [];
+  const triangle = (a, b, c, shade) => {
+    for (const vertex of [a, b, c]) {
+      positions.push(...vertex);
+      colors.push(shade, shade, shade);
+    }
+  };
+  const n = outline.length;
+  for (let r = 0; r < rings.length - 1; r++) {
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      const shade = .76 + .12 * Math.sin(i * 2.6 + r * 1.8) - r * .06;
+      triangle(rings[r][i], rings[r + 1][i], rings[r][j], shade);
+      triangle(rings[r][j], rings[r + 1][i], rings[r + 1][j], shade * .88);
+    }
+  }
+  for (let i = 0; i < n; i++) {
+    triangle(rings[2][i], [.06, -1, -.035], rings[2][(i + 1) % n], .58 + .07 * Math.cos(i * 3));
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geometry.computeVertexNormals();
+  geometry.computeBoundingBox();
+  return geometry;
 }
 
 export function createParkour(scene, { seed = Math.floor(Math.random() * 0x100000000) } = {}) {
@@ -86,6 +152,11 @@ export function createParkour(scene, { seed = Math.floor(Math.random() * 0x10000
   group.name = 'solo-parkour';
   group.visible = false;
   const colors = PARKOUR_SECTIONS.map(section => section.color);
+  // Four distinct landscapes, with earthy cliffs and soft vegetation rather
+  // than neon slabs. The rings retain the section accent colours.
+  const turfColors = [0x77b667, 0x94a86c, 0x829b87, 0xc4ad79];
+  const rockColors = [0x8d785e, 0x8b8880, 0x85818d, 0x9c8a72];
+  const grassColors = [0x9ad37b, 0xb4c080, 0xa8c4a0, 0xe6cd8b];
   const unit = new THREE.BoxGeometry(1, 1, 1);
   const disc = new THREE.CylinderGeometry(.5, .5, 1, 32);
   const transform = new THREE.Object3D();
@@ -95,9 +166,9 @@ export function createParkour(scene, { seed = Math.floor(Math.random() * 0x10000
     transform.rotation.set(0, -p.rot, 0);
     transform.scale.set(p.w, p.h, p.d); transform.updateMatrix(); mesh.setMatrixAt(index, transform.matrix);
   };
-  // Shapes and colour bands are instanced rather than one draw per platform.
+  // Shapes and colour bands are instanced rather than one draw per island.
   for (let band = 0; band < colors.length; band++) {
-    const material = new THREE.MeshStandardMaterial({ color: colors[band], roughness: .7, metalness: .12 });
+    const material = new THREE.MeshStandardMaterial({ color: turfColors[band], roughness: .95, metalness: 0 });
     for (const round of [false, true]) {
       const slabs = layout.filter(p => p.section === band && (p.shape === 'disc') === round);
       if (!slabs.length) continue;
@@ -122,31 +193,72 @@ export function createParkour(scene, { seed = Math.floor(Math.random() * 0x10000
   });
   caps.instanceMatrix.needsUpdate = true; group.add(caps);
 
-  // Hanging shards give each zone a silhouette even when viewed from below.
-  // They are decorative only; the slab above remains the sole collider.
-  const decorated = layout.filter((p, i) => i % 2 === 0 && !p.checkpoint && !p.summit);
-  const shards = new THREE.InstancedMesh(new THREE.ConeGeometry(.5, 1, 5),
-    new THREE.MeshBasicMaterial({ color: 0xffffff }), decorated.length);
-  shards.name = 'parkour-zone-shards';
-  decorated.forEach((p, i) => {
-    transform.position.set(p.x, p.bottom - .55 - p.section * .13, p.z);
-    transform.rotation.set(Math.PI, p.rot, 0);
-    transform.scale.set(.75 + p.section * .15, 1.1 + p.section * .26, .75 + p.section * .15);
-    transform.updateMatrix(); shards.setMatrixAt(i, transform.matrix);
-    shards.setColorAt(i, new THREE.Color(colors[p.section]));
-    if (p.moving) movingVisuals.get(p).shardIndex = i;
-  });
-  shards.instanceMatrix.needsUpdate = true;
-  shards.frustumCulled = false; group.add(shards);
-  const moveShards = () => {
-    for (const [p, visual] of movingVisuals) {
-      if (visual.shardIndex === undefined) continue;
-      transform.position.set(p.x, p.bottom - .55 - p.section * .13, p.z);
-      transform.rotation.set(Math.PI, p.rot, 0);
-      transform.scale.set(.75 + p.section * .15, 1.1 + p.section * .26, .75 + p.section * .15);
-      transform.updateMatrix(); shards.setMatrixAt(visual.shardIndex, transform.matrix);
+  // Every landing surface sits on a chunky, tapered floating island. Rock and
+  // grass are visual only: the exact slab above remains the collision footprint.
+  const islands = new THREE.Group();
+  islands.name = 'parkour-floating-islands';
+  group.add(islands);
+  const rocks = [islandRockGeometry(false), islandRockGeometry(true)];
+  const rockMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true,
+    roughness: 1, flatShading: true, side: THREE.DoubleSide });
+  const applyRock = (mesh, index, p) => {
+    transform.position.set(p.x, p.bottom, p.z);
+    transform.rotation.set(0, -p.rot, 0);
+    const depth = Math.min(2.3, Math.max(1.05, (p.w + p.d) * .29));
+    transform.scale.set(p.w, depth, p.d);
+    transform.updateMatrix(); mesh.setMatrixAt(index, transform.matrix);
+  };
+  for (let band = 0; band < colors.length; band++) {
+    for (const round of [false, true]) {
+      const pieces = layout.filter(p => p.section === band && (p.shape === 'disc') === round);
+      if (!pieces.length) continue;
+      const mesh = new THREE.InstancedMesh(rocks[round ? 1 : 0], rockMaterial, pieces.length);
+      mesh.name = `parkour-island-rock-${band}-${round ? 'disc' : 'stone'}`;
+      pieces.forEach((p, i) => {
+        applyRock(mesh, i, p);
+        const variation = .9 + sample(seed, p.stage, 7) * .2;
+        mesh.setColorAt(i, new THREE.Color(rockColors[band]).multiplyScalar(variation));
+        if (p.moving) Object.assign(movingVisuals.get(p), { rockMesh: mesh, rockIndex: i });
+      });
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.castShadow = mesh.receiveShadow = true;
+      if (pieces.some(p => p.moving)) mesh.frustumCulled = false;
+      islands.add(mesh);
     }
-    shards.instanceMatrix.needsUpdate = true;
+  }
+  // Tiny low tufts sit safely inside every collider; they add a natural grassy
+  // top without hiding the edge or obstructing the jump.
+  const grass = new THREE.InstancedMesh(new THREE.ConeGeometry(.13, .27, 5),
+    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true }), layout.length * 2);
+  grass.name = 'parkour-island-grass';
+  const applyGrass = (p, i, side) => {
+    const lx = p.w * .25 * side, lz = p.d * .22 * side;
+    const c = Math.cos(p.rot), sin = Math.sin(p.rot);
+    transform.position.set(p.x + c * lx - sin * lz, p.top + .1, p.z + sin * lx + c * lz);
+    transform.rotation.set(0, p.stage * .8 + side, side * .12);
+    transform.scale.set(1, .75 + sample(seed, p.stage, side + 9) * .35, 1);
+    transform.updateMatrix(); grass.setMatrixAt(i, transform.matrix);
+  };
+  layout.forEach((p, index) => {
+    for (const [offset, side] of [-1, 1].entries()) {
+      const i = index * 2 + offset;
+      applyGrass(p, i, side);
+      grass.setColorAt(i, new THREE.Color(grassColors[p.section]));
+    }
+    if (p.moving) movingVisuals.get(p).grassIndex = index * 2;
+  });
+  grass.instanceMatrix.needsUpdate = true;
+  grass.frustumCulled = false; islands.add(grass);
+  const moveIslands = () => {
+    const dirty = new Set();
+    for (const [p, visual] of movingVisuals) {
+      applyRock(visual.rockMesh, visual.rockIndex, p);
+      dirty.add(visual.rockMesh);
+      applyGrass(p, visual.grassIndex, -1);
+      applyGrass(p, visual.grassIndex + 1, 1);
+    }
+    for (const mesh of dirty) mesh.instanceMatrix.needsUpdate = true;
+    grass.instanceMatrix.needsUpdate = true;
   };
   for (const { mesh } of movingVisuals.values()) mesh.frustumCulled = false;
 
@@ -252,7 +364,7 @@ export function createParkour(scene, { seed = Math.floor(Math.random() * 0x10000
           p.x = p.originX + p.motionX * offset; p.z = p.originZ + p.motionZ * offset;
           applySlab(visual.mesh, visual.index, p); visual.mesh.instanceMatrix.needsUpdate = true;
         }
-        moveShards(); updateHalo();
+        moveIslands(); updateHalo();
       }
       // Copy: local summoned walls must not mutate the authored course layout.
       useWalls(enabled ? [...layout] : []);
@@ -274,7 +386,7 @@ export function createParkour(scene, { seed = Math.floor(Math.random() * 0x10000
         applySlab(visual.mesh, visual.index, p); dirty.add(visual.mesh);
       }
       for (const mesh of dirty) mesh.instanceMatrix.needsUpdate = true;
-      moveShards();
+      moveIslands();
       for (const ring of landmarks) ring.rotation.z += dt * .15;
       crown.rotation.y += dt * .35;
       updateHalo();

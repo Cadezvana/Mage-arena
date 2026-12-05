@@ -6,7 +6,7 @@
  * and what happens to it when a cast is interrupted, fired, or simply lost.
  *
  * It exists as its own module for one reason. A cast can end in four ways —
- * completed, sprinted through, interrupted by damage, or dropped because the
+ * completed, broken by fast movement, interrupted by damage, or dropped because the
  * player died mid-wind-up — and every one of those paths already lives in
  * `main.js` among a dozen other concerns. Putting the "and take the circles down"
  * step in each of them is how you end up with a ring of light left standing in
@@ -170,7 +170,7 @@ export function createRituals(scene) {
   }
 
   /**
-   * The cast ended without firing — sprinted, interrupted, or dropped.
+   * The cast ended without firing — moved too quickly, interrupted, or dropped.
    *
    * The tether is taken down immediately rather than flared: a break should read
    * as the ritual *failing*, and a bright flare would be indistinguishable from

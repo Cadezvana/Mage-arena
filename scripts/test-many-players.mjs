@@ -47,10 +47,23 @@ try {
   sockets[0].send(JSON.stringify({ t: 'state', x: 4, y: 1.68, z: 3, yaw: .3, anim: 'walk' }));
   await until(() => last(sockets[7], 'snapshot', e => e.players?.[member.id]?.x === 4));
   sockets[0].send(JSON.stringify({ t: 'cast', element: 'fire', title: 'Fireball', kind: 'bolt', power: 1, damage: 30,
-    homingTarget: roster.members[1].id, homingTurn: 4.2, speed: 27,
+    homingTarget: roster.members[1].id, homingTurn: 4.2, speed: 27, range: 38, abilityBolt: true,
     origin: { x: 4, y: 1.7, z: 3 }, direction: { x: 1, y: 0, z: 0 } }));
   const relayed = await Promise.all(sockets.slice(1, MAX_ARENA_PLAYERS).map(ws => until(() => last(ws, 'cast', e => e.from === member.id))));
-  assert.ok(relayed.every(cast => cast.homingTarget === roster.members[1].id && cast.homingTurn === 4.2 && cast.speed === 27), 'homing lock is relayed to observers');
+  assert.ok(relayed.every(cast => cast.homingTarget === roster.members[1].id && cast.homingTurn === 4.2 && cast.speed === 27 && cast.range === 38 && cast.abilityBolt === true), 'homing lock, speed, range and projectile type are relayed to observers');
+  sockets[0].send(JSON.stringify({ t: 'cast', element: 'air', title: 'Homing Cut', kind: 'slash', power: 1, damage: 20,
+    homingTarget: roster.members[2].id, homingTurn: 5.1, speed: 30, range: 25,
+    x: 4, y: 1.7, z: 3, dx: 1, dy: 0, dz: 0 }));
+  const slash = await until(() => last(sockets[1], 'cast', e => e.title === 'Homing Cut'));
+  assert.equal(slash.kind, 'slash'); assert.equal(slash.homingTarget, roster.members[2].id);
+  assert.equal(slash.homingTurn, 5.1); assert.equal(slash.speed, 30); assert.equal(slash.range, 25);
+  sockets[0].send(JSON.stringify({ t: 'cast', element: 'air', title: 'Wind Cutter', kind: 'bolt', power: 1.7, damage: 22,
+    spellId: 'windcutter', homingTarget: roster.members[1].id, homingTurn: 4.2, speed: 42,
+    x: 4, y: 1.7, z: 3, dx: 1, dy: 0, dz: 0 }));
+  const cutter = await until(() => last(sockets[1], 'cast', e => e.spellId === 'windcutter'));
+  assert.equal(cutter.kind, 'bolt'); assert.equal(cutter.spellId, 'windcutter');
+  assert.equal(cutter.homingTarget, roster.members[1].id);
+  assert.equal(cutter.homingTurn, 4.2); assert.equal(cutter.speed, 42);
   for (const target of roster.members.slice(1, 4)) sockets[0].send(JSON.stringify({ t: 'hit', target: target.id, amount: 30, element: 'fire' }));
   for (let i = 1; i <= 3; i++) {
     const damage = await until(() => last(sockets[i], 'damage', e => e.amount === 30));

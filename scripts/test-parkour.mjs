@@ -26,7 +26,12 @@ assert.ok(Math.hypot(...Object.values(clampArenaPosition(100, 100))) <= PLAYER_B
 const events = {};
 globalThis.window = { addEventListener(type, cb) { (events[type] ??= []).push(cb); } };
 globalThis.document = { addEventListener() {}, pointerLockElement: null, createElement: () => ({ getContext: () => ({ createRadialGradient: () => ({ addColorStop() {} }), fillRect() {}, translate() {}, fillText() {} }) }) };
-const key = (type, code) => (events[type] || []).forEach(fn => fn({ code, preventDefault() {}, repeat: false }));
+const key = (type, code, extra = {}) => {
+  const event = { code, repeat: false, defaultPrevented: false, ...extra,
+    preventDefault() { this.defaultPrevented = true; } };
+  for (const fn of events[type] || []) fn(event);
+  return event;
+};
 const scene = new THREE.Scene();
 const collider = createCover(scene);
 const course = createParkour(scene, { seed: 42 });
@@ -54,6 +59,15 @@ const mean = list => list.reduce((sum, p) => sum + area(p), 0) / list.length;
 assert.ok(mean(ordinary.slice(-20)) < mean(ordinary.slice(0, 20)) * .65, 'landing areas shrink substantially toward the end');
 assert.ok(course.layout.at(-1).top - course.layout.at(-2).top > course.layout[2].top - course.layout[1].top, 'rises grow toward the end');
 assert.ok(course.group.getObjectByName('parkour-band-0-disc'));
+const islands = course.group.getObjectByName('parkour-floating-islands');
+const rockMeshes = islands.children.filter(node => node.name.startsWith('parkour-island-rock-'));
+assert.equal(rockMeshes.reduce((total, mesh) => total + mesh.count, 0), PARKOUR_STAGES,
+  'every platform has a substantial floating rock body');
+assert.ok(rockMeshes.every(mesh => mesh.geometry.boundingBox.min.y <= -.99 && mesh.geometry.boundingBox.max.y === 0),
+  'rock bodies taper down from the landing surface');
+assert.equal(islands.getObjectByName('parkour-island-grass').count, PARKOUR_STAGES * 2,
+  'each island has small grassy details');
+assert.ok(rockMeshes.length <= 8, 'island rock stays instanced and batched');
 // Measure real edge-to-edge gaps, not just center spacing, so oversized
 // platforms cannot accidentally turn the long jumps back into a staircase.
 function courseGaps(layout) {
@@ -72,8 +86,8 @@ function courseGaps(layout) {
   });
 }
 const gaps = courseGaps(course.layout);
-assert.ok(gaps.reduce((a, b) => a + b, 0) / gaps.length > 3.5, 'average edge gap is substantially longer');
-assert.ok(gaps.every(gap => gap > .6), 'every platform has a visible gap');
+assert.ok(gaps.reduce((a, b) => a + b, 0) / gaps.length > 1.7, 'the course still has meaningful gaps at walking speed');
+assert.ok(gaps.every(gap => gap >= .199), 'every island has a visible gap');
 
 for (const [i, p] of course.layout.entries()) {
   assert.equal(p.h, .32);
@@ -93,19 +107,27 @@ assert.ok(course.group.getObjectByName('parkour-start-beacon'));
 assert.ok(course.group.getObjectByName('parkour-checkpoints'));
 const player = createPlayer(new THREE.PerspectiveCamera(), {});
 player.collider = collider;
-// C only sprints when the solo course enables it; it must not change online
-// or training movement, and does not occupy Shift (the chant key).
-function speedWithC(enabled) {
-  player.parkourSprint = enabled;
+// No modifier grants a speed boost, including the previous Ctrl, C and Shift keys.
+function speedWithKey(modifier = null) {
   player.reset(new THREE.Vector3(0, 0, 0), 0);
-  key('keydown', 'KeyW'); key('keydown', 'KeyC');
+  key('keydown', 'KeyW');
+  if (modifier) key('keydown', modifier);
   for (let frame = 0; frame < 30; frame++) player.update(1 / 120);
   const speed = Math.hypot(player.velocity.x, player.velocity.z);
-  key('keyup', 'KeyW'); key('keyup', 'KeyC');
+  key('keyup', 'KeyW');
+  if (modifier) key('keyup', modifier);
   return speed;
 }
-assert.ok(speedWithC(true) > speedWithC(false) * 1.5, 'C sprint is gated to solo practice');
-player.parkourSprint = true;
+const walkSpeed = speedWithKey();
+for (const modifier of ['ControlLeft', 'ControlRight', 'KeyC', 'ShiftLeft', 'ShiftRight']) {
+  assert.ok(Math.abs(speedWithKey(modifier) - walkSpeed) < 1e-8, `${modifier} does not increase movement speed`);
+}
+assert.equal(player.fovTarget, player.fovBase, 'there is no sprint FOV kick');
+player.modifiers = { speed: () => 1.2 };
+assert.ok(speedWithKey() > walkSpeed * 1.19, 'speed buffs still work without sprint');
+player.modifiers = null;
+assert.equal(key('keydown', 'KeyW', { ctrlKey: true }).defaultPrevented, false, 'Ctrl browser shortcuts are no longer captured');
+key('keyup', 'KeyW');
 // Start is accessible directly from the grass.
 player.reset(new THREE.Vector3(first.x - 4, 0, first.z), -Math.PI / 2);
 player.position.y = Math.max(0, groundHeight(player.position.x, player.position.z)) + EYE_HEIGHT;
@@ -119,7 +141,7 @@ for (let frame = 0; frame < 240; frame++) {
 key('keyup', 'KeyW');
 assert.ok(onFirst, 'the ground-level start is walkable');
 // Every generated jump is exercised from rest with the real controller, starting
-// within the footprint, sprinting with C and steering toward the next platform
+// within the footprint, walking and steering toward the next platform
 // without buffs. In-game Shift opens the chant composer, so cannot be used here.
 function exerciseJumps(generated, seed, dt = 1 / 120) {
   for (let i = 0; i < generated.layout.length - 1; i++) {
@@ -138,7 +160,7 @@ function exerciseJumps(generated, seed, dt = 1 / 120) {
       player.reset(new THREE.Vector3(a.x - ux * start, 0, a.z - uz * start), Math.atan2(-dx, -dz));
       player.position.y = a.top + EYE_HEIGHT;
       player.syncCollisionOrigin();
-      key('keydown', 'KeyW'); key('keydown', 'KeyC');
+      key('keydown', 'KeyW');
       let jumped = false;
       for (let frame = 0; frame < 200; frame++) {
         if (!jumped && (player.position.x - a.x) * ux + (player.position.z - a.z) * uz >= lo * .45) {
@@ -147,14 +169,14 @@ function exerciseJumps(generated, seed, dt = 1 / 120) {
         player.update(dt);
         if (Math.hypot(player.position.x - b.x, player.position.z - b.z) < release) key('keyup', 'KeyW');
         if (player.onGround && Math.abs(player.position.y - EYE_HEIGHT - b.top) < .03 && wallContains(b, player.position.x, player.position.z)) {
-          key('keyup', 'KeyW'); key('keyup', 'Space'); key('keyup', 'KeyC');
+          key('keyup', 'KeyW'); key('keyup', 'Space');
           for (let n = 0; n < Math.ceil(.3 / dt); n++) player.update(dt);
           landed = player.onGround && Math.abs(player.position.y - EYE_HEIGHT - b.top) < .03 &&
             wallContains(b, player.position.x, player.position.z);
           break;
         }
       }
-      key('keyup', 'KeyW'); key('keyup', 'Space'); key('keyup', 'KeyC');
+      key('keyup', 'KeyW'); key('keyup', 'Space');
       if (landed) break;
     }
     assert.ok(landed, `seed ${seed}: stage ${i + 1} (${a.shape}) to ${i + 2} (${b.shape}) is reachable; from ${a.x.toFixed(2)},${a.z.toFixed(2)} to ${b.x.toFixed(2)},${b.z.toFixed(2)}, at ${player.position.x.toFixed(2)},${player.position.z.toFixed(2)}, y ${player.position.y.toFixed(2)} expected ${b.top.toFixed(2)}`);
@@ -166,8 +188,9 @@ course.setEnabled(false);
 for (const seed of [...Array.from({ length: 40 }, (_, i) => i), 123, 999, 0xffffffff]) {
   const generated = createParkour(new THREE.Scene(), { seed });
   generated.setEnabled(true);
-  assert.ok(courseGaps(generated.layout).reduce((a, b) => a + b, 0) / (PARKOUR_STAGES - 1) > 3.4,
-    `seed ${seed}: average gap stays long`);
+  assert.ok(courseGaps(generated.layout).reduce((a, b) => a + b, 0) / (PARKOUR_STAGES - 1) > 1.6,
+    `seed ${seed}: average gap remains challenging`);
+  assert.ok(courseGaps(generated.layout).every(gap => gap >= .199), `seed ${seed}: islands remain separated`);
   for (const p of generated.layout) {
     assert.ok(Math.hypot(p.originX, p.originZ) + Math.hypot(p.w, p.d) / 2 + (p.moving ? .4 : 0) < PLAYER_BOUNDARY_RADIUS,
       `seed ${seed}: stage ${p.stage} remains inside the arena throughout its motion`);
@@ -199,6 +222,17 @@ const matching = course.layout.filter(p => p.section === 2 && p.shape === 'disc'
 const matrix = new THREE.Matrix4(); movingMesh.getMatrixAt(matching, matrix);
 const rendered = new THREE.Vector3().setFromMatrixPosition(matrix);
 assert.ok(Math.hypot(rendered.x - moving.x, rendered.z - moving.z) < 1e-5, 'instance matches collision position');
+const movingRock = course.group.getObjectByName('parkour-island-rock-2-disc');
+movingRock.getMatrixAt(matching, matrix);
+const rockPosition = new THREE.Vector3().setFromMatrixPosition(matrix);
+assert.ok(Math.hypot(rockPosition.x - moving.x, rockPosition.z - moving.z) < 1e-5, 'moving island rock follows its collider');
+assert.ok(Math.abs(rockPosition.y - moving.bottom) < 1e-5, 'rock joins the underside of the landing surface');
+const grass = course.group.getObjectByName('parkour-island-grass');
+grass.getMatrixAt((moving.stage - 1) * 2, matrix);
+const grassPosition = new THREE.Vector3().setFromMatrixPosition(matrix);
+assert.ok(wallContains(moving, grassPosition.x, grassPosition.z), 'moving grass follows and remains inside its island');
+assert.ok(Math.abs(grassPosition.y - (moving.top + .1)) < 1e-5);
+
 for (const seed of [3, 42, 999]) {
   const dynamic = createParkour(new THREE.Scene(), { seed });
   for (const i of dynamic.layout.map((p, i) => p.moving ? [i - 1, i] : []).flat()) {
@@ -215,7 +249,7 @@ for (const seed of [3, 42, 999]) {
         }
         player.reset(new THREE.Vector3(a.x - ux * lo * .65, 0, a.z - uz * lo * .65), Math.atan2(-dx, -dz));
         player.position.y = a.top + EYE_HEIGHT; player.syncCollisionOrigin();
-        key('keydown', 'KeyW'); key('keydown', 'KeyC'); let jumped = false;
+        key('keydown', 'KeyW'); let jumped = false;
         for (let frame = 0; frame < 200; frame++) {
           dynamic.update(1 / 60, player, EYE_HEIGHT);
           if (!jumped && (player.position.x - a.x) * ux + (player.position.z - a.z) * uz >= lo * .45) {
@@ -224,7 +258,7 @@ for (const seed of [3, 42, 999]) {
           player.update(1 / 60);
           if (Math.hypot(player.position.x - b.x, player.position.z - b.z) < release) key('keyup', 'KeyW');
           if (player.onGround && Math.abs(player.position.y - EYE_HEIGHT - b.top) < .03 && wallContains(b, player.position.x, player.position.z)) {
-            key('keyup', 'KeyW'); key('keyup', 'Space'); key('keyup', 'KeyC');
+            key('keyup', 'KeyW'); key('keyup', 'Space');
             for (let n = 0; n < 18; n++) {
               dynamic.update(1 / 60, player, EYE_HEIGHT); player.update(1 / 60);
             }
@@ -233,7 +267,7 @@ for (const seed of [3, 42, 999]) {
             break;
           }
         }
-        key('keyup', 'KeyW'); key('keyup', 'Space'); key('keyup', 'KeyC');
+        key('keyup', 'KeyW'); key('keyup', 'Space');
         if (landed) break;
       }
       assert.ok(landed, `seed ${seed} moving jump ${i + 1} to ${i + 2}, phase ${phase}`);
@@ -332,10 +366,12 @@ const spellSystem = createSpellSystem(scene, {
 const origin = target.position.clone().add(new THREE.Vector3(0, 1.2, -3));
 spellSystem.strike({ element: 'water', delivery: 'bolt', damage: 45, origin,
   direction: new THREE.Vector3(0, 0, 1), range: 8, ownerId: 'solo-mage' });
+for (let i = 0; i < 30; i++) spellSystem.update(.02, i * .02);
 assert.ok(target.hp < target.maxHp, 'a solo network-owned cast damages a dummy');
 const hp = target.hp; solo = false;
 spellSystem.strike({ element: 'water', delivery: 'bolt', damage: 45, origin,
   direction: new THREE.Vector3(0, 0, 1), range: 8, ownerId: 'solo-mage' });
+for (let i = 0; i < 30; i++) spellSystem.update(.02, .6 + i * .02);
 assert.equal(target.hp, hp, 'disabled solo targets cannot intercept combat casts');
 target.attackCd = 0;
 dummies.update(.1, target.position, 3, [], { canAttack: true });

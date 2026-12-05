@@ -2,15 +2,18 @@ import { CONSTRUCTS } from './constructs.js';
 /** Echo visuals retain half of the main circle's power. */
 export const CONSECUTIVE_POWER = 0.5;
 
-/** Each echo deals 40% of the main cast's damage, rounded to whole damage. */
+/** Main attacks in a consecutive volley deal 90% of the normal cast's damage. */
+export const CONSECUTIVE_MAIN_DAMAGE = 0.9;
+
+/** Echoes remain at 40% of the normal cast's damage, rounded to whole damage. */
 export const CONSECUTIVE_DAMAGE = 0.4;
 
-/** The main cast keeps its damage; each scheduled echo gets its own share. */
+/** Reduce only the main hit; echoes use the unmodified cast damage as before. */
 export function consecutiveDamage(total, echoCount) {
   const n = Math.max(0, Math.floor(Number(echoCount) || 0));
   const value = Number.isFinite(Number(total)) ? Math.max(0, Math.round(Number(total))) : 0;
   const echo = Math.round(value * CONSECUTIVE_DAMAGE);
-  return { main: value, echoes: Array.from({ length: n }, () => echo) };
+  return { main: Math.round(value * CONSECUTIVE_MAIN_DAMAGE), echoes: Array.from({ length: n }, () => echo) };
 }
 
 /** The whole volley plays out across this many seconds. */
@@ -84,7 +87,7 @@ export function consecutivePlan({ power, manaCost } = {}) {
  * The first bolt leaves 0.45 s after the release (with a hair of jitter so two
  * casts never sync), then another every `CONSECUTIVE_CADENCE` seconds,
  * alternating left and right, until the window is up. That is a stream of
- * seven echoes, each dealing 40% of the main cast’s damage —
+ * seven echoes, each dealing 40% of the normal cast’s damage —
  * and the last one always lands inside the window.
  *
  * @param {{ random?: () => number }} [opts]

@@ -617,7 +617,7 @@ export function segmentHit(from, to, step = 0.25, walls = ACTIVE_WALLS) {
  */
 export function resolveMove(x, z, mx, mz, { radius, feet, height, walls = ACTIVE_WALLS } = {}) {
   const MAX_PASSES = 4;
-  // Bigger than any distance a body travels in a frame at sprint speed, so the
+  // Bigger than any distance a body travels in a frame at ordinary movement speed, so the
   // push-out always clears the stone rather than chasing it.
   const SLIDE_SKIN = 0.002;
   const PUSH_SKIN = 1e-4;

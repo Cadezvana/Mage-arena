@@ -24,17 +24,18 @@ const spells = createSpellSystem(scene, { getTargets: () => [target] });
 spells.strike({ element: 'fire', delivery: 'bolt', title: 'Second Sun', damage: 20,
   origin: new THREE.Vector3(0, 1.3, 0), direction: new THREE.Vector3(0, 0, 1),
   range: 20, analysis: { substance: sub } });
-assert.ok(target.hp < 100, 'visual-only projectile preserves the original hit');
-const shot = spells.abilities.find((a) => a.kind === 'named-projectile');
-assert.ok(shot, 'ability bolt has a named projectile model');
-const initial = shot.group.position.z;
+assert.equal(target.hp, 100, 'bolt does not deal damage before it arrives');
+const shot = spells.projectiles[0];
+assert.ok(shot, 'ability bolt has a travelling projectile model');
+const initial = shot.mesh.position.z;
 let disposed = 0;
-shot.group.traverse((part) => part.geometry?.addEventListener('dispose', () => { disposed++; }));
+shot.mesh.traverse((part) => part.geometry?.addEventListener('dispose', () => { disposed++; }));
 spells.update(0.1, 0.1);
-assert.ok(shot.group.position.z > initial, 'projectile model travels along the ray');
-spells.update(0.5, 0.6);
-assert.ok(!spells.abilities.includes(shot), 'projectile expires');
-assert.equal(shot.group.parent, null, 'projectile is removed from scene');
+assert.ok(shot.mesh.position.z > initial, 'projectile model travels along its path');
+for (let i = 0; i < 30 && spells.projectiles.includes(shot); i++) spells.update(.02, .1 + i * .02);
+assert.ok(target.hp < 100, 'the projectile deals damage on contact');
+assert.ok(!spells.projectiles.includes(shot), 'projectile is removed when it reaches its range');
+assert.equal(shot.mesh.parent, null, 'projectile is removed from scene');
 assert.ok(disposed > 0, 'expired projectile geometry is disposed');
 
 // Exercise all hat and aura rebuilds repeatedly; every object remains parented.
@@ -282,7 +283,8 @@ for (const delivery of ['beam', 'spear', 'zone']) {
     const system = createSpellSystem(new THREE.Scene(), { getTargets: () => [victim] });
     system.strike({ element: 'water', delivery, title: 'Test', damage,
       origin: new THREE.Vector3(0, 1.2, 0), direction: new THREE.Vector3(0, 0, 1), range: 20, radius: 4 });
-    system.update(4, 4);
+    if (delivery === 'spear') for (let i = 0; i < 40; i++) system.update(.02, i * .02);
+    else system.update(4, 4);
     assert.equal(1000 - victim.hp, damage, `${delivery} total for ${damage}`);
   }
 }
@@ -297,9 +299,9 @@ for (const delivery of ['beam', 'spear', 'zone', 'bolt']) {
       origin: new THREE.Vector3(0, 1.2, 0), direction: new THREE.Vector3(0, 0, 1), range: 20, radius: 4 });
   }
   system.update(4, 4);
-  assert.equal(parts.main, 37);
+  assert.equal(parts.main, 33);
   assert.deepEqual(parts.echoes, Array(7).fill(15));
-  assert.equal(1000 - victim.hp, 37 + 7 * 15, `${delivery} keeps each echo's 40% budget, including nested hits`);
+  assert.equal(1000 - victim.hp, 33 + 7 * 15, `${delivery} keeps each echo's 40% budget, including nested hits`);
 }
 
 // Servants of one cast share the budget, independently for each target.
@@ -320,6 +322,7 @@ const zeroTarget = { position: new THREE.Vector3(0, 0, 8), alive: true, hp: 1000
 const zeroSystem = createSpellSystem(new THREE.Scene(), { getTargets: () => [zeroTarget] });
 zeroSystem.strike({ element: 'water', delivery: 'spear', damage: 1,
   origin: new THREE.Vector3(0, 1.2, 0), direction: new THREE.Vector3(0, 0, 1), range: 20 });
+for (let i = 0; i < 40; i++) zeroSystem.update(.02, i * .02);
 assert.deepEqual(calls, [1]);
 
 // Field pulses must not depend on the frame rate, and each target has its own budget.
@@ -358,6 +361,7 @@ const fireballTargets = [
 const fireballSystem = createSpellSystem(new THREE.Scene(), { getTargets: () => fireballTargets });
 fireballSystem.strike({ element: 'fire', delivery: 'bolt', spellId: 'fire-fireball', title: 'Fireball', damage: 30, radius: 2.4,
   origin: new THREE.Vector3(0, 1.2, 0), direction: new THREE.Vector3(0, 0, 1), range: 20 });
+for (let i = 0; i < 40; i++) fireballSystem.update(.02, i * .02);
 assert.equal(fireballTargets[0].hp, 70, 'first target takes the full hit');
 assert.ok(fireballTargets[1].hp < 100 && fireballTargets[1].hp > 70, 'nearby target takes splash');
 assert.equal(fireballTargets[2].hp, 100, 'fireball does not pierce through the first target');

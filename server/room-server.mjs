@@ -619,6 +619,8 @@ wss.on('connection', (ws) => {
         homingTarget: room.players.has(msg.homingTarget) && msg.homingTarget !== player.id ? msg.homingTarget : null,
         homingTurn: num(msg.homingTurn, 0, 12, 0),
         speed: msg.speed == null ? 34 : num(msg.speed, 1, 100, 34),
+        range: msg.range == null ? null : num(msg.range, 1, 90, 30),
+        abilityBolt: msg.abilityBolt === true && (msg.kind === 'bolt' || !msg.kind),
         x: num(msg.x, -ARENA_LIMIT, ARENA_LIMIT, 0),
         y: num(msg.y, -10, 120, 1.3),
         z: num(msg.z, -ARENA_LIMIT, ARENA_LIMIT, 0),

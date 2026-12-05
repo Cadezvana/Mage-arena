@@ -79,7 +79,7 @@ export const BASIC_SPELLS = [
     speed: 42,
     power: 1.7,
     blurb: 'A thin blade of compressed air, thrown flat and fast.',
-    detail: 'The fastest and cheapest bolt. Low damage each, but it fires almost as often as you can click.',
+    detail: 'A fast, wide blade that pierces enemies in its path. Each enemy is hit once; solid cover stops it.',
     status: 'bleed',
   },
   {
@@ -129,7 +129,7 @@ export function basicById(id) {
  * nothing because it does not start the way "heal" does, and "fireballing"
  * still matches nothing because it is three edits away, not one.
  */
-export function basicForChant(text) {
+export function basicMatchForChant(text) {
   const raw = String(text || '');
   if (!raw.trim()) return null;
   const catalogue = BASIC_SPELLS.map((sp) => ({
@@ -140,7 +140,11 @@ export function basicForChant(text) {
     aliases: sp.words.filter((w) => w !== sp.name.toLowerCase()),
   }));
   const found = namedSpellIn(raw, catalogue);
-  return found ? basicById(found.spell.id) : null;
+  return found ? { ...found, spell: basicById(found.spell.id) } : null;
+}
+
+export function basicForChant(text) {
+  return basicMatchForChant(text)?.spell || null;
 }
 
 /**
@@ -208,6 +212,8 @@ export function basicAnalysis(spell, { damageMultiplier = 1, strength = null } =
     rhymePairs: 0,
     // The strength receipt, so the HUD can say why a fireball hit for 17.
     strength: mul,
+    chantStrength: strength,
+    misspelled: Boolean(strength?.misspelled),
     bare: !strength || strength.bare,
     healTotal,
     healDuration: spell.healDuration || 0,

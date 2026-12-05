@@ -192,13 +192,13 @@ export function castStage(k) {
  * Does moving this fast break the cast?
  *
  * A cast time only means something if committing to it costs you something, so
- * a sprint interrupts the wind-up and the spell is lost. Walking does not:
+ * unusually fast movement interrupts the wind-up. Normal walking does not:
  * turning a fight into "stand perfectly still" would make the whole arena a
  * turret duel, and the point of the zone spells is that position matters.
  *
  * @param {number} speed horizontal metres per second
  * @param {number} limit the speed above which the cast breaks
  */
-export function sprintBreaksCast(speed, limit) {
+export function movementBreaksCast(speed, limit) {
   return Number(speed) > Number(limit);
 }

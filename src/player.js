@@ -37,7 +37,6 @@ const STEP_UP = 0.34;
  * one, while 1.4 m pieces still need a running start and the pillars stay solid.
  */
 const WALK_SPEED = 6.4;
-const SPRINT_SPEED = 10.2;
 const ACCEL = 46;
 const DAMPING = 11;
 /*
@@ -70,8 +69,6 @@ export function createPlayer(camera, domElement) {
     bobPhase: 0,
     stepDistance: 0,
     enabled: true,
-    // C is a solo-course sprint, leaving Shift available for chanting.
-    parkourSprint: false,
     sensitivity: 0.0021,
     invertY: false,
     fovBase: 74,
@@ -116,9 +113,6 @@ export function createPlayer(camera, domElement) {
    */
   const held = new Set();
   let wantJump = false;
-
-  const FORWARD_KEYS = new Set(['KeyW', 'ArrowUp', 'KeyS', 'ArrowDown']);
-  const STRAFE_KEYS = new Set(['KeyA', 'ArrowLeft', 'KeyD', 'ArrowRight']);
 
   const handlers = {};
 
@@ -218,15 +212,13 @@ export function createPlayer(camera, domElement) {
     }
 
     const moving = desired.lengthSq() > 0.0001;
-    const sprinting = held.has('ShiftLeft') || held.has('ShiftRight') ||
-      (player.parkourSprint && held.has('KeyC'));
     /*
      * Speed comes through a hook so buffs and debuffs can bend it without the
      * controller knowing what a Tailwind is. It composes: `modifiers.speed` is
      * a product of the mover's own effects and returns 1 when nothing is on.
      */
     const speedScale = player.modifiers?.speed ? player.modifiers.speed() : 1;
-    const maxSpeed = (sprinting ? SPRINT_SPEED : WALK_SPEED) * speedScale;
+    const maxSpeed = WALK_SPEED * speedScale;
     if (moving) desired.normalize().multiplyScalar(maxSpeed);
 
     // Horizontal acceleration toward the desired velocity.
@@ -411,8 +403,7 @@ export function createPlayer(camera, domElement) {
     const bobX = Math.cos(player.bobPhase) * bobAmount * 0.6;
     const idle = Math.sin(t * 1.2) * 0.008;
 
-    // Camera FOV kick when sprinting.
-    player.fovTarget = player.fovBase + (sprinting && movingFast ? 7 : 0);
+    player.fovTarget = player.fovBase;
     camera.fov += (player.fovTarget - camera.fov) * Math.min(1, dt * 6);
     camera.updateProjectionMatrix();
 
@@ -431,10 +422,10 @@ export function createPlayer(camera, domElement) {
     camera.quaternion.setFromEuler(euler);
 
     if (handlers.onStep && player.onGround) {
-      const threshold = sprinting ? 2.1 : 1.65;
+      const threshold = 1.65;
       if (player.stepDistance > threshold && movingFast) {
         player.stepDistance = 0;
-        handlers.onStep(sprinting);
+        handlers.onStep();
       }
     }
   };
