@@ -920,7 +920,7 @@ export function createBuffs() {
    * static table stays a closed, inspectable list.
    */
   const dynamic = {};
-  const defOf = (id) => BUFFS[id] || dynamic[id] || null;
+  const defOf = (id) => dynamic[id] || BUFFS[id] || null;
 
   const buffs = {
     active,
@@ -964,6 +964,7 @@ export function createBuffs() {
       return Boolean(active[id]);
     },
     apply(id) {
+      if (BUFFS[id]) delete dynamic[id];
       const def = defOf(id);
       if (!def) return null;
       /*

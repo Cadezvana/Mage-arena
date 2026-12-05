@@ -8,9 +8,9 @@
  *  - element badge, spell title, tier
  *  - toast messages, damage numbers, boss/health UI
  */
-import { ELEMENT_INFO, analyzeChant } from './magic.js';
+import { ELEMENT_INFO, analyzeChant, isGenericCantrip } from './magic.js';
 import { chantManaSurcharge } from './chant-power.js';
-import { spellNameMatches, partialSpellName } from './spellbook.js';
+import { spellNameMatches, partialSpellName, chantNameOutcome } from './spellbook.js';
 import { lineRefusal, checkComposition, isImmediateRepeat, lastWordOf } from './chant-shape.js';
 import { wantsConsecutive } from './consecutive.js';
 import { BASE_MAX_MANA, manaSpendStep } from './mana.js';
@@ -471,20 +471,14 @@ export function createHud() {
    * How the chant currently reads as a spell, for the composer's status line.
    *
    * Returns one of:
-   *   `exact`   — a real spell name is in the words, so releasing Shift submits
+   *   `exact`   — a known name or recognised typo, so releasing Shift submits
    *   `partial` — the last word is the start of one, so keep typing
    *   `none`    — nothing recognisable
    *
-   * The game uses this to decide what Shift does, so it must agree with the
-   * paint exactly: both go through the same matcher.
+   * Exact names are painted; recognised typos also display a power warning.
    */
   function chantOutcome() {
-    const raw = String(el.chantInput?.value || '');
-    if (!raw.trim()) return { state: 'none', hits: [], partial: null };
-    const hits = spellNameMatches(raw, nameSources);
-    if (hits.length) return { state: 'exact', hits, partial: null };
-    const partial = partialSpellName(raw, nameSources);
-    return { state: partial ? 'partial' : 'none', hits: [], partial };
+    return chantNameOutcome(el.chantInput?.value, nameSources);
   }
 
   /**
@@ -513,9 +507,12 @@ export function createHud() {
     el.chipGlyph.textContent = info.glyph;
     el.chipGlyph.style.color = info.cssAccent;
     el.chipGlyph.style.textShadow = `0 0 14px ${info.css}`;
-    el.chipTitle.textContent = a.title;
+    // Live chant analysis is generic until submission; don't label a recognised
+    // named spell as an unbound cantrip just because its preview is in that band.
+    const previewName = typing && isGenericCantrip(a) ? chantOutcome().recognized?.spell.name : null;
+    el.chipTitle.textContent = previewName || a.title;
 
-    const meta = [`${a.wordCount}w`, a.tier];
+    const meta = [`${a.wordCount}w`, isGenericCantrip(a) ? (previewName ? 'Named' : 'Unbound') : a.tier];
     if (a.rhymePairs) meta.push(`${a.rhymePairs} rhyme${a.rhymePairs > 1 ? 's' : ''}`);
     meta.push(`${a.damage} dmg`);
     el.chipMeta.textContent = meta.join(' · ');
@@ -846,6 +843,10 @@ export function createHud() {
     renderMirror(el.chantInput.value);
     renderBreakdown(analysis);
     renderAdvice(el.chantInput.value);
+    const outcome = chantOutcome();
+    if (typing && el.chantStatus) el.chantStatus.textContent = outcome.misspelled
+      ? `${outcome.recognized.spell.name} recognised · misspelled −10% power`
+      : 'Name a spell — release Shift to bind, click to cast';
     // Don't clobber the held-spell chip when the composer is closed.
     if (typing || !heldSpell) panelFromAnalysis(analysis);
     return analysis;
@@ -877,7 +878,6 @@ export function createHud() {
       document.body.classList.remove('holding');
       refresh();
       // Releasing Shift commits; clicking fires. Say both, in order.
-      el.chantStatus.textContent = 'Name a spell — release Shift to bind, click to cast';
       // Focus synchronously, then once more on the next frame. Focusing an
       // element inside a `visibility: hidden` subtree is a no-op in some
       // browsers, so we retry after the overlay has begun to appear.

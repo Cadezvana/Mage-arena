@@ -24,6 +24,8 @@ import {
   consecutiveVolley,
   consecutivePlan,
   CONSECUTIVE_POWER,
+  CONSECUTIVE_MAIN_DAMAGE,
+  CONSECUTIVE_DAMAGE,
   consecutiveDamage,
   CONSECUTIVE_WINDOW,
   CONSECUTIVE_CADENCE,
@@ -239,16 +241,18 @@ test('the word costs double the mana of the spell itself', () => {
   assert.equal(broken.totalCost, 0);
 });
 
-test('consecutive keeps full main damage and gives every echo 40%, rounded', () => {
+test('consecutive reduces only the main hit to 90% and keeps echoes at 40% of the original', () => {
+  assert.equal(CONSECUTIVE_MAIN_DAMAGE, 0.9);
+  assert.equal(CONSECUTIVE_DAMAGE, 0.4);
   for (const total of [0, 1, 2, 7, 23, 100, 301]) {
     const shots = consecutiveVolley({ random: () => 0 });
     const parts = consecutiveDamage(total, shots.length);
-    assert.equal(parts.main, total);
+    assert.equal(parts.main, Math.round(total * 0.9));
     assert.equal(parts.echoes.length, shots.length);
     assert.ok(parts.echoes.every((hit) => hit === Math.round(total * 0.4)));
   }
-  assert.deepEqual(consecutiveDamage(100, 7), { main: 100, echoes: Array(7).fill(40) });
-  assert.deepEqual(consecutiveDamage(23, 0), { main: 23, echoes: [] });
+  assert.deepEqual(consecutiveDamage(100, 7), { main: 90, echoes: Array(7).fill(40) });
+  assert.deepEqual(consecutiveDamage(23, 0), { main: 21, echoes: [] });
   assert.deepEqual(consecutiveDamage(-10, 2), { main: 0, echoes: [0, 0] });
   assert.deepEqual(consecutiveDamage(NaN, 2), { main: 0, echoes: [0, 0] });
 });

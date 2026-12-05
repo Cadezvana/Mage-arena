@@ -26,7 +26,7 @@ import { createPlayer, EYE_HEIGHT } from './player.js';
 import { createDummies } from './dummies.js';
 import { createParkour, shouldShowSoloPractice, parkourBearing, PARKOUR_SECTIONS } from './parkour.js';
 import { PLAYER_BOUNDARY_RADIUS } from './arena-bounds.js';
-import { selectHomingTarget, HOMING_TURN, HOMING_TTL } from './homing.js';
+import { selectHomingTarget, HOMING_TURN, HOMING_TTL, projectileRange } from './homing.js';
 import { createHud } from './hud.js';
 import { createSettings, QUALITY_PRESETS } from './settings.js';
 import { createSettingsUi } from './settings-ui.js';
@@ -48,14 +48,14 @@ import { resolveLook } from './cosmetics.js';
 import { createProgression, TREE } from './skills/index.js';
 import { MANA_ZONE, judgeZoneChant } from './skills/ancients.js';
 import { spellNameMatches } from './spellbook.js';
-import { castTimeFor, castPose, castStage, sprintBreaksCast, isMajorCast, LADDER_TIER_OF } from './casttime.js';
+import { castTimeFor, castPose, castStage, movementBreaksCast, isMajorCast, LADDER_TIER_OF } from './casttime.js';
 import { createRituals } from './rituals.js';
 import { createSkillTreeUi } from './skills/tree-screen.js';
 import { createAudio } from './audio.js';
 import { createWand } from './wand.js';
 import { buildCharacter } from './character.js';
-import { analyzeChant, ELEMENT_INFO } from './magic.js';
-import { chantStrength, countLines, chantManaSurcharge, ultimateChantMultiplier } from './chant-power.js';
+import { analyzeChant, ELEMENT_INFO, isGenericCantrip, namesGenericCantrip } from './magic.js';
+import { chantStrength, countLines, chantManaSurcharge } from './chant-power.js';
 import { createSlots, slotForKey } from './slots.js';
 import { boundSpells, namedSpellIn, passiveNamedIn, recommendSpells, DELIVERY_LABEL } from './spellbook.js';
 import {
@@ -81,6 +81,7 @@ import {
 } from './consecutive.js';
 import { moveKind, performMove, buildRift, previewMove } from './movement.js';
 import { substanceOf } from './substance.js';
+import { abilityAnalysis, namedStrength, weakenBuff, MISSPELLED_POWER } from './named-casts.js';
 import { createShield, damageMultiplier, shieldManaCost } from './shield.js';
 import { facesSource } from './guard-direction.js';
 import {
@@ -95,7 +96,7 @@ import {
 import {
   BASIC_SPELLS,
   basicAnalysis,
-  basicForChant,
+  basicMatchForChant,
   createRegen,
   stepRegen,
   regenDone,
@@ -235,6 +236,13 @@ function refreshSpellbook() {
  * Basics are given `id` and `name` fields in the shape the name matcher expects;
  * their `words` aliases are folded in so "water orb" lights up like "waterball".
  */
+function buffNameCatalogue() {
+  return Object.values(BUFFS).map((def) => ({
+    id: `buff-${def.id}`, name: def.name, tier: 'buff', element: def.school,
+    selfBuff: def.id, aliases: def.id === 'tailwind' ? ['tail wind'] : [],
+  }));
+}
+
 function nameCatalogue() {
   const basics = BASIC_SPELLS.map((sp) => ({
     id: sp.id,
@@ -251,18 +259,11 @@ function nameCatalogue() {
    * this the word never reached `exact` and the buff could not be cast at all,
    * which is a quiet way for a whole feature to be unreachable.
    */
-  const buffs = Object.values(BUFFS).map((def) => ({
-    id: `buff-${def.id}`,
-    name: def.name,
-    tier: 'buff',
-    element: def.school,
-    selfBuff: def.id,
-    // The joined name said with its space. Without this the composer
-    // painted "tailwind" and ignored "tail wind", so the spaced form
-    // never reached `exact` and Shift would not submit it.
-    aliases: def.id === 'tailwind' ? ['tail wind'] : [],
-  }));
-  return [...basics, ...buffs, ...spellbook];
+  const buffs = buffNameCatalogue();
+  const passives = [...(progression.index?.nodes?.values() || [])]
+    .filter((node) => node.type === 'passive' && progression.isUnlocked(node.id) && channelBuffFor(node))
+    .map((node) => ({ id: node.id, name: node.name, tier: node.tier, element: node.element }));
+  return [...basics, ...buffs, ...spellbook, ...passives];
 }
 refreshSpellbook();
 // The coach column asks the game what to suggest; install the callback once both
@@ -512,7 +513,7 @@ player.modifiers = {
    */
   gravity: () => playerStatus.gravityScale() * playerBuffs.fallScale(),
 };
-player.handlers.onStep = (sprinting) => audio.step(sprinting);
+player.handlers.onStep = () => audio.step();
 const dummies = createDummies(scene);
 
 /**
@@ -691,17 +692,18 @@ const net = createMultiplayer({
     if (direction.lengthSq() < 1e-6) return;
     direction.normalize();
     const analysis = { substance: substanceForRemote(msg), power: msg.power };
+    const targetId = msg.homingTarget;
+    const remoteTarget = targetId && targetId !== net.getState().you
+      ? net.remotes().find((r) => r.id === targetId) : null;
+    const target = targetId === net.getState().you ? {
+      get position() { return new THREE.Vector3(player.position.x, player.position.y - EYE_HEIGHT, player.position.z); },
+      get alive() { return !state.arenaDead; },
+    } : remoteTarget ? {
+      get position() { return remoteTarget.position; },
+      get alive() { return net.isRemoteAlive(targetId); },
+    } : null;
+    const homing = target ? { target, turn: msg.homingTurn, ttl: HOMING_TTL } : null;
     if (msg.kind === 'bolt' || !msg.kind) {
-      const targetId = msg.homingTarget;
-      const remoteTarget = targetId && targetId !== net.getState().you
-        ? net.remotes().find((r) => r.id === targetId) : null;
-      const target = targetId === net.getState().you ? {
-        get position() { return new THREE.Vector3(player.position.x, player.position.y - EYE_HEIGHT, player.position.z); },
-        get alive() { return !state.arenaDead; },
-      } : remoteTarget ? {
-        get position() { return remoteTarget.position; },
-        get alive() { return net.isRemoteAlive(targetId); },
-      } : null;
       spells.cast({
         element: msg.element || 'arcane',
         power: msg.power || 1,
@@ -709,7 +711,10 @@ const net = createMultiplayer({
         origin,
         direction,
         speed: msg.speed || 34,
-        homing: target ? { target, turn: msg.homingTurn, ttl: HOMING_TTL } : null,
+        homing,
+        range: msg.range ?? null,
+        abilityBolt: msg.abilityBolt === true,
+        splashRadius: msg.spellId === 'fire-fireball' && msg.abilityBolt ? 2.4 : 0,
         title: msg.title || 'Spell',
         spellId: msg.spellId || null,
         analysis,
@@ -734,7 +739,9 @@ const net = createMultiplayer({
         origin,
         direction,
         radius: 4,
-        range: 30,
+        range: msg.range ?? 30,
+        speed: msg.speed || 34,
+        homing,
         title: msg.title || 'Spell',
         analysis,
       });
@@ -1123,8 +1130,7 @@ function refuseIfCastLocked() {
 /**
  * The speed at which moving breaks a cast, in metres per second.
  *
- * Set above the walk speed and below the sprint speed, so the rule can be stated
- * to a player as "you can walk while casting, but you cannot run".
+ * Normal walking is safe; unusually fast movement from effects can interrupt.
  */
 const CAST_BREAK_SPEED = 7.5;
 
@@ -1214,6 +1220,14 @@ function recallSlot(index) {
     return;
   }
 
+  // Older generic cantrip cards must not become castable after the removal.
+  if (isGenericCantrip(card)) {
+    slots.take(index);
+    refreshBelt();
+    hud.toast('Generic elemental cantrips have been removed', 'info', 1800);
+    return;
+  }
+
   /*
    * A healing card resolves on recall rather than being held: there is nothing
    * to aim at, and making the player click for it is a formality.
@@ -1221,7 +1235,7 @@ function recallSlot(index) {
   if (card.basicId) {
     const spell = BASIC_SPELLS.find((sp) => sp.id === card.basicId);
     if (spell && spell.kind === 'regen') {
-      if (castBasic(spell, { chantText: card.text, strength: chantStrength(card.text, { named: true }) })) {
+      if (castBasic(spell, { chantText: card.text, strength: namedStrength(card.powerText || card.text, { misspelled: card.misspelled, bareIsFull: card.bareTaxWaived }) })) {
         activeSlot = index;
         slots.take(index);
         activeSlot = -1;
@@ -1273,47 +1287,6 @@ function recallSlot(index) {
  * scale a basic spell — bare name half, one line whole — so unlocking an ability
  * changes *what* you cast without exempting you from the rule about *how*.
  */
-function abilityAnalysis(spell, text) {
-  const strength = chantStrength(text, { named: true });
-  if (spell.type === 'ultimate' || spell.tier === 'ultimate') {
-    strength.multiplier = ultimateChantMultiplier(strength.multiplier);
-  }
-  const info = ELEMENT_INFO[spell.element] || ELEMENT_INFO.arcane;
-  const raw = String(text || '').trim();
-  return {
-    // Recognise it as an ability again at fire time.
-    ability: true,
-    abilityId: spell.id,
-    // What the spell is made of, so its projectile is drawn as ice, magma,
-    // void or what have you rather than as its school's default orb.
-    substance: spell.substance || null,
-    delivery: spell.delivery,
-    radius: spell.radius,
-    range: spell.range,
-    duration: spell.duration,
-    status: spell.status,
-    schools: spell.schools,
-    basic: false,
-    kind: spell.delivery,
-    title: spell.name,
-    element: spell.element,
-    elementInfo: info,
-    power: Math.round((0.8 + spell.damage / 90) * 100) / 100,
-    charge: 0.5,
-    damage: Math.round(spell.damage * strength.multiplier),
-    healTotal: spell.heal ? Math.round(spell.heal * strength.multiplier) : 0,
-    healDuration: spell.heal ? 5 : 0,
-    manaCost: spell.mana,
-    cooldown: spell.cooldown,
-    tier: spell.tier === 'ultimate' ? 'Grand Rite' : spell.tier === 'basic' ? 'Cantrip' : 'Rite',
-    wordCount: (raw.match(/[A-Za-z']+/g) || []).length,
-    rhymePairs: 0,
-    strength: strength.multiplier,
-    bare: strength.bare,
-    chantStrength: strength,
-    spellbookSpell: spell,
-  };
-}
 
 /**
  * Turn a typed chant into a stored spell.
@@ -1334,7 +1307,7 @@ function abilityAnalysis(spell, text) {
  *   - it completes, and the spell is fired with the arguments captured when it
  *     started (aim included, so a cast that lands is a cast the player committed
  *     to, not one that picked its target after you flinched);
- *   - it is interrupted by a sprint, and the spell is lost;
+ *   - it is interrupted by unusually fast movement, and the spell is lost;
  *   - it is interrupted by a hit, and the spell is lost.
  *
  * Losing a cast has to be *visible*, or a player reads it as a bug. Every break
@@ -1348,10 +1321,9 @@ function abilityAnalysis(spell, text) {
  * `magicCircle.openVolley` in `beginCast`), wearing the main circle's own base
  * colour, and stood at the caster's sides through the whole wind-up. This call
  * starts the stream: the sigils live for the window, and every shot leaves
- * *through* one of them — origin at the sigil, direction at the far point of
- * the aim ray — so the bolts converge on the middle of the screen from both
- * sides at half power, one after another for the whole 3.5-second window. The
- * main cast has already gone by the time this runs; what it leaves behind is
+ * *through* one of them — origin at the sigil, direction parallel to the
+ * aim ray — so the bolts leave straight from both sides at reduced power,
+ * one after another for the whole 3.5-second window. The main cast has already gone by the time this runs; what it leaves behind is
  * the storm.
  *
  * @param {object} opts everything a shot needs, resolved at cast time
@@ -1386,18 +1358,15 @@ function launchConsecutiveVolley({
        * Out of the sigil, at the middle of the screen.
        *
        * The bolt's origin is the sigil's own place in front of the camera, and
-       * its direction is the far point of the aim ray — the middle of the
-       * screen, pitch included — so the stream converges on the crosshair from
-       * both sides instead of fanning out at an angle. Where the mage is
-       * looking at fire time is where the storm lands.
+       * its direction is parallel to the camera aim, pitch included. A lock
+       * can curve the shot afterward, but nothing pre-aims it at the target.
        */
       const origin = magicCircle.volleyMuzzle(shot.side);
       const forward = camera.getWorldDirection(new THREE.Vector3());
-      const target = camera.position.clone().addScaledVector(forward, 60);
-      const dir = target.sub(origin).normalize();
+      const dir = forward.normalize();
       magicCircle.volleyKick(shot.side);
       const echoDamage = damageParts.echoes[index];
-      const homing = abilitySpell ? null : homingFor(dir);
+      const homing = !abilitySpell || ['bolt', 'slash', 'spear'].includes(abilitySpell.delivery) ? homingFor(dir, origin) : null;
       if (abilitySpell) {
         spells.strike({
           element, elements, delivery: abilitySpell.delivery, damage: echoDamage,
@@ -1405,7 +1374,7 @@ function launchConsecutiveVolley({
           radiusScale: naturalBonuses().manaControlScale,
           range: abilitySpell.range, title: abilitySpell.name, spellId: abilitySpell.id,
           archetype: abilitySpell.archetype, life: abilitySpell.effectLife, duration: abilitySpell.duration,
-          tier: abilitySpell.tier, circle: abilitySpell.circle, analysis,
+          tier: abilitySpell.tier, circle: abilitySpell.circle, analysis, homing,
           ownerId: net.getState().you || null, speed: speed || 34,
         });
       } else {
@@ -1417,7 +1386,9 @@ function launchConsecutiveVolley({
         });
       }
       net.sendCast({ element, title, kind: abilitySpell?.delivery || 'bolt',
-        power: power * CONSECUTIVE_POWER, damage: echoDamage, spellId, origin, direction: dir, homing, speed });
+        power: abilitySpell ? 1 : power * CONSECUTIVE_POWER, damage: echoDamage, spellId, origin, direction: dir, homing, speed,
+        range: abilitySpell ? projectileRange(abilitySpell.delivery, abilitySpell.range) : null,
+        abilityBolt: abilitySpell?.delivery === 'bolt' });
       magicCircle.burst(0.3);
       audio.cast(element, 0.55);
       wand.kick(0.3, abilitySpell?.delivery || 'bolt', element);
@@ -1426,7 +1397,7 @@ function launchConsecutiveVolley({
   }
 
   hud.toast(
-    `Consecutive · ${shots.length} echoes deal 40% damage each`,
+    `Consecutive · main 90% · ${shots.length} echoes at 40% of normal damage`,
     element,
     2200,
   );
@@ -1454,14 +1425,11 @@ function stepCast(dt) {
   if (feet) rituals.step(dt, k, feet);
 
   /*
-   * Sprinting breaks the cast; walking does not.
-   *
-   * `player.velocity` is horizontal here, so strafing at walking pace is fine and
-   * an outright sprint is not. That is the difference between "position matters"
-   * and "stand still and be a turret".
+   * Normal walking does not break a cast, but unusually fast movement from
+   * effects still can. Measure horizontal velocity rather than vertical jumps.
    */
   const speed = Math.hypot(player.velocity.x, player.velocity.z);
-  if (sprintBreaksCast(speed, CAST_BREAK_SPEED)) {
+  if (movementBreaksCast(speed, CAST_BREAK_SPEED)) {
     breakCast('Broken — you moved too fast');
     return;
   }
@@ -1717,7 +1685,8 @@ function submitChant(text) {
    * words that named it decide how hard it hits: bare "fireball" is half a
    * spell, the same name inside a line is a whole one.
    */
-  const named = basicForChant(raw);
+  const basicMatch = basicMatchForChant(raw);
+  const named = basicMatch?.spell;
   /*
    * A bound ability can also be summoned by name. The five basics are checked
    * first because they exist before any point is spent; then the spellbook,
@@ -1760,7 +1729,7 @@ function submitChant(text) {
       if (buff) {
         const surcharge = chantManaSurcharge(raw);
         if (surcharge && (refuseIfCastLocked() || !spendManaForCast(surcharge))) return null;
-        playerBuffs.applyDynamic?.(buff);
+        playerBuffs.applyDynamic?.(weakenBuff(buff, passive.misspelled));
         discovery.record({ id: passive.node.id, name: passive.node.name, element: buff.school });
         hud.toast(`${buff.name} · channelled ×8s`, buff.school, 2400);
         audio.cast(buff.school, 0.75);
@@ -1790,12 +1759,14 @@ function submitChant(text) {
     }
   }
 
-  const selfBuff = buffsFor({ title: raw.trim(), element: null });
+  const buffMatch = !named && !ability ? namedSpellIn(raw, buffNameCatalogue()) : null;
+  const selfBuff = buffMatch ? [buffMatch.spell.selfBuff] : buffsFor({ title: raw.trim(), element: null });
   if (selfBuff.length && !named && !ability) {
     const first = BUFFS[selfBuff[0]];
     const surcharge = chantManaSurcharge(raw);
     if (surcharge && (refuseIfCastLocked() || !spendManaForCast(surcharge))) return null;
-    playerBuffs.apply(selfBuff[0]);
+    if (buffMatch?.misspelled) playerBuffs.applyDynamic(weakenBuff(first, true));
+    else playerBuffs.apply(selfBuff[0]);
     discovery.record({ id: `buff-${first.id}`, name: first.name, element: first.school });
     hud.toast(`${first.name} · ${first.blurb}`, first.school, 2200);
     audio.cast(first.school, 0.6);
@@ -1816,7 +1787,7 @@ function submitChant(text) {
    * the Ancient has none until this chant gives it some.
    */
   if (ability && ability.spell?.node?.ancient) {
-    const shaped = analyzeChant(raw);
+    const shaped = analyzeChant(ability.powerText);
     const verdict = judgeZoneChant({
       keywordCount: shaped.keywordCount,
       lineCount: shaped.lineCount,
@@ -1856,6 +1827,7 @@ function submitChant(text) {
        * can reach.
        */
       pool: spellbook,
+      powerScale: ability.misspelled ? MISSPELLED_POWER : 1,
     });
     if (!zone) {
       hud.toast('The zone would not take shape', 'warn');
@@ -1887,7 +1859,7 @@ function submitChant(text) {
    * refusal can never describe a rule that is not the one being enforced.
    */
   if (ability) {
-    const chantAnalysis = analyzeChant(raw);
+    const chantAnalysis = analyzeChant(ability.powerText);
     const verdict = checkChant(ability.spell, {
       lineCount: countLines(raw),
       elementScores: chantAnalysis.elementScores || {},
@@ -1912,11 +1884,21 @@ function submitChant(text) {
   const analysis = named
     ? basicAnalysis(named, {
         damageMultiplier: progression.passives().damage,
-        strength: chantStrength(raw, { named: true, bareIsFull: inManaZone() }),
+        strength: namedStrength(basicMatch.powerText, { misspelled: basicMatch.misspelled, bareIsFull: inManaZone() }),
       })
     : ability
-      ? abilityAnalysis(ability.spell, raw)
+      ? abilityAnalysis(ability.spell, ability.powerText, { misspelled: ability.misspelled })
       : analyzeChant(raw, { bareIsFull: inManaZone() });
+
+  analysis.misspelled = Boolean(basicMatch?.misspelled || ability?.misspelled);
+  analysis.powerText = basicMatch?.powerText || ability?.powerText || raw;
+
+  if (isGenericCantrip(analysis) || (!named && !ability && namesGenericCantrip(raw))) {
+    hud.toast('Generic elemental cantrips have been removed — name a spell', 'info', 2400);
+    audio.deny();
+    endChant({ keepWords: true });
+    return null;
+  }
 
   if (!analysis.wordCount && !named) {
     hud.toast('Your chant is empty — speak words of power', 'warn');
@@ -1956,12 +1938,12 @@ function submitChant(text) {
 
   /* Explain the arithmetic, because a player who typed one word deserves to know
      why the fireball was small rather than to guess at it. */
-  const strength = analysis.chantStrength || (named ? chantStrength(raw, { named: true }) : null);
+  const strength = analysis.chantStrength || (named ? namedStrength(basicMatch.powerText, { misspelled: basicMatch.misspelled, bareIsFull: inManaZone() }) : null);
   hud.toast(
     strength && strength.bare
-      ? `${analysis.title} stored · short chant ×${strength.multiplier.toFixed(2)}`
+      ? `${analysis.title} stored · short chant ×${strength.multiplier.toFixed(2)}${analysis.misspelled ? ' · misspelled −10%' : ''}`
       : strength
-        ? `${analysis.title} stored · ×${strength.multiplier.toFixed(2)}`
+        ? `${analysis.title} stored · ×${strength.multiplier.toFixed(2)}${analysis.misspelled ? ' · misspelled −10%' : ''}`
         : `${analysis.title} stored`,
     analysis.element,
     1300,
@@ -2003,7 +1985,7 @@ function cardAnalysis(card) {
   if (spell) {
     return basicAnalysis(spell, {
       damageMultiplier: progression.passives().damage,
-      strength: chantStrength(card.text, { named: true }),
+      strength: namedStrength(card.powerText || card.text, { misspelled: card.misspelled, bareIsFull: card.bareTaxWaived }),
     });
   }
   /*
@@ -2014,7 +1996,7 @@ function cardAnalysis(card) {
    */
   if (card.ability) {
     const bound = spellbook.find((sp) => sp.id === card.ability);
-    if (bound) return abilityAnalysis(bound, card.text);
+    if (bound) return abilityAnalysis(bound, card.powerText || card.text, { misspelled: card.misspelled });
   }
   return analyzeChant(card.text);
 }
@@ -2202,7 +2184,7 @@ function updateParkourGuide() {
   const label = stage >= 0 ? `stage ${stage + 1}/${parkour.layout.length}` : `${Math.round(bearing.distance)} m to start`;
   const section = PARKOUR_SECTIONS[parkour.layout[next].section];
   const checkpoint = parkour.checkpoint > 0 ? ' · R: checkpoint' : '';
-  parkourDistance.textContent = `${label} · ${section.name}: ${section.hint} · Hold C to sprint, Space to jump${checkpoint}`;
+  parkourDistance.textContent = `${label} · ${section.name}: ${section.hint} · Space to jump${checkpoint}`;
 }
 
 /** Elimination lasts until the server starts the next round. */
@@ -2298,6 +2280,13 @@ function fireHeldSpell() {
       1700,
     );
     state.castCooldown = 0.3;
+    return;
+  }
+
+  // Covers an already-held generic cantrip as well as new submissions.
+  if (isGenericCantrip(analysis)) {
+    hud.toast('Generic elemental cantrips have been removed', 'info', 1800);
+    audio.deny();
     return;
   }
 
@@ -2443,7 +2432,7 @@ function fireHeldSpell() {
 
   // Acquire near the reticle, but leave the initial aim untouched so the
   // guided arc is visible rather than snapping instantly to the target.
-  const homing = homingFor(direction);
+  const homing = homingFor(direction, origin);
   if (homing) showHomingLock();
 
   state.lastFiredAnalysis = analysis;
@@ -2597,9 +2586,9 @@ function showHomingLock() {
 }
 
 /** Select visible practice targets or live remote mages, never hidden dummies. */
-function homingFor(direction) {
+function homingFor(direction, origin = camera.position) {
   const candidates = state.arenaActive && !state.soloPractice ? net.remotes() : dummies.list;
-  const selected = selectHomingTarget(camera.position, direction, candidates);
+  const selected = selectHomingTarget(origin, direction, candidates);
   if (!selected) return null;
   // A remote's interpolation vector is live, and the getter drops the lock on
   // death or departure instead of tracking a stale copy of its alive flag.
@@ -2785,13 +2774,9 @@ function fireAbility(analysis) {
   } else {
     const origin = castCircleOrigin();
     const direction = player.getAimDirection();
-
-    // Gentle aim assist, same feel as every other cast.
-    const bestTarget = aimTarget(direction);
-    if (bestTarget) {
-      const aimPoint = bestTarget.position.clone().setY(bestTarget.position.y + 1.35);
-      direction.copy(aimPoint).sub(origin).normalize();
-    }
+    const homing = ['bolt', 'slash', 'spear'].includes(spell.delivery) ? homingFor(direction, origin) : null;
+    if (homing) showHomingLock();
+    state.lastFiredAnalysis = analysis;
 
     // Measure what the strike actually took off the dummies, so the training
     // ledger reports the real number rather than the intended one.
@@ -2805,6 +2790,7 @@ function fireAbility(analysis) {
       damage: mainDamage,
       origin,
       direction,
+      homing,
       radius: spell.radius,
       radiusScale: naturalBonuses().manaControlScale,
       range: spell.range,
@@ -2843,7 +2829,8 @@ function fireAbility(analysis) {
       damage: mainDamage,
       spellId: spell.id,
       origin,
-      direction,
+      direction, homing, speed: spell.speed || 34, range: projectileRange(spell.delivery, spell.range),
+      abilityBolt: spell.delivery === 'bolt',
     });
 
     const dealt = dummies.list.reduce((sum, d, i) => sum + Math.max(0, before[i] - d.hp), 0);
@@ -2852,11 +2839,11 @@ function fireAbility(analysis) {
         title: spell.name, element: spell.element, damage: dealt,
         strength: analysis.strength, bare: analysis.bare, targets: hitCount,
       });
-    } else if (!CONSTRUCTS[spell.id]) {
+    } else if (!CONSTRUCTS[spell.id] && !['bolt', 'slash', 'spear'].includes(spell.delivery)) {
       training.recordMiss({ title: spell.name, element: spell.element });
     }
 
-    if (hitCount === 0 && !CONSTRUCTS[spell.id]) {
+    if (hitCount === 0 && !CONSTRUCTS[spell.id] && !['bolt', 'slash', 'spear'].includes(spell.delivery)) {
       // A shaped spell that reached nothing still cost its mana; say so quietly
       // rather than letting the player wonder whether it fired at all.
       hud.toast(`${spell.name} — nothing in reach`, 'info', 900);
@@ -2983,7 +2970,7 @@ function castBasic(spell, { quiet = false, strength = null, consecutive = false,
   const origin = castCircleOrigin();
   const direction = player.getAimDirection();
 
-  const homing = homingFor(direction);
+  const homing = homingFor(direction, origin);
   if (homing) showHomingLock();
 
   state.lastFiredAnalysis = analysis;
@@ -3393,14 +3380,13 @@ window.addEventListener('keydown', (e) => {
  *   - The chant names a spell the player actually has. Store it, and raise it
  *     into the hand so the next click fires it immediately. This is the whole
  *     point of the composer: speak, let go, fire.
- *   - Anything else — a half-finished name, a misspelling, plain prose, or an
+ *   - Anything else — a half-finished name, unrecognised prose, or an
  *     empty box — is thrown away. Not filed as a weak approximation: a chant
  *     that resolved to nothing should cost nothing and store nothing, and the
  *     player should be able to tell the difference at a glance.
  *
- * The "did it name a spell" question is answered by the same matcher that paints
- * the composer, so what the words glowed as while typing is exactly what
- * happens when Shift is released. There is no second opinion to disagree with.
+ * The composer accepts a recognised typo as well as an exact painted name;
+ * the cast receipt explains its 10% penalty.
  *
  * Pressing Shift again from the belt starts a fresh chant, and 1 / 2 / 3 raise
  * a stored card back into the hand — so the loop is speak, fire, or speak,
@@ -3976,7 +3962,7 @@ function renderLesson() {
     ['3 / 6 · Cast', 'Aim at a dummy. Click the world to regain mouse look if needed, then click to cast Fireball.'],
     ['4 / 6 · Guard', 'Hold F to raise your shield, then release it. Guard halves damage from the front; attacks from behind bypass it. Holding and blocking use mana.'],
     ['5 / 6 · Keywords', 'Hold Shift and type burning fireball. Release Shift, then click to cast. Burning is a power word that boosts a named spell. Repeating a power word gives diminishing returns; element words such as fire shape chants.'],
-    ['6 / 6 · Consecutive', 'Hold Shift and type consecutive fireball. Release Shift, then click to cast. The main shot deals full damage; each of seven echoes deals 40% over 3.5 seconds. The volley costs twice the spell mana, plus any long-line surcharge.'],
+    ['6 / 6 · Consecutive', 'Hold Shift and type consecutive fireball. Release Shift, then click to cast. The main shot deals 90% of normal damage; each of seven echoes deals 40% of normal damage over 3.5 seconds. The volley costs twice the spell mana, plus any long-line surcharge.'],
   ];
   const current = steps[lesson.step];
   lessonPanel.hidden = !current;
@@ -4268,7 +4254,6 @@ function animate() {
 
   // Player
   player.enabled = !hud.typing && !state.paused && state.started;
-  player.parkourSprint = state.soloPractice && parkour.enabled;
   if (state.soloPractice && !state.paused) parkour.update(dt, player, EYE_HEIGHT);
   player.update(dt);
   if (state.soloPractice && parkour.updateCheckpoint(player.position, player.onGround, EYE_HEIGHT)) {

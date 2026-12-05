@@ -352,11 +352,12 @@ export function passiveNamedIn(text, progression) {
     // different complaint ("you have not learned that"), not this one.
     if (!progression.isUnlocked?.(node.id)) continue;
     for (const term of matcherFor({ id: node.id, name: node.name })) {
-      const score = termScore(flat, squashed, term);
-      if (score > 0 && (!best || score > best.score)) best = { node, matched: term.term, score };
+      const detail = { misspelled: false };
+      const score = termScore(flat, squashed, term, detail);
+      if (score > 0 && (!best || score > best.score)) best = { node, matched: term.term, score, misspelled: detail.misspelled };
     }
   }
-  return best ? { node: best.node, matched: best.matched } : null;
+  return best ? { node: best.node, matched: best.matched, misspelled: best.misspelled } : null;
 }
 
 /**
@@ -826,7 +827,7 @@ function isTransposition(a, b) {
  *      spaced words.
  *   3. **Fuzzily**, one typo per word, on the squashed form.
  */
-function termScore(flat, squashed, term) {
+function termScore(flat, squashed, term, detail = null) {
   const typedWords = wordList(flat);
   /*
    * How much of what the player said this name accounts for.
@@ -889,6 +890,7 @@ function termScore(flat, squashed, term) {
   const want = term.words;
   let score = 0;
   let forgiven = 0;
+  const corrections = [];
   let cursor = 0;
   for (const need of want) {
     let found = -1;
@@ -905,7 +907,7 @@ function termScore(flat, squashed, term) {
      * not outrank a different name spelled correctly.
      */
     score += exact ? 4 : 2;
-    if (!exact) forgiven += 1;
+    if (!exact) { forgiven += 1; corrections.push({ index: found, word: need }); }
     cursor = found + 1;
   }
 
@@ -955,6 +957,10 @@ function termScore(flat, squashed, term) {
    * evidence the player meant something else, so coverage is worth more than
    * length.
    */
+  if (detail) {
+    detail.misspelled = forgiven > 0;
+    detail.corrections = corrections;
+  }
   return 300 + score * 10 + termSquashed.length * 2 - guessPenalty + Math.round(coverage * 40);
 }
 
@@ -976,14 +982,15 @@ export function namedSpellIn(text, spells) {
    * exactly. One normalisation, applied to both sides, is the only way the two
    * comparisons can agree about what the player said.
    */
-  const flat = ` ${raw.toLowerCase().replace(/\s*&\s*/g, ' and ').replace(/[^a-z\s]/g, ' ').replace(/\s+/g, ' ').trim()} `;
+  const flat = ` ${raw.toLowerCase().replace(/[\u2018\u2019\u02bc`']/g, '').replace(/\s*&\s*/g, ' and ').replace(/[^a-z\s]/g, ' ').replace(/\s+/g, ' ').trim()} `;
   if (!flat.trim() || !Array.isArray(spells)) return null;
   const squashed = squash(raw);
 
   let best = null;
   for (const spell of spells) {
     for (const term of matcherFor(spell)) {
-      const base = termScore(flat, squashed, term);
+      const detail = { misspelled: false };
+      const base = termScore(flat, squashed, term, detail);
       if (base <= 0) continue;
       /*
        * A named ultimate wins a tie.
@@ -1004,10 +1011,16 @@ export function namedSpellIn(text, spells) {
        */
       const canonical = term.term === String(spell.name || '').toLowerCase() ? 5 : 0;
       const score = base + canonical + (spell.tier === 'ultimate' ? 3 : 0);
-      if (!best || score > best.score) best = { spell, term: term.term, score };
+      if (!best || score > best.score) best = { spell, term: term.term, score, misspelled: detail.misspelled, corrections: detail.corrections };
     }
   }
-  return best ? { spell: best.spell, matched: best.term } : null;
+  if (!best) return null;
+  // Correct only the winning name's forgiven words when scoring chant keywords.
+  // This keeps a typo in a power-word name from losing both its keyword and 10%.
+  const corrections = new Map((best.corrections || []).map(({ index, word }) => [index, word]));
+  let index = 0;
+  const powerText = raw.replace(/[a-z]+(?:['’][a-z]+)*|&/gi, (word) => corrections.get(index++) || word);
+  return { spell: best.spell, matched: best.term, misspelled: best.misspelled, powerText };
 }
 
 /**
@@ -1445,4 +1458,16 @@ export function partialSpellName(text, spells) {
     }
   }
   return best;
+}
+
+/** Resolve the composer's submit gate with the same forgiving matcher as casting. */
+export function chantNameOutcome(text, spells) {
+  const raw = String(text || '');
+  if (!raw.trim()) return { state: 'none', hits: [], partial: null };
+  const hits = spellNameMatches(raw, spells);
+  const recognized = namedSpellIn(raw, spells);
+  if (recognized) return { state: 'exact', hits, partial: null, misspelled: recognized.misspelled, recognized };
+  if (hits.length) return { state: 'exact', hits, partial: null, misspelled: false };
+  const partial = partialSpellName(raw, spells);
+  return { state: partial ? 'partial' : 'none', hits: [], partial };
 }

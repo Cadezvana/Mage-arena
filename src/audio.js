@@ -183,9 +183,9 @@ export function createAudio() {
   }
 
   /** Footstep — soft, randomized. */
-  function step(sprinting = false) {
-    noise(sprinting ? 0.13 : 0.1, {
-      gain: sprinting ? 0.05 : 0.032,
+  function step() {
+    noise(0.1, {
+      gain: 0.032,
       filter: 500 + Math.random() * 350,
       sweep: 140,
       q: 0.7,

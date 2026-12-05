@@ -10,6 +10,8 @@
  * small pure state machine, which is what the unit tests exercise directly.
  */
 
+import { isGenericCantrip } from './magic.js';
+
 export const SLOT_COUNT = 3;
 
 /**
@@ -18,7 +20,7 @@ export const SLOT_COUNT = 3;
  * redraw the card and to re-fire the spell, and it must survive a save.
  */
 export function slotEntry(analysis, text = '') {
-  if (!analysis) return null;
+  if (!analysis || isGenericCantrip(analysis)) return null;
   // A basic spell carries its own element even when the chant around it did not,
   // so it is filed on the strength of the spell rather than the words.
   const element =
@@ -30,6 +32,9 @@ export function slotEntry(analysis, text = '') {
   if (!element) return null;
   if (!analysis.wordCount && !analysis.basic) return null;
   return {
+    misspelled: Boolean(analysis.misspelled || analysis.chantStrength?.misspelled),
+    powerText: analysis.powerText || null,
+    bareTaxWaived: Boolean(analysis.chantStrength?.bareTaxWaived),
     basicId: analysis.basic ? analysis.basicId || null : null,
     kind: analysis.basic ? analysis.kind || null : null,
     title: analysis.title,
@@ -80,6 +85,7 @@ export function createSlots({ count = SLOT_COUNT, now = () => Date.now() } = {})
    * spell you just worked for is the one you want to keep.
    */
   function store(analysis, text = '') {
+    if (isGenericCantrip(analysis)) return { ok: false, index: -1, replaced: false, reason: 'removed-cantrip' };
     const entry = slotEntry(analysis, text);
     if (!entry) return { ok: false, index: -1, replaced: false, reason: 'no-element' };
 

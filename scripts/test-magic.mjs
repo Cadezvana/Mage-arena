@@ -24,7 +24,7 @@ import {
   regenDone,
 } from '../src/basics.js';
 import { SHIELD_REDUCTION, damageMultiplier, SHIELD_HOLD_MANA_PER_SECOND, SHIELD_BLOCK_MANA_PER_TEN_DAMAGE, shieldManaCost } from '../src/shield.js';
-import { CAST_TIME, castTimeFor, castPose, castStage, sprintBreaksCast, isMajorCast } from '../src/casttime.js';
+import { CAST_TIME, castTimeFor, castPose, castStage, movementBreaksCast, isMajorCast } from '../src/casttime.js';
 import {
   COSMETICS,
   COSMETIC_GROUPS,
@@ -2480,12 +2480,12 @@ test('the cast reports a stage, so a slow cast never looks like a broken one', (
   }
 });
 
-test('sprinting breaks a cast but walking does not', () => {
-  // Above the walk speed, below the sprint speed.
-  assert.equal(sprintBreaksCast(4, 7.5), false, 'walking must not break a cast');
-  assert.equal(sprintBreaksCast(0, 7.5), false, 'standing still is the safest cast');
-  assert.equal(sprintBreaksCast(9, 7.5), true, 'sprinting must break a cast');
-  assert.equal(sprintBreaksCast(7.5, 7.5), false, 'the limit itself is allowed');
+test('unusually fast movement breaks a cast but walking does not', () => {
+  // Normal walking is below the break threshold.
+  assert.equal(movementBreaksCast(4, 7.5), false, 'walking must not break a cast');
+  assert.equal(movementBreaksCast(0, 7.5), false, 'standing still is the safest cast');
+  assert.equal(movementBreaksCast(9, 7.5), true, 'unusually fast movement must break a cast');
+  assert.equal(movementBreaksCast(7.5, 7.5), false, 'the limit itself is allowed');
 });
 
 test('every substance has a burst palette, distinct from the element it lands in', () => {

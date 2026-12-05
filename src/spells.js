@@ -1,9 +1,10 @@
 import { damageShare } from './damage-budget.js';
+import { advanceGuided, projectileRange } from './homing.js';
 /**
  * MAGE ARENA — spell projectiles, impacts, and lingering area effects.
  *
  * Four basic spells: Fire, Water, Air, Earth. Each has its own silhouette,
- * flight behaviour, trail, and impact so they read differently at a glance.
+ * trail, and impact so they read differently at a glance.
  */
 import * as THREE from 'three';
 import { buildField, buildManaZone } from './fieldfx.js';
@@ -11,7 +12,7 @@ import { ELEMENT_INFO } from './magic.js';
 import { blockedAtHeight, activeWalls } from './cover.js';
 import { CONSTRUCTS } from './constructs.js';
 import { groundHeight } from './world.js';
-import { SUBSTANCES, substanceOf, impactPaletteFor } from './substance.js';
+import { SUBSTANCES, impactPaletteFor } from './substance.js';
 import { projectileShapeFor } from './projectile-shapes.js';
 import { zoneShape, zoneEffectAt, dueGrants, zoneColor } from './skills/ancients.js';
 
@@ -1810,7 +1811,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
    *   knows which contact claims are *its* business. `null` in single player.
    * @returns {object} the projectile
    */
-  function cast({ element, elements, delivery, power, damage, origin, direction, speed, title, analysis, spellId, ownerId = null, homing = null, radiusScale = 1 }) {
+  function cast({ element, elements, delivery, power, damage, origin, direction, speed, title, analysis, spellId, ownerId = null, homing = null, radiusScale = 1, range = null, abilityBolt = false, splashRadius = 0 }) {
     const info = ELEMENT_INFO[element] || ELEMENT_INFO.arcane;
     /*
      * A spell may override its element's visual when its name promises a shape
@@ -1879,7 +1880,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
        * on death/departure. Mana Control increases turn rate.
        */
       homing: homing && homing.target
-        ? { target: homing.target, turn: homing.turn || 1.3, ttl: homing.ttl || 1.1, t: 0 }
+        ? { target: homing.target, turn: homing.turn ?? 1.3, ttl: homing.ttl ?? 1.1, t: 0 }
         : null,
       // A blade is wider than a bolt is round; the builder decides its own girth.
       radius: (visual.hitRadius || radius) * hitboxScale,
@@ -1897,7 +1898,13 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
       elements: elements || (element ? [element] : []),
       delivery: delivery || analysis?.delivery || null,
       life: 0,
-      maxLife: 4.2,
+      maxLife: range == null ? 4.2 : Math.min(4.2, Math.max(0, range) / (speed || 34)),
+      abilityBolt,
+      splashRadius,
+      // Wind Cutter and the travelling skill bolts/spears cut through bodies;
+      // explosive fireballs still detonate at the first impact.
+      piercing: spellId === 'windcutter' || (abilityBolt && splashRadius <= 0),
+      hitBodies: new Set(),
       alive: true,
       trail: [],
       trailAccum: 0,
@@ -1909,7 +1916,6 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
       radiusDamage: (visual.halfWidth
         ? (2.2 + power * 0.85) + visual.halfWidth * 1.6
         : 2.2 + power * 0.85) * hitboxScale,
-      wobble: Math.random() * Math.PI * 2,
     };
     projectiles.push(projectile);
 
@@ -3257,7 +3263,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
     }
   }
 
-  function detonate(p, point) {
+  function detonate(p, point, directTarget = null) {
     p.alive = false;
     const pos = point.clone();
     pos.y = Math.max(0.15, pos.y);
@@ -3288,36 +3294,29 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
     const radius = p.radiusDamage;
     let totalDamage = 0;
     const hits = [];
-    const targets = getTargets ? getTargets() : [];
+    const targets = p.piercing ? [] : (getTargets ? getTargets() : []);
     for (const target of targets) {
       if (!target.alive) continue;
       tempVec.copy(target.position);
       tempVec.y += target.hitHeight || 1;
       const dist = tempVec.distanceTo(pos);
-      if (dist <= radius) {
-        const falloff = 1 - Math.min(1, dist / radius) * 0.55;
-        const dmg = p.damage * falloff;
-        if (!(dmg > 0)) continue;
-        totalDamage += dmg;
-        /*
-         * The full spell identity goes with the damage, not just the element.
-         *
-         * This is the seam the status system reads: `effectsFor` keys on
-         * `spellId`, then the title words, then the school. Passing only
-         * `element` left every projectile anonymous, so a spell that names fire
-         * could not reliably burn and the four hardcoded ids were the only
-         * abilities in the game that left anything behind.
-         */
-        target.damage(dmg, {
-          element: p.element,
-          elements: p.elements || [p.element],
-          spellId: p.spellId,
-          title: p.title,
-          delivery: p.delivery,
-          direction: p.velocity.clone().normalize(),
-        });
-        hits.push({ target, damage: dmg });
+      let dmg;
+      if (p.abilityBolt) {
+        if (target === directTarget) dmg = p.damage;
+        else if (p.splashRadius > 0 && dist <= p.splashRadius + (target.radius || .9)) {
+          dmg = p.damage * (1 - Math.min(1, dist / (p.splashRadius + .9)) * .55);
+        } else continue;
+        dmg = Math.round(dmg);
+      } else {
+        if (dist > radius) continue;
+        dmg = p.damage * (1 - Math.min(1, dist / radius) * .55);
       }
+      if (!(dmg > 0)) continue;
+      const dealt = applyHit(target, dmg, {
+        element: p.element, elements: p.elements || [p.element], spellId: p.spellId,
+        title: p.title, delivery: p.delivery, direction: p.velocity.clone().normalize(),
+      });
+      if (dealt > 0) { totalDamage += dealt; hits.push({ target, damage: dealt }); }
     }
 
     // Layered ground scorch for fire/earth.
@@ -3392,89 +3391,63 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
 
   const _contactScratch = new THREE.Vector3();
 
-  function checkCollisions(p, players) {
-    const pos = p.mesh.position;
-
-    /*
-     * Player bodies are tested *first*, and by contact alone.
-     *
-     * A bolt that physically touches a mage dies on them — that touch is the
-     * only thing that can ever produce damage against a player. It runs before
-     * the ground/cover/targets below so a graze at ankle height still counts,
-     * and it is *swept* (prevPos → pos against the body capsule) so a fast bolt
-     * cannot step through a mage between frames.
-     */
-    for (const pt of players || []) {
-      if (!pt || pt.alive === false) continue;
-      // A bolt never claims a hit on the body that fired it.
-      if (p.ownerId && p.ownerId === pt.id) continue;
-      const contact = boltTouchesBody(p.prevPos, pos, pt, p.radius, _contactScratch);
-      if (contact) return { hit: true, point: contact.clone(), player: pt };
-    }
-
-    // Ground
-    if (pos.y <= groundHeight(pos.x, pos.z) + p.radius * 0.5 + 0.05) {
-      return { hit: true, point: pos.clone(), ground: true };
-    }
-
-    /*
-     * Stone would stop a bolt outright. The table is empty in this game — the
-     * arena has no walls — but the check stays, because `blockedAtHeight` is
-     * also how any future scenery would protect anyone standing behind it.
-     */
-    // Sweep the full frame, so fast shots cannot tunnel through thin walls.
-    const steps = Math.max(1, Math.ceil(p.prevPos.distanceTo(pos) / 0.2));
+  // Find the first wall/ground on a frame's path, even at high speed. Terrain
+  // and cover block piercing attacks as well as ordinary projectiles.
+  function firstObstacle(from, to, radius) {
+    const steps = Math.max(1, Math.ceil(from.distanceTo(to) / .2));
+    const point = new THREE.Vector3();
     for (let i = 1; i <= steps; i++) {
-      const sample = tempVec.copy(p.prevPos).lerp(pos, i / steps);
-      const wall = blockedAtHeight(sample.x, sample.y, sample.z);
-      if (wall) return { hit: true, point: sample.clone(), cover: wall };
+      point.copy(from).lerp(to, i / steps);
+      const wall = blockedAtHeight(point.x, point.y, point.z);
+      if (wall) return { hit: true, point: point.clone(), cover: wall };
+      if (point.y <= groundHeight(point.x, point.z) + radius * .5 + .05)
+        return { hit: true, point: point.clone(), ground: true };
     }
-
-    /*
-     * Targets.
-     *
-     * A round bolt is a sphere and a distance test is exactly right for it. A
-     * slash is not: it is a horizontal plane a couple of metres wide and a few
-     * centimetres thick, so the distance test clipped only what happened to be
-     * within half a metre of the plane's *centre*. Wind Cutter was drawn as a
-     * broad crescent and flew through the arena cutting a narrow lane.
-     *
-     * When the projectile carries a `halfWidth` it is tested as a plane: the
-     * target's offset from the blade's centre is split into "across" (in the
-     * horizontal plane, where the blade is wide) and "vertical" (where it is
-     * thin), and each is compared against its own reach.
-     */
-    const targets = getTargets ? getTargets() : [];
-    for (const target of targets) {
-      if (!target.alive) continue;
-      tempVec.copy(target.position);
-      tempVec.y += target.hitHeight || 1;
-      const girth = target.radius || 0.9;
-
-      if (p.halfWidth > 0) {
-        /*
-         * The flight direction is derived from the velocity rather than stored,
-         * because the air element steers its projectile every frame.
-         */
-        const forward = tempVec2.copy(p.velocity).normalize();
-        const to = tempVec.clone().sub(pos);
-        const along = to.dot(forward);
-        const side = to.clone().addScaledVector(forward, -along);
-        const lateral = Math.hypot(side.x, side.z);
-        const vertical = Math.abs(side.y);
-        if (
-          Math.abs(along) < 1.1 + girth &&
-          lateral < p.halfWidth + girth &&
-          vertical < 1.4 + girth * 0.5
-        ) {
-          return { hit: true, point: pos.clone(), target };
-        }
-      } else if (tempVec.distanceTo(pos) < p.radius + girth) {
-        return { hit: true, point: pos.clone(), target };
-      }
-    }
-
     return null;
+  }
+
+  // A flat crescent sweeps its whole width, not merely a small sphere at the
+  // centre. The test covers the whole frame for both mages and dummies.
+  function bladeContact(from, to, direction, halfWidth, target) {
+    const center = target.position.clone();
+    center.y += target.hitHeight || ((target.height || 1.75) * .5);
+    const segment = to.clone().sub(from);
+    const along = segment.lengthSq() > 1e-12
+      ? THREE.MathUtils.clamp(center.clone().sub(from).dot(segment) / segment.lengthSq(), 0, 1) : 0;
+    const contact = from.clone().addScaledVector(segment, along);
+    const relative = center.sub(contact);
+    const forward = direction.clone().normalize();
+    const depth = relative.dot(forward);
+    const side = relative.addScaledVector(forward, -depth);
+    const girth = target.radius || .9;
+    if (Math.abs(depth) <= 1.1 + girth && Math.hypot(side.x, side.z) <= halfWidth + girth &&
+        Math.abs(side.y) <= 1.4 + girth * .5) return contact;
+    return null;
+  }
+
+  function checkCollisions(p, players) {
+    const from = p.prevPos, to = p.mesh.position;
+    // Compare physical contacts by distance along the path, not array order:
+    // a body behind a wall or behind the first explosion must not be hit first.
+    let best = firstObstacle(from, to, p.radius);
+    let bestDistance = best ? from.distanceToSquared(best.point) : Infinity;
+    const consider = (target, isPlayer) => {
+      if (!target || target.alive === false || !target.position) return;
+      if (isPlayer && (p.hitBodies.has(`player:${target.id}`) || (p.ownerId && p.ownerId === target.id))) return;
+      if (!isPlayer && p.hitBodies.has(target)) return;
+      const point = p.halfWidth > 0
+        ? bladeContact(from, to, p.velocity, p.halfWidth, target)
+        : boltTouchesBody(from, to, target, p.radius, _contactScratch);
+      if (!point) return;
+      const distance = from.distanceToSquared(point);
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        best = { hit: true, point: point.clone(), ...(isPlayer ? { player: target } : { target }) };
+      }
+    };
+    for (const player of players || []) consider(player, true);
+    for (const target of (getTargets ? getTargets() : [])) consider(target, false);
+    return best;
   }
 
   function update(dt, elapsed) {
@@ -3496,58 +3469,15 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
         projectiles.splice(i, 1);
         continue;
       }
+      const step = Math.min(dt, Math.max(0, p.maxLife - p.life));
       p.life += dt;
 
-      // Element-specific flight character.
-      if (p.element === 'air') {
-        // Weave slightly for a "living wind" feel.
-        p.wobble += dt * 9;
-        tempVec2.set(
-          Math.cos(p.wobble) * 1.4,
-          Math.sin(p.wobble * 0.8) * 0.7,
-          0,
-        );
-        p.velocity.addScaledVector(tempVec2, dt * 0.9);
-        // keep roughly constant speed
-        const s = p.velocity.length();
-        p.velocity.multiplyScalar((34 + p.power * 2) / s);
-      } else if (p.element === 'earth') {
-        p.velocity.y -= 7.5 * dt; // heavy arc
-      }
-
-      // Curve toward the locked target, capped per frame.
-      if (p.homing) {
-        const h = p.homing;
-        h.t += dt;
-        const tgt = h.target;
-        if (!tgt || !tgt.alive || h.t > h.ttl) {
-          p.homing = null;
-        } else {
-          tempVec.copy(tgt.position);
-          tempVec.y += 1.2; // the centre of mass every other hit test uses
-          tempVec.sub(p.mesh.position);
-          const toTarget = tempVec.length();
-          const spd = p.velocity.length();
-          if (toTarget > 0.001 && spd > 0.001) {
-            tempVec.divideScalar(toTarget); // desired direction, unit
-            tempVec2.copy(p.velocity).divideScalar(spd); // current, unit
-            const angle = tempVec2.angleTo(tempVec);
-            if (angle > 1e-5) {
-              // Clamp how far the direction may move this frame. The lerp is
-              // in direction space, so the bolt curves without ever speeding
-              // up or slowing down — the leash steers, it does not thrust.
-              const k = Math.min(1, (h.turn * dt) / angle);
-              tempVec2.lerp(tempVec, k).normalize();
-              p.velocity.copy(tempVec2).multiplyScalar(spd);
-            }
-          }
-        }
-      }
-
+      // All bolts leave in the aimed direction. Their silhouettes and trails
+      // still distinguish elements; only a target lock bends their flight.
       // Remember where the bolt was before this frame's step: the swept
       // player-body test needs the whole path, not just the arrival point.
       p.prevPos.copy(p.mesh.position);
-      p.mesh.position.addScaledVector(p.velocity, dt);
+      if (!advanceGuided(p.homing, p.mesh.position, p.velocity, step)) p.homing = null;
       p.mesh.updateMatrixWorld();
 
       /*
@@ -3581,9 +3511,32 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
         spawnTrail(p, dt);
       }
 
-      const hit = checkCollisions(p, players);
+      let hit = checkCollisions(p, players);
+      while (hit && p.piercing && (hit.player || hit.target)) {
+        // Once the locked target has been struck, continue forward instead of
+        // turning back toward the same body and looping around it.
+        const struck = hit.player || hit.target;
+        if (p.homing && (p.homing.target === struck || (struck.id && p.homing.target.id === struck.id))) p.homing = null;
+        if (hit.player) {
+          p.hitBodies.add(`player:${hit.player.id}`);
+          if (p.ownerId && onPlayerContact) onPlayerContact(hit.player, p);
+        } else {
+          p.hitBodies.add(hit.target);
+          const dealt = applyHit(hit.target, p.damage, {
+            element: p.element, elements: p.elements, spellId: p.spellId,
+            title: p.title, delivery: p.delivery, direction: p.velocity.clone().normalize(),
+          });
+          if (dealt > 0) {
+            spawnMotif(p, hit.point, Math.min(1.35, .75 + dealt / 110));
+            pendingEvents.push({ point: hit.point.clone(), damage: dealt,
+              hits: [{ target: hit.target, damage: dealt }], element: p.element,
+              power: p.power, title: p.title, screenShake: .1 });
+          }
+        }
+        hit = checkCollisions(p, players);
+      }
       if (hit) {
-        const result = detonate(p, hit.point);
+        const result = detonate(p, hit.point, hit.target);
         result.hitTarget = hit.target || null;
         result.screenShake = Math.min(1.2, 0.12 + p.power * 0.075);
         if (hit.player) {
@@ -3604,11 +3557,23 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
             // interpolated to by the time the event is drained.
             position: hit.player.position.clone(),
           };
-          if (onPlayerContact) onPlayerContact(hit.player, p);
+          if (p.ownerId && onPlayerContact) onPlayerContact(hit.player, p);
+        }
+        // The skill-tree fireball retains its splash against nearby mages,
+        // but each damage claim still originates only from the shooter's client.
+        if (p.abilityBolt && p.splashRadius > 0 && p.ownerId && onPlayerContact) {
+          for (const other of players) {
+            if (!other || other.alive === false || other.id === p.ownerId || other.id === hit.player?.id) continue;
+            const point = other.position.clone().add(new THREE.Vector3(0, 1.2, 0));
+            const dist = point.distanceTo(hit.point);
+            if (dist > p.splashRadius + (other.radius || .9)) continue;
+            const damage = Math.round(p.damage * (1 - Math.min(1, dist / (p.splashRadius + .9)) * .55));
+            if (damage > 0) onPlayerContact(other, { ...p, damage });
+          }
         }
         pendingEvents.push(result);
         p.pendingDispose = true;
-      } else if (p.life > p.maxLife) {
+      } else if (p.life >= p.maxLife) {
         const result = detonate(p, p.mesh.position);
         result.hitTarget = null;
         result.screenShake = Math.min(1, 0.1 + p.power * 0.05);
@@ -3666,31 +3631,6 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
    */
   const abilities = [];
 
-  /**
-   * Fire a shaped ability: a slash, a cone, a nova, a beam, a field.
-   *
-   * Unlike `cast`, which always spawns a travelling projectile, this resolves
-   * the *shape* the ability's own description promised. `Wind Cutter` leaves a
-   * thin crescent that cuts; `Fireball` remains a ball. Damage is delivered here
-   * rather than by a projectile collision, so a cone hits everything inside it
-   * in the same instant.
-   *
-   * @returns {number} how many targets were struck
-   */
-  // Hits are still resolved by the original ray. This is a visual-only,
-  // short-lived traveller so named abilities show their promised silhouette.
-  function launchAbilityVisual(title, sub, origin, direction, distance) {
-    const visual = boltBodyFor({ name: title, substance: sub });
-    visual.group.position.copy(origin).addScaledVector(direction, 1.1);
-    if (visual.group.userData.faceVelocity) {
-      visual.group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), direction);
-    }
-    scene.add(visual.group);
-    abilities.push({ kind: 'named-projectile', group: visual.group, visual,
-      direction: direction.clone(), distance: Math.max(1, distance - 1.1),
-      life: 0, maxLife: 0.5 });
-  }
-
   function spawnConstruct(id, origin, direction, duration, damage) {
     const def = CONSTRUCTS[id];
     if (!def) return false;
@@ -3745,6 +3685,11 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
     return true;
   }
 
+  /**
+   * Cast a shaped ability. Bolts and spears travel through the projectile
+   * collision system; slashes travel as blades; beams and areas resolve on
+   * their own clocks. Returns the number of immediate hits.
+   */
   function strike({
     element,
     elements,
@@ -3768,6 +3713,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
     tier = null,
     circle = null,
     radiusScale = 1,
+    homing = null,
   }) {
     /*
      * The colour a shaped spell draws in comes from its *substance* when it has
@@ -3913,30 +3859,14 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
       // The dummy records its own hits so the training readout and the HUD's
       // damage numbers both read the same event.
       (target.receivedHits || (target.receivedHits = [])).push({ amount: dealt, element, point: point.clone() });
-      /*
-       * And the ground remembers what landed on it. Every delivery that goes
-       * through `smite` — a hitscan bolt, a nova arm, a cone, a spear, a chain
-       * link, a cut — now breaks the earth the way its own substance says it
-       * should, or the way its name promises when the name outvotes the
-       * substance. A detonating projectile has always had this; a hitscan
-       * bolt landing three metres away had nothing at all.
-       */
+      // Immediate shapes still leave a substance-specific impact motif.
       spawnMotif({ title, element, analysis }, point, Math.min(1.35, 0.75 + dealt / 110));
       hits++;
     };
 
     const flatPoint = (target) => target.position.clone().setY(target.position.y + 1.2);
 
-    /*
-     * Walk a straight ray and call `hit` for every target whose body it passes
-     * through.
-     *
-     * Shared because four shapes need exactly this test — a bolt, a beam, a
-     * slash's travel and a spear volley all ask "what is along this line, within
-     * this girth?" — and having three private copies of it is how the slash and
-     * the spear ended up testing distance-to-chest instead of distance-to-ray,
-     * which misses anything not dead ahead by more than a body width.
-     */
+    // Instantaneous beams still hit along their aimed line.
     const hitRay = (from, dir, length, girth, hit) => {
       const unit = dir.clone().normalize();
       for (const target of targets) {
@@ -3951,65 +3881,14 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
     };
 
     switch (delivery) {
-      /*
-       * ------------------------------------------------------------- bolt
-       *
-       * The one shape with no case at all, which meant it fell through to
-       * `default` — a flash, a ring, and *no damage*. That silently turned the
-       * single most common shape in the game into a firework: an audit found
-       * 110 of 138 castable abilities were bolt, slash, nova or spear, and four
-       * of those five shapes did nothing when fired.
-       *
-       * A bolt is a fast, single, aimed impact. It is not a projectile — it is
-       * resolved instantly along the aim ray, because the alternative is a
-       * travelling object whose hit detection runs a frame later and misses at
-       * high speed. The visible streak below is the projectile; the damage is
-       * the ray.
-       */
+      // ------------------------------------------------------------- bolt
       case 'bolt': {
-        const length = Math.max(6, Math.min(range, 48));
-        let visualDistance = 0;
-        if (spellId === 'fire-fireball') {
-          // The skill-tree fireball bursts at its first impact, rather than
-          // silently piercing everything in a straight line with no splash.
-          let impact = null;
-          let nearest = Infinity;
-          hitRay(origin2, aim, length, 1.6, (target, point) => {
-            const along = point.clone().sub(origin2).dot(aim);
-            if (along < nearest) { nearest = along; impact = point.clone(); }
-          });
-          if (impact) {
-            visualDistance = nearest;
-            const reach = radius > 0 ? radius : 2.4;
-            for (const target of targets) {
-              if (!target.alive) continue;
-              const point = flatPoint(target);
-              const dist = point.distanceTo(impact);
-              if (dist <= reach + (target.radius || 0.9)) {
-                const falloff = 1 - Math.min(1, dist / (reach + 0.9)) * 0.55;
-                smite(target, damage * falloff, point);
-              }
-            }
-            spawnFlash(impact, info.color, 1.8);
-            spawnRing(impact, info.accent, reach, 0.5);
-          }
-        } else {
-          hitRay(origin2, aim, length, 1.6, (target, point) => {
-            visualDistance = Math.max(visualDistance, point.clone().sub(origin2).dot(aim));
-            smite(target, damage, point);
-          });
-        }
-        launchAbilityVisual(title, sub || substanceOf(title, element, ''), origin2, aim, visualDistance || length);
-
-        // A thin streak along the ray, so the shot is legible for one frame.
-        const streakGeo = new THREE.CylinderGeometry(0.05, 0.015, length, 5, 1, true);
-        streakGeo.translate(0, length / 2, 0);
-        const streak = new THREE.Mesh(streakGeo, additiveMat({ color: info.accent, opacity: 0.75 }));
-        streak.position.copy(origin2);
-        streak.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), aim);
-        scene.add(streak);
-        abilities.push({ kind: 'line', group: streak, life: 0, maxLife: 0.16, element });
-        spawnFlash(origin2, info.color, 1.1);
+        // Skill bolts are actual travelling shots, not an instant ray with a
+        // decorative projectile. This keeps damage on the same curved path.
+        cast({ element, elements, delivery, power: 1, damage, origin: origin2,
+          direction: aim, speed, title, spellId, analysis, ownerId, homing,
+          radiusScale, range: projectileRange('bolt', range), abilityBolt: true,
+          splashRadius: spellId === 'fire-fireball' ? (radius > 0 ? radius : 2.4) : 0 });
         break;
       }
 
@@ -4046,8 +3925,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
          * lookAt let the arc tilt wherever the aim ray went, which is how a
          * horizontal cut ended up angled toward the floor. The group is instead
          * yawed to face the aim and left level, so the cut is always a horizontal
-         * plane — and it keeps its own orientation in flight rather than
-         * re-aiming at every step.
+         * plane. Its yaw may turn with a homing lock without changing pitch.
          */
         visual.group.rotation.y = Math.atan2(aim.x, aim.z);
         scene.add(visual.group);
@@ -4058,6 +3936,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
           // reads the title to decide whether a cut bleeds.
           title, spellId,
           direction: aim.clone(), travelled: 0, life: 0, range, speed: speed * 1.6,
+          homing: homing && homing.target ? { target: homing.target, turn: homing.turn ?? 1.3, ttl: homing.ttl ?? 1.1, t: 0 } : null,
           halfWidth,
           hit: new Set(),
         });
@@ -4278,40 +4157,18 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
 
       // ------------------------------------------------------------ spear
       case 'spear': {
-        /*
-         * A volley of three narrow shards in a tight fan.
-         *
-         * This used to hand off to `cast()`, which spawns travelling projectiles
-         * — but `strike()` is the shaped path, and its caller has already
-         * decided this cast is instant. The projectiles flew, drew themselves
-         * into the world, and were never added to the collision pass that
-         * `strike` owns, so a spear dealt nothing. The shards are now resolved
-         * on the same frame they are fired, one ray each, with the visual left
-         * to sell the travel.
-         */
-        const shardLen = Math.min(range || 30, 40);
-        // The shards fly in the substance's own light: ice shards are ice-coloured,
-        // magma shards glow molten — the element's accent is only the floor.
-        const shardPal = impactPaletteFor(analysis && analysis.substance, element);
-        for (let i = -1; i <= 1; i++) {
-          const spread = aim.clone();
-          spread.applyAxisAngle(new THREE.Vector3(0, 1, 0), i * 0.05);
-          let visualDistance = 0;
-          hitRay(origin2, spread, shardLen, 0.8, (target, point) => {
-            visualDistance = Math.max(visualDistance, point.clone().sub(origin2).dot(spread));
-            smite(target, damageShare(damage, 3, i + 1), point);
-          });
-
-          launchAbilityVisual(title || 'spear', sub || substanceOf(title, element, ''), origin2, spread, visualDistance || shardLen);
-          const geo = new THREE.CylinderGeometry(0.1, 0.01, 2.4, 5, 1, true);
-          geo.translate(0, 1.2, 0);
-          const shard = new THREE.Mesh(geo, additiveMat({ color: shardPal.glow ?? info.accent, opacity: 0.95 }));
-          shard.position.copy(origin2).addScaledVector(spread, shardLen * 0.82);
-          shard.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), spread);
-          scene.add(shard);
-          abilities.push({ kind: 'line', group: shard, life: 0, maxLife: 0.3, element });
+        // Three parallel shards launch straight and share the original damage
+        // budget. Each follows the same lock and resolves contact in flight.
+        const shardRange = projectileRange('spear', range);
+        const lateral = new THREE.Vector3(0, 1, 0).cross(aim);
+        if (lateral.lengthSq() < 1e-8) lateral.set(1, 0, 0);
+        else lateral.normalize();
+        for (let i = 0; i < 3; i++) {
+          const shardOrigin = origin2.clone().addScaledVector(lateral, (i - 1) * .3);
+          cast({ element, elements, delivery, power: 1, damage: damageShare(damage, 3, i),
+            origin: shardOrigin, direction: aim, speed, title, spellId, analysis, ownerId,
+            homing, radiusScale, range: shardRange, abilityBolt: true });
         }
-        spawnFlash(origin2, info.color, 1.5);
         break;
       }
 
@@ -4369,7 +4226,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
 
   /** Step the shaped abilities, retiring each as its life runs out. */
   /*
-   * How fast a grand sky-form walks. Slower than a sprint, faster than a walk:
+   * How fast a grand sky-form walks, slightly faster than the normal walk:
    * a moving enemy can outpace it, a standing one cannot ignore it.
    */
   const TRACK_SPEED = 1.7;
@@ -4508,65 +4365,36 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
           }
         }
         if (a.life >= a.maxLife || !a.alive) { a.alive = false; dead = true; }
-      } else if (a.kind === 'named-projectile') {
-        const step = Math.min(dt, Math.max(0, a.maxLife - (a.life - dt)));
-        a.group.position.addScaledVector(a.direction, a.distance * step / a.maxLife);
-        a.visual.update(a.life);
-        if (a.life >= a.maxLife) dead = true;
       } else if (a.kind === 'slash') {
-        a.travelled += a.speed * dt;
-        a.group.position.addScaledVector(a.direction, a.speed * dt);
-        /*
-         * The blade keeps the yaw it was spawned with. It used to `lookAt` the
-         * step direction every frame, which let the plane pitch and roll to
-         * follow the aim — so a horizontal cut could end up standing on edge or
-         * raking into the floor as the player looked up.
-         */
-        // Breathing and fading are the visual's own job, so it keeps the whole
-        // of its animation in one place instead of being poked from the loop.
+        const from = a.group.position.clone();
+        const velocity = a.direction.clone().multiplyScalar(a.speed);
+        const step = Math.max(0, Math.min(dt, (a.range - a.travelled) / a.speed, .85 - (a.life - dt)));
+        if (!advanceGuided(a.homing, a.group.position, velocity, step)) a.homing = null;
+        a.direction.copy(velocity).normalize();
+        a.group.rotation.y = Math.atan2(a.direction.x, a.direction.z);
+        const obstacle = firstObstacle(from, a.group.position, .3);
+        if (obstacle) a.group.position.copy(obstacle.point);
+        a.travelled += from.distanceTo(a.group.position);
         a.visual.update(a.life);
 
-        /*
-         * Sweep hit test, widened to the crescent's own span.
-         *
-         * This used a hard-coded 2.4-unit perpendicular reach, so a slash only
-         * ever clipped what was almost exactly in front of its centre — the
-         * blade was drawn three metres wide and hit a two-metre lane. The reach
-         * now comes from the *same* number the geometry was built with
-         * (`halfWidth`), so what is drawn is what is hit.
-         *
-         * `along` is given a small positive window because the plane is thick
-         * enough to overlap a target across a frame at these speeds; a negative
-         * one would let a blade hit things it had already flown past.
-         */
-        const targets = combatTargets(a.ownerId);
-        for (const target of targets) {
+        // Sweep the entire blade width through the unobstructed segment.
+        for (const target of combatTargets(a.ownerId)) {
           const hitKey = target._arenaMage ? `player:${target.id}` : target;
           if (!target.alive || a.hit.has(hitKey)) continue;
-          const to = target.position.clone().setY(target.position.y + 1.2).sub(a.group.position);
-          const along = to.dot(a.direction);
-          const side = to.clone().addScaledVector(a.direction, -along);
-          // Horizontal reach is the blade's span; vertical is deliberately
-          // shallow, because a cut is a plane and not a sphere.
-          const lateral = Math.hypot(side.x, side.z);
-          const vertical = Math.abs(side.y);
-          if (Math.abs(along) < 1.7 && lateral < a.halfWidth + (target.radius || 0.9) && vertical < 2.0) {
-            a.hit.add(hitKey);
-            const dealt = combatHit(target, a.damage, {
-              element: a.element,
-              title: a.title,
-              spellId: a.spellId,
-              delivery: 'slash',
-              point: target.position.clone().setY(target.position.y + 1.2),
-            }, a.ownerId, a.direction);
-            if (dealt > 0) (target.receivedHits || (target.receivedHits = [])).push({
-              amount: Math.round(dealt), element: a.element,
-              point: target.position.clone().setY(target.position.y + 1.2),
-            });
-            spawnFlash(target.position.clone().setY(target.position.y + 1.2), a.element === 'air' ? 0xb8f6ff : 0xffffff, 1.1);
-          }
+          const contact = bladeContact(from, a.group.position, a.direction, a.halfWidth, target);
+          if (!contact || (obstacle && from.distanceToSquared(contact) >= from.distanceToSquared(obstacle.point))) continue;
+          a.hit.add(hitKey);
+          if (a.homing && (a.homing.target === target || (target.id && a.homing.target.id === target.id))) a.homing = null;
+          const point = target.position.clone().setY(target.position.y + 1.2);
+          const dealt = combatHit(target, a.damage, {
+            element: a.element, title: a.title, spellId: a.spellId, delivery: 'slash', point,
+          }, a.ownerId, a.direction);
+          if (dealt > 0) (target.receivedHits || (target.receivedHits = [])).push({
+            amount: Math.round(dealt), element: a.element, point,
+          });
+          spawnFlash(point, a.element === 'air' ? 0xb8f6ff : 0xffffff, 1.1);
         }
-        if (a.travelled > a.range || a.life > 0.85) dead = true;
+        if (obstacle || a.travelled >= a.range || a.life >= 0.85) dead = true;
       } else if (a.kind === 'zone') {
         // A grand sky-form's area walks toward the nearest enemy as it burns.
         if (a.tracks) trackNearest(a, dt);
@@ -4652,7 +4480,7 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
           scene.remove(a.group);
           // The beam owns three tube geometries and materials of its own; a
           // single `remove` would leak all of them per cast.
-          if (['named-projectile', 'line', 'construct-wall', 'summoned-minion'].includes(a.kind)) {
+          if (['line', 'slash', 'construct-wall', 'summoned-minion'].includes(a.kind)) {
             const geometries = new Set();
             const materials = new Set();
             a.group.traverse((part) => {
@@ -4693,8 +4521,12 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
    * @param {{elements: string[], position?: THREE.Vector3, tier?: string}} opts
    * @returns {object|null} the zone
    */
-  function raiseZone({ elements = [], position = null, rank = 1, pool = [] } = {}) {
+  function raiseZone({ elements = [], position = null, rank = 1, pool = [], powerScale = 1 } = {}) {
     const shape = zoneShape(elements);
+    const scale = Math.max(0, Math.min(1, powerScale));
+    shape.damageReduction *= scale;
+    shape.powerScale = 1 + (shape.powerScale - 1) * scale;
+    shape.passiveDps *= scale;
     if (!shape.elements.length) return null;
     const centre = (position ? position.clone() : (getPlayer?.()?.position?.clone() || new THREE.Vector3()))
       .setY(groundHeightAt(position ? position.x : 0, position ? position.z : 0));
