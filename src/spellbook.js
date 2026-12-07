@@ -581,7 +581,7 @@ function matcherFor(spell) {
     if (squashTerm !== term) {
       out.push({
         term: squashTerm,
-        words: term.split(/\s+/).filter(Boolean),
+        words: [squashTerm],
         re: new RegExp(`(^|[^a-z])${squashTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z]|$)`),
         squashed: true,
         spaced: term,
@@ -628,9 +628,8 @@ function wordList(text) {
 /*
  * How badly a typed word may miss a name word and still count.
  *
- * Reuses the chant analyser's own budget so a typo in a spell name is forgiven
- * exactly as generously as a typo in a chant keyword, rather than the spellbook
- * inventing a second, quieter standard.
+ * Long names can tolerate two small edits; short words remain conservative.
+ * This applies only to spell names, not to the chant keyword analyser.
  */
 /*
  * The shortest name word that may be matched fuzzily.
@@ -739,7 +738,7 @@ function isVowelSlip(typed, want) {
 }
 
 function wordMatches(typed, want) {
-  if (typed === want) return { ok: true, exact: true };
+  if (typed === want) return { ok: true, exact: true, distance: 0 };
   /*
    * A transposition is one mistake, not two.
    *
@@ -749,7 +748,7 @@ function wordMatches(typed, want) {
    * is what actually models typing, so it is counted as one.
    */
   const swapped = isTransposition(typed, want);
-  if (swapped) return { ok: true, exact: false };
+  if (swapped) return { ok: true, exact: false, distance: 1 };
 
   if (typed.length < FUZZY_MIN_LENGTH || want.length < FUZZY_MIN_LENGTH) {
     return { ok: false, exact: false };
@@ -773,10 +772,14 @@ function wordMatches(typed, want) {
    * Loosening the general edit budget instead would have forgiven "gate" for
    * "gaze", which is a real spell's worth of difference.
    */
-  if (isVowelSlip(typed, want)) return { ok: true, exact: false };
+  if (isVowelSlip(typed, want)) return { ok: true, exact: false, distance: editDistance(typed, want, 2) };
 
-  const budget = Math.min(typoBudget(want), 1);
-  if (editDistance(typed, want, budget) > budget) return { ok: false, exact: false };
+  // Two edits are safe only on longer, recognisable words. Do not treat a
+  // word with a long suffix/prefix as a misspelling of a contained name.
+  const budget = want.length >= 7 && typed.length >= 5 ? typoBudget(want) : 1;
+  const distance = editDistance(typed, want, budget);
+  if (distance > budget) return { ok: false, exact: false };
+  if (distance > 1 && (typed.includes(want) || want.includes(typed))) return { ok: false, exact: false };
 
   /*
    * The two spellings have to *start* the same way.
@@ -793,7 +796,7 @@ function wordMatches(typed, want) {
   const shared = Math.min(2, Math.floor(want.length / 3));
   if (want.slice(0, shared) !== typed.slice(0, shared)) return { ok: false, exact: false };
 
-  return { ok: true, exact: false };
+  return { ok: true, exact: false, distance };
 }
 
 /**
@@ -825,7 +828,7 @@ function isTransposition(a, b) {
  *      This is the case that made a real spell uncastable: the player typed the
  *      compound spelling of a two-word name and the matcher only ever compared
  *      spaced words.
- *   3. **Fuzzily**, one typo per word, on the squashed form.
+ *   3. **Fuzzily**, up to two edits in longer words, including joined names.
  */
 function termScore(flat, squashed, term, detail = null) {
   const typedWords = wordList(flat);
@@ -890,16 +893,22 @@ function termScore(flat, squashed, term, detail = null) {
   const want = term.words;
   let score = 0;
   let forgiven = 0;
+  let editCost = 0;
   const corrections = [];
   let cursor = 0;
   for (const need of want) {
     let found = -1;
-    let exact = false;
+    let match = null;
     for (let i = cursor; i < typed.length; i++) {
+      // A joined name must still occupy a whole typed word, not a suffix or
+      // prefix in an unrelated word ("manazoned" is not "mana zone").
+      if (term.squashed && typed[i] !== need && typed[i].includes(need)) continue;
       const m = wordMatches(typed[i], need);
-      if (m.ok) { found = i; exact = m.exact; break; }
+      if (m.ok) { found = i; match = m; break; }
     }
     if (found < 0) return 0;
+    const exact = match.exact;
+    editCost += match.distance;
     /*
      * A forgiving match is worth less than a clean one, so "sanctuary" beats
      * "sancturay" when both could reach the same spell — and the *number* of
@@ -912,14 +921,11 @@ function termScore(flat, squashed, term, detail = null) {
   }
 
   /*
-   * A one-word name cannot claim a chant of several words on fuzzy credit alone.
-   *
-   * "dawn fire" is two words and "Mire" is one, and Mire was reaching it through
-   * the forgiving path — a single short word against four characters, winning
-   * because every longer candidate had already failed. A name has to explain a
-   * majority of what was said before a typo can carry it.
+   * Short one-word names cannot claim long chants on fuzzy credit alone.
+   * "Mire" must not win on a small fragment of a chant. Longer, distinctive
+   * names can still be recognised in a full chant, subject to the edit guards.
    */
-  if (want.length === 1 && typed.length > 2) return 0;
+  if (want.length === 1 && want[0].length < 7 && typed.length > 2) return 0;
   /*
    * A whole name guessed from typos is discounted hard.
    *
@@ -961,7 +967,7 @@ function termScore(flat, squashed, term, detail = null) {
     detail.misspelled = forgiven > 0;
     detail.corrections = corrections;
   }
-  return 300 + score * 10 + termSquashed.length * 2 - guessPenalty + Math.round(coverage * 40);
+  return 300 + score * 10 + termSquashed.length * 2 - guessPenalty - editCost * 6 + Math.round(coverage * 40);
 }
 
 /**

@@ -18,28 +18,52 @@ for (const [word, id, typo] of [
   assert.equal(found?.spell.id, id, word);
   assert.equal(found.misspelled, typo, word);
 }
+// Multiple slips in long words and misspelled joined names use the same
+// matcher as casting. Nearby exact aliases remain full strength.
+for (const [typed, id] of [
+  ['fierbal', 'fireball'], ['fierbll', 'fireball'],
+  ['watrbll', 'waterball'], ['windcutr', 'windcutter'],
+]) {
+  const found = basicMatchForChant(typed);
+  assert.equal(found?.spell.id, id, typed);
+  assert.equal(found.misspelled, true, typed);
+}
+assert.equal(basicMatchForChant('watre ball of water')?.spell.id, 'waterball');
+for (const text of ['fireballing', 'fireballss', 'amanazone', 'the manazoned era']) {
+  const catalogue = [{ id: 'guard-fireball', name: 'Fireball' }, { id: 'guard-zone', name: 'Mana Zone' }];
+  assert.equal(namedSpellIn(text, catalogue), null, text);
+}
+const neighbours = [{ id: 'near-1', name: 'Fireball' }, { id: 'near-2', name: 'Firebolt' }];
+assert.equal(namedSpellIn('firebolt', neighbours)?.spell.id, 'near-2');
+assert.equal(namedSpellIn('firebal', neighbours)?.spell.id, 'near-1');
 const gate = { id: 'test-gate', name: "Heaven's Gate", tier: 'ultimate', element: 'light' };
 for (const text of ["heaven's gate", 'heavens gate', 'heavensgate']) {
   assert.equal(namedSpellIn(text, [gate])?.misspelled, false, text);
 }
-for (const text of ['heavans gate', 'heavens gaet']) {
+for (const text of ['heavans gate', 'heavens gaet', 'hevnsgate', 'heavns gaet']) {
   assert.equal(namedSpellIn(text, [gate])?.misspelled, true, text);
 }
 const judgment = { id: 'test-judgement', name: 'Judgement' };
 assert.equal(namedSpellIn('judgment', [judgment])?.misspelled, false, 'regional spelling is not an error');
+const zoneName = { id: 'test-spaced-zone', name: 'Mana Zone' };
+assert.equal(namedSpellIn('manazne', [zoneName])?.misspelled, true);
+assert.equal(namedSpellIn('manazone', [zoneName])?.misspelled, false);
 const keywordName = { id: 'test-burning-shield', name: 'Burning Shield', element: 'fire', damage: 100, tier: 'basic', delivery: 'self' };
-const keywordTypo = namedSpellIn('cast burnning shield now', [keywordName]);
+const keywordTypo = namedSpellIn('cast burnnigg shiled now', [keywordName]);
 assert.equal(keywordTypo.powerText, 'cast burning shield now');
 const keywordCorrect = abilityAnalysis(keywordName, 'cast burning shield now');
 const keywordWeak = abilityAnalysis(keywordName, keywordTypo.powerText, { misspelled: keywordTypo.misspelled });
 close(keywordWeak.strength, keywordCorrect.strength * .9, 'name keywords should not be lost in addition to the 10%');
 keywordWeak.powerText = keywordTypo.powerText;
-const keywordCard = createSlots().store(keywordWeak, 'cast burnning shield now').card;
-assert.equal(keywordCard.text, 'cast burnning shield now');
+const keywordCard = createSlots().store(keywordWeak, 'cast burnnigg shiled now').card;
+assert.equal(keywordCard.text, 'cast burnnigg shiled now');
 assert.equal(abilityAnalysis(keywordName, keywordCard.powerText, { misspelled: keywordCard.misspelled }).damage, keywordWeak.damage);
 const names = [{ id: 'test-fireball', name: 'Fireball', aliases: ['fire bolt'] }, gate];
 assert.equal(chantNameOutcome('firebal', names).state, 'exact', 'Shift accepts a recognised typo');
 assert.equal(chantNameOutcome('firebal', names).misspelled, true);
+assert.equal(chantNameOutcome('fierbll', names).recognized.spell.id, 'test-fireball');
+assert.equal(chantNameOutcome('fierbll', names).misspelled, true);
+assert.equal(chantNameOutcome('hevnsgate', names).recognized.spell.id, gate.id);
 assert.equal(chantNameOutcome('fire bolt', names).misspelled, false);
 assert.equal(chantNameOutcome('heavens gaet', names).recognized.spell.id, gate.id);
 assert.notEqual(chantNameOutcome('fireballing', names).state, 'exact');
@@ -107,6 +131,19 @@ for (const [correct, typo] of [['fireball', 'firebal'], ['heal', 'heel']]) {
     close(stepRegen(regen, spell.healDuration), weak.healTotal);
   }
 }
+// Store the corrected power text exactly as submitChant does; reconstruction
+// must not add a second penalty or lose the name's chant keywords.
+const expandedBasic = basicMatchForChant('cast fierbll now');
+const expandedFull = namedStrength('cast fireball now');
+const expandedWeak = basicAnalysis(expandedBasic.spell, {
+  strength: namedStrength(expandedBasic.powerText, { misspelled: expandedBasic.misspelled }),
+});
+expandedWeak.powerText = expandedBasic.powerText;
+const expandedCard = createSlots().store(expandedWeak, 'cast fierbll now').card;
+close(expandedWeak.strength, expandedFull.multiplier * .9);
+assert.equal(expandedCard.powerText, 'cast fireball now');
+close(namedStrength(expandedCard.powerText, { misspelled: expandedCard.misspelled }).multiplier, expandedWeak.strength);
+
 const zoneStrength = namedStrength('firebal', { misspelled: true, bareIsFull: true });
 const storedZoneCard = createSlots().store(basicAnalysis(basicMatchForChant('firebal').spell, { strength: zoneStrength }), 'firebal').card;
 assert.equal(storedZoneCard.bareTaxWaived, true);
@@ -130,8 +167,12 @@ close(buffs.powerScale(), 1 + BUFFS.focus.power * .9);
 buffs.apply('focus');
 close(buffs.powerScale(), 1 + BUFFS.focus.power, 'correct recast replaces weakened definition');
 const node = { id: 'test-channel', name: 'Dawnfire', type: 'passive', passive: { damage: 1.2 } };
-const passive = passiveNamedIn('dawnfir', { index: { nodes: new Map([[node.id, node]]) }, isUnlocked: () => true });
+const passive = passiveNamedIn('dawnfrr', { index: { nodes: new Map([[node.id, node]]) }, isUnlocked: () => true });
 assert.equal(passive?.misspelled, true);
+const buffName = { id: 'test-tailwind-buff', name: BUFFS.tailwind.name, tier: 'buff' };
+assert.equal(namedSpellIn('tailwndd', [buffName])?.misspelled, true);
+assert.equal(namedSpellIn('tailwind', [buffName])?.misspelled, false);
+close(weakenBuff(BUFFS.tailwind, true).speed, BUFFS.tailwind.speed * .9);
 const channel = channelBuffFor(node);
 close(weakenBuff(channel, true).channel.damage - 1, (channel.channel.damage - 1) * .9);
 
@@ -156,7 +197,7 @@ const { createHud } = await import('../src/hud.js');
 const hud = createHud();
 hud.setNameSources(names);
 hud.setTyping(true);
-hud.el.chantInput.value = 'firebal';
+hud.el.chantInput.value = 'fierbll';
 hud.el.chantInput.dispatch('input');
 assert.equal(hud.chantOutcome().state, 'exact');
 assert.match(hud.el.chantStatus.textContent, /misspelled.*10%/);

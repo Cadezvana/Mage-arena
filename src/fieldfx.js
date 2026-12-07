@@ -16,6 +16,7 @@
  */
 
 import * as THREE from 'three';
+import { createCircleScan, CIRCLE_SCAN_DURATION } from './circle-scan.js';
 
 /** Additive, transparent, unlit — the house style for spell light. */
 function glowMat(color, opacity = 0.55) {
@@ -1866,6 +1867,9 @@ function flatCircle(radius, color, { spin = 0.5 } = {}) {
   });
   const ring = new THREE.Mesh(new THREE.PlaneGeometry(radius * 2, radius * 2), ringMat);
   ring.rotation.x = -Math.PI / 2;
+  const scan = createCircleScan([ringMat], radius * 0.94);
+  scan.group.position.z = 0.003;
+  ring.add(scan.group);
   group.add(ring);
 
   // A soft fill so the circle reads as a *pool* of light and not only a line.
@@ -1883,7 +1887,7 @@ function flatCircle(radius, color, { spin = 0.5 } = {}) {
   fill.position.y = -0.001;
   group.add(fill);
 
-  group.userData = { ringMat, fillMat, spin, ring };
+  group.userData = { ringMat, fillMat, spin, ring, scan };
   return group;
 }
 
@@ -2007,13 +2011,15 @@ export function buildRitualTether(scene, {
       const wobble = Math.sin(t * 1.6 + i * 1.9) * reach * 0.06;
       const r = spread + wobble;
       c.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
-      const { ringMat, fillMat, spin, ring } = c.userData;
+      const { ringMat, fillMat, spin, ring, scan } = c.userData;
+      const scanProgress = Math.max(0, Math.min(1, (t - i * 0.035) / CIRCLE_SCAN_DURATION));
       // Each circle has its own pulse, so they never breathe in unison.
       const pulse = 0.75 + Math.sin(t * 3.1 + i * 1.3) * 0.25;
       const lit = appear * (0.4 + p * 0.6) * pulse * fadeOut;
       ringMat.opacity = Math.min(1, lit * 0.85);
-      fillMat.opacity = Math.min(1, lit * 0.22);
-      ring.rotation.z += dt * spin;
+      fillMat.opacity = Math.min(1, lit * 0.22 * scanProgress);
+      scan.set(scanProgress, lit, ringMat.color);
+      if (scanProgress >= 1) ring.rotation.z += dt * spin;
       // The whole circle is scaled by how lit it is, so the earliest moment of
       // the cast is a small dot of light rather than a full diagram at 3%.
       c.scale.setScalar(0.6 + showScale(p) * 0.4);
@@ -2051,8 +2057,10 @@ export function buildRitualTether(scene, {
   function tickRelease(dt) {
     if (!dying) return;
     flash = Math.max(0, flash - dt * 3.4);
-    circles.forEach((c) => {
-      const { ringMat, fillMat } = c.userData;
+    t += dt;
+    circles.forEach((c, i) => {
+      const { ringMat, fillMat, scan } = c.userData;
+      scan.set(Math.max(0, Math.min(1, (t - i * 0.035) / CIRCLE_SCAN_DURATION)), flash, ringMat.color);
       ringMat.opacity = Math.min(1, flash * 0.9);
       fillMat.opacity = Math.min(1, flash * 0.4);
       // A short, contained flare — it expands by half again, no further. The
@@ -2070,6 +2078,7 @@ export function buildRitualTether(scene, {
     circles.forEach((c) => {
       c.userData.ringMat.dispose();
       c.userData.fillMat.dispose();
+      c.userData.scan.dispose();
       c.userData.ring.geometry.dispose();
       c.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
     });
@@ -2150,7 +2159,8 @@ export function buildRitualEcho(scene, {
     const p = Math.min(1, t / life);
     circles.forEach(({ c, delay, seed }, i) => {
       const local = Math.max(0, Math.min(1, (t - delay) / Math.max(0.001, life - delay)));
-      const { ringMat, fillMat, ring, spin } = c.userData;
+      const { ringMat, fillMat, ring, spin, scan } = c.userData;
+      const scanProgress = Math.max(0, Math.min(1, (t - delay) / 0.32));
       /*
        * An echo is the *reverse* of the tether: it starts small and bright at
        * the centre and opens outward, so the eye follows it away from the impact
@@ -2162,8 +2172,9 @@ export function buildRitualEcho(scene, {
       const fade = local < 0.15 ? local / 0.15 : 1 - (local - 0.15) / 0.85;
       const bright = Math.max(0, fade) * (0.9 + Math.sin(local * 9 + seed) * 0.1);
       ringMat.opacity = Math.min(1, bright * 0.62);
-      fillMat.opacity = Math.min(1, bright * 0.16);
-      ring.rotation.z += dt * spin * (1 - local * 0.4);
+      fillMat.opacity = Math.min(1, bright * 0.16 * scanProgress);
+      scan.set(scanProgress, bright, ringMat.color);
+      if (scanProgress >= 1) ring.rotation.z += dt * spin * (1 - local * 0.4);
       // A brief up-drift so it is not glued flat to the grass.
       c.position.y = (centers[i]?.y || 0) + 0.03 + local * 0.12;
     });
@@ -2175,6 +2186,7 @@ export function buildRitualEcho(scene, {
     circles.forEach(({ c }) => {
       c.userData.ringMat.dispose();
       c.userData.fillMat.dispose();
+      c.userData.scan.dispose();
       c.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
     });
   }

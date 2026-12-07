@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { ELEMENT_INFO } from './magic.js';
 import { CONSECUTIVE_GLOW } from './consecutive.js';
+import { createCircleScan, CIRCLE_SCAN_DURATION } from './circle-scan.js';
 
 /**
  * How far to each side of the hero circle the consecutive sigils stand, in rig
@@ -703,7 +704,29 @@ export function createMagicCircle(camera) {
     };
   }
 
+  // One radial reveal for the hero's layered inscription and its tier discs.
+  const heroScan = createCircleScan([outerMat, midMat, innerMat,
+    ...tierRings.map((ring) => ring.mat), ...satellites.map((sat) => sat.mat)], 0.56);
+  heroScan.group.position.z = 0.045;
+  group.add(heroScan.group);
+  let heroScanTime = 0;
+  function beginHeroScan() {
+    heroScanTime = 0;
+    outerDisc.rotation.z = midDisc.rotation.z = innerDisc.rotation.z = 0;
+    tierRings.forEach(({ disc }) => { disc.rotation.z = 0; });
+  }
+
   const sideCircles = [makeSideCircle(-1), makeSideCircle(1)];
+  for (const sc of sideCircles) {
+    sc.scan = createCircleScan([sc.sigOuterMat, sc.sigMidMat, sc.sigInnerMat], 0.56);
+    sc.scan.group.position.z = 0.045;
+    sc.g.add(sc.scan.group);
+  }
+  let sideScanTime = 0;
+  function beginSideScan() {
+    sideScanTime = 0;
+    for (const sc of sideCircles) sc.sigOuter.rotation.z = sc.sigMid.rotation.z = sc.sigInner.rotation.z = 0;
+  }
   /** Are the sigils open (fading in / streaming)? */
   let volleyOpen = false;
   /** Eased 0..1 presence, so they snap in and fold away smoothly. */
@@ -754,6 +777,25 @@ export function createMagicCircle(camera) {
   let circleAccent = accent.clone();
 
   const analysisState = { active: false, element: 'arcane', power: 1 };
+
+  // Re-inscribe the existing circles only when their displayed palette really
+  // changes. Analysis can be updated on every keystroke while the hue stays put.
+  function paletteChanged(previousColor, previousAccent) {
+    if (circleColor.getHex() === previousColor && circleAccent.getHex() === previousAccent) return false;
+    beginHeroScan();
+    beginSideScan();
+    return true;
+  }
+
+  function paintCirclePalette() {
+    glowMat.color.copy(circleColor);
+    outerMat.color.copy(circleColor);
+    midMat.color.copy(circleAccent);
+    innerMat.color.copy(circleColor);
+    shardMat.color.copy(circleAccent);
+    pMat.color.copy(circleAccent);
+    for (const m of glyphMats) m.color.copy(circleAccent);
+  }
 
   function setAnalysis(analysis) {
     /*
@@ -835,27 +877,26 @@ export function createMagicCircle(camera) {
      * lifts the moment a chant owns the circle again.
      */
     const volleyLives = volleyOpen || volleyHoldT > 0 || volleyFade > 0.001;
+    const previousColor = circleColor.getHex();
+    const previousAccent = circleAccent.getHex();
     if (!(!analysis.wordCount && volleyLives)) {
       // Only the arcane resting state takes the cosmetic colour.
       circleColor.set(el === 'arcane' ? arcaneBase : palette.base);
       circleAccent.set(palette.accent);
     }
+    const changed = paletteChanged(previousColor, previousAccent);
+    if (!changed && analysis.wordCount && !analysisState.active && visibleAmount < 0.25) beginHeroScan();
     analysisState.active = !!analysis.wordCount;
     analysisState.element = analysis.element;
     analysisState.power = analysis.power;
     targetCharge = analysis.charge;
     targetVisible = analysis.wordCount ? 1 : 0;
-    glowMat.color.copy(circleColor);
-    outerMat.color.copy(circleColor);
-    midMat.color.copy(circleAccent);
-    innerMat.color.copy(circleColor);
-    shardMat.color.copy(circleAccent);
-    pMat.color.copy(circleAccent);
-    for (const m of glyphMats) m.color.copy(circleAccent);
+    paintCirclePalette();
   }
 
   /** Called when a spell is released — the circle flares and sweeps forward. */
   function burst(power = 1) {
+    if (!analysisState.active && visibleAmount < 0.25) beginHeroScan();
     burstT = 0;
     flash = Math.min(1, 0.45 + power * 0.08);
     spin += 2.2 + power * 0.45;
@@ -907,6 +948,9 @@ export function createMagicCircle(camera) {
     flash = Math.max(0, flash - dt * 2.6);
 
     const appear = Math.max(visibleAmount, flash);
+    if (appear > 0.001 || targetVisible > 0) heroScanTime = Math.min(CIRCLE_SCAN_DURATION, heroScanTime + dt);
+    const formation = heroScanTime / CIRCLE_SCAN_DURATION;
+    heroScan.set(formation, appear, circleColor);
 
     // Sizing: charge expands the glyph and pulls it closer to the eye.
     /*
@@ -944,9 +988,9 @@ export function createMagicCircle(camera) {
     const breathe = 0.82 + Math.sin(t * 2.2) * 0.07 + charge * 0.45;
 
     // Rotations
-    outerDisc.rotation.z += dt * (0.28 + charge * 1.5) + spin * dt;
-    midDisc.rotation.z -= dt * (0.55 + charge * 2.2) + spin * dt * 1.4;
-    innerDisc.rotation.z += dt * (0.9 + charge * 3.0);
+    outerDisc.rotation.z += formation >= 1 ? dt * (0.28 + charge * 1.5) + spin * dt : 0;
+    midDisc.rotation.z -= formation >= 1 ? dt * (0.55 + charge * 2.2) + spin * dt * 1.4 : 0;
+    innerDisc.rotation.z += formation >= 1 ? dt * (0.9 + charge * 3.0) : 0;
     spin *= Math.max(0, 1 - dt * 2.4);
 
     // Opacities
@@ -964,16 +1008,16 @@ export function createMagicCircle(camera) {
       const lit = Math.max(0, Math.min(1, (tierLevel * 3) - i));
       ring.mat.opacity = ring.base * lit * baseOpacity;
       ring.disc.visible = lit > 0.01;
-      ring.disc.rotation.z += dt * ring.dir * (0.22 + i * 0.16 + charge * 0.6) + spin * dt * 0.5;
+      ring.disc.rotation.z += formation >= 1 ? dt * ring.dir * (0.22 + i * 0.16 + charge * 0.6) + spin * dt * 0.5 : 0;
       ring.disc.scale.setScalar(0.94 + lit * 0.06);
     });
 
-    glowMat.opacity = baseOpacity * (0.4 + charge * 0.3 + flash * 0.35) * breathe;
+    glowMat.opacity = baseOpacity * formation * (0.4 + charge * 0.3 + flash * 0.35) * breathe;
     outerMat.opacity = baseOpacity * (0.92 + charge * 0.08);
     midMat.opacity = baseOpacity * (0.8 + charge * 0.2);
     innerMat.opacity = baseOpacity * (0.85 + charge * 0.15);
-    shardMat.opacity = baseOpacity * 0.9;
-    pMat.opacity = baseOpacity * (0.7 + charge * 0.5);
+    shardMat.opacity = baseOpacity * formation * 0.9;
+    pMat.opacity = baseOpacity * formation * (0.7 + charge * 0.5);
     glyphMats.forEach((m, i) => {
       m.opacity = baseOpacity * (0.5 + charge * 0.4) * (0.7 + Math.sin(t * 3 + i * 1.7) * 0.3);
     });
@@ -1080,6 +1124,7 @@ export function createMagicCircle(camera) {
      */
     if (volleyOpen || volleyFade > 0.001) {
       volleyTime += dt;
+      sideScanTime = Math.min(CIRCLE_SCAN_DURATION, sideScanTime + dt);
       if (volleyOpen && volleyWindowLeft > 0) {
         volleyWindowLeft -= dt;
         if (volleyWindowLeft <= 0) volleyOpen = false;
@@ -1089,6 +1134,7 @@ export function createMagicCircle(camera) {
         volleyFade = 0;
         for (const sc of sideCircles) {
           sc.g.visible = false;
+          sc.scan.set(0, 0, circleColor);
           sc.sigCoreMat.opacity = 0;
           sc.sigOuterMat.opacity = 0;
           sc.sigMidMat.opacity = 0;
@@ -1099,6 +1145,7 @@ export function createMagicCircle(camera) {
       } else {
         for (const sc of sideCircles) {
           sc.g.visible = true;
+          sc.scan.set(sideScanTime / CIRCLE_SCAN_DURATION, volleyFade, circleColor);
           // The main circle's base colour, and nothing else: one hue, live.
           sc.sigCoreMat.color.copy(circleColor);
           sc.sigOuterMat.color.copy(circleColor);
@@ -1112,11 +1159,11 @@ export function createMagicCircle(camera) {
           sc.g.scale.setScalar(SIGIL_SCALE * (1 + Math.sin(volleyTime * 2.1 + sc.side) * 0.04 + sc.kick * 0.17));
 
           // The discs turn the way the hero's do — and faster, at this size.
-          sc.sigOuter.rotation.z += dt * 0.5 * dirn;
-          sc.sigMid.rotation.z -= dt * 0.9 * dirn;
-          sc.sigInner.rotation.z += dt * 1.4 * dirn;
+          sc.sigOuter.rotation.z += sideScanTime >= CIRCLE_SCAN_DURATION ? dt * 0.5 * dirn : 0;
+          sc.sigMid.rotation.z -= sideScanTime >= CIRCLE_SCAN_DURATION ? dt * 0.9 * dirn : 0;
+          sc.sigInner.rotation.z += sideScanTime >= CIRCLE_SCAN_DURATION ? dt * 1.4 * dirn : 0;
 
-          sc.sigCoreMat.opacity = (0.34 + 0.2 * pulse + sc.kick * 0.6) * volleyFade;
+          sc.sigCoreMat.opacity = (0.34 + 0.2 * pulse + sc.kick * 0.6) * volleyFade * (sideScanTime / CIRCLE_SCAN_DURATION);
           sc.sigCore.scale.setScalar(0.9 + Math.sin(volleyTime * 2.4 + sc.side) * 0.06 + sc.kick * 0.5);
           sc.sigOuterMat.opacity = (0.85 * pulse + sc.kick * 0.15) * volleyFade;
           sc.sigMidMat.opacity = (0.7 * pulse + sc.kick * 0.3) * volleyFade;
@@ -1203,6 +1250,7 @@ export function createMagicCircle(camera) {
    * out of the mage's hand.
    */
   function openVolley() {
+    if (!volleyOpen && volleyFade < 0.25) beginSideScan();
     volleyOpen = true;
     volleyWindowLeft = -1;
     for (const sc of sideCircles) sc.kick = 0;
@@ -1272,7 +1320,11 @@ export function createMagicCircle(camera) {
       if (typeof hex !== 'number') return;
       arcaneBase = hex;
       if (analysisState.element === 'arcane' || !analysisState.active) {
+        const previousColor = circleColor.getHex();
+        const previousAccent = circleAccent.getHex();
         circleColor.setHex(arcaneBase);
+        paletteChanged(previousColor, previousAccent);
+        paintCirclePalette();
       }
     },
     state: analysisState,
@@ -1298,6 +1350,9 @@ export function createMagicCircle(camera) {
     });
     targetVisible = 0;
     visibleAmount = 0;
+    heroScanTime = 0;
+    heroScan.set(0, 0, circleColor);
+    sideScanTime = 0;
     satelliteTarget = 0;
     satelliteLevel = 0;
     for (const sat of satellites) {
