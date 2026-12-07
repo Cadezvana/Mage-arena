@@ -19,6 +19,7 @@ import { buildCharacter, REMOTE_BODY_SCALE } from '../character.js';
 import { groundHeight } from '../world.js';
 import { EYE_HEIGHT } from '../player.js';
 import { ELEMENT_INFO } from '../magic.js';
+import { createCircleScan, CIRCLE_SCAN_DURATION } from '../circle-scan.js';
 import {
   MSG, PROTOCOL_VERSION, STATE_HZ, STARTING_HP, sanitizeName,
 } from './protocol.js';
@@ -133,6 +134,12 @@ function createRemoteModel(tint) {
       new THREE.MeshBasicMaterial({ color: 0xd8c8ff, transparent: true, opacity: 0.75,
         side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }));
     glyph.add(rune);
+    const scan = createCircleScan(glyph.children.map((part) => part.material), 0.48);
+    scan.group.position.z = 0.005;
+    glyph.add(scan.group);
+    glyph.userData.scan = scan;
+    glyph.userData.scanTime = 0;
+    glyph.userData.scanningActive = false;
     if (side) glyph.scale.setScalar(0.65);
     sigils.add(glyph);
     return glyph;
@@ -653,14 +660,29 @@ export function createMultiplayer({
       r.model.char?.updateAura?.(elapsed);
       r.model.sigils.rotation.x = -(sample.pitch || 0);
       r.model.sigils.visible = !dead && !!sample.castElement;
-      if (r.model.sigils.visible) {
-        const color = (ELEMENT_INFO[sample.castElement] || ELEMENT_INFO.arcane).color;
-        r.model.glyphs.forEach((glyph, index) => {
-          glyph.visible = index === 0 ? sample.castMain === true : sample.castVolley === true;
-          glyph.rotation.z = elapsed * (index === 1 ? -1.4 : 1.4);
-          glyph.children.forEach((part) => part.material.color.set(color));
-        });
-      }
+      const color = (ELEMENT_INFO[sample.castElement] || ELEMENT_INFO.arcane).color;
+      r.model.glyphs.forEach((glyph, index) => {
+        const active = r.model.sigils.visible && (index === 0 ? sample.castMain === true : sample.castVolley === true);
+        glyph.visible = active;
+        if (!active) {
+          glyph.userData.scanningActive = false;
+          glyph.userData.scanTime = 0;
+          glyph.userData.scanColor = null;
+          glyph.userData.scan.set(0, 0, color);
+          return;
+        }
+        if (!glyph.userData.scanningActive || glyph.userData.scanColor !== color) {
+          glyph.rotation.z = 0;
+          glyph.userData.scanTime = 0;
+        }
+        glyph.userData.scanningActive = true;
+        glyph.userData.scanColor = color;
+        glyph.userData.scanTime = Math.min(CIRCLE_SCAN_DURATION, glyph.userData.scanTime + dt);
+        const progress = glyph.userData.scanTime / CIRCLE_SCAN_DURATION;
+        glyph.userData.scan.set(progress, 1, color);
+        if (progress >= 1) glyph.rotation.z += dt * (index === 1 ? -1.4 : 1.4);
+        glyph.children.forEach((part) => { if (part.material) part.material.color.set(color); });
+      });
       r.model.ring.visible = !dead;
       r.model.ring.material.opacity = 0.4 + Math.sin(elapsed * 2.4) * 0.12;
     }

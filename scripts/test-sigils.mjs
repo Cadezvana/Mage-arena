@@ -39,6 +39,7 @@ const ctxStub = () =>
           return () => ({ addColorStop() {} });
         }
         if (prop === 'measureText') return () => ({ width: 10 });
+        if (prop === 'createImageData') return (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) });
         if (typeof prop === 'symbol') return undefined;
         return () => {};
       },
@@ -57,6 +58,8 @@ globalThis.document = {
 
 const THREE = await import('three');
 const { createMagicCircle, CONSECUTIVE_SIGIL_X } = await import('../src/circle.js');
+const { createCircleScan, CIRCLE_SCAN_DURATION } = await import('../src/circle-scan.js');
+const { buildRitualTether, buildRitualEcho } = await import('../src/fieldfx.js');
 
 const results = [];
 let failed = 0;
@@ -94,6 +97,120 @@ function opacities(group) {
   });
   return out;
 }
+
+test('radar reveal is a shared material mask and a moving, temporary ray', () => {
+  const a = new THREE.MeshBasicMaterial();
+  const b = new THREE.MeshBasicMaterial();
+  const scan = createCircleScan([a, b], 1);
+  const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.basic.vertexShader, fragmentShader: THREE.ShaderLib.basic.fragmentShader };
+  a.onBeforeCompile(shader);
+  assert.ok(shader.vertexShader.includes('circleScanUv = uv;'));
+  assert.ok(shader.fragmentShader.includes('diffuseColor.a *= revealed;'));
+  assert.equal(shader.uniforms.circleScanProgress, b.userData.circleScanProgress);
+  scan.set(.25, 1, 0xff3300);
+  assert.equal(shader.uniforms.circleScanProgress.value, .25);
+  assert.ok(scan.group.visible);
+  assert.ok(Math.abs(scan.group.rotation.z + Math.PI / 2) < 1e-8);
+  assert.equal(scan.group.children[1].material.color.getHex(), 0xff3300);
+  scan.set(1);
+  assert.equal(shader.uniforms.circleScanProgress.value, 1);
+  assert.equal(scan.group.visible, false, 'the ray disappears once the glyph is formed');
+  scan.set(0);
+  assert.equal(scan.group.visible, false, 'nothing flashes before formation');
+  scan.dispose(); a.dispose(); b.dispose();
+});
+
+test('hero and consecutive circles form over time and restart after closing', () => {
+  const { api, sides } = rig();
+  const outer = api.group.children.find((part) => part.material?.userData.circleScanProgress);
+  const progress = outer.material.userData.circleScanProgress;
+  assert.equal(progress.value, 0);
+  api.setAnalysis({ element: 'fire', wordCount: 2, charge: .5, power: 1, tier: 'basic' });
+  api.openVolley();
+  api.update(.1, .1);
+  assert.ok(progress.value > 0 && progress.value < 1);
+  for (const side of sides) {
+    const part = side.children.find((child) => child.material?.userData.circleScanProgress);
+    assert.ok(part.material.userData.circleScanProgress.value > 0 && part.material.userData.circleScanProgress.value < 1);
+  }
+  api.update(CIRCLE_SCAN_DURATION, .6);
+  assert.equal(progress.value, 1);
+  api.closeVolley(); api.reset(); step(api, 90);
+  api.setAnalysis({ element: 'water', wordCount: 1, charge: .2, power: 1 });
+  api.openVolley(); api.update(.05, 2);
+  assert.ok(progress.value > 0 && progress.value < .2, 'a later spell draws again');
+  assert.ok(sides[0].children.find((c) => c.material?.userData.circleScanProgress).material.userData.circleScanProgress.value < .2);
+});
+
+test('each actual palette change restarts hero and side scans without delaying casts', () => {
+  const { api, sides } = rig();
+  const hero = api.group.children.find((part) => part.material?.userData.circleScanProgress).material.userData.circleScanProgress;
+  const side = () => sides[0].children.find((part) => part.material?.userData.circleScanProgress).material.userData.circleScanProgress;
+  const chant = (element, wordCount = 3) => ({ element, wordCount, charge: .5, power: 1, tier: 'master' });
+  api.setAnalysis(chant('fire'));
+  api.openVolley();
+  step(api, 40);
+  assert.equal(hero.value, 1); assert.equal(side().value, 1);
+  api.setAnalysis(chant('water'));
+  api.update(.05, 1);
+  assert.ok(hero.value > 0 && hero.value < .2, 'hero redraws when fire turns to water');
+  assert.ok(side().value > 0 && side().value < .2, 'side sigils redraw too');
+  assert.equal(sides[0].visible, true, 'volley remains open');
+  const first = hero.value;
+  api.setAnalysis(chant('water', 4));
+  api.update(.05, 1.05);
+  assert.ok(hero.value > first, 'same colour analysis advances rather than restarting');
+  api.setAnalysis(chant('fire'));
+  api.update(.05, 1.1);
+  assert.ok(hero.value > 0 && hero.value < .2, 'another change restarts even during the previous scan');
+  step(api, 40);
+  api.volleyWindow(2);
+  api.setAnalysis({ element: 'arcane', wordCount: 0, charge: 0, power: 1 });
+  api.update(.05, 2);
+  assert.equal(hero.value, 1, 'rest analysis that retains the volley palette does not trigger a scan');
+  assert.equal(side().value, 1);
+});
+
+test('changing the visible arcane cosmetic redraws once, but identical colours do not', () => {
+  const { api } = rig();
+  const outer = api.group.children.find((part) => part.material?.userData.circleScanProgress);
+  const progress = outer.material.userData.circleScanProgress;
+  api.setAnalysis({ element: 'arcane', wordCount: 1, charge: .3, power: 1 });
+  step(api, 40);
+  api.setRestingAccent(0x10aa77);
+  api.update(.05, 1);
+  assert.ok(progress.value > 0 && progress.value < .2);
+  assert.equal(outer.material.color.getHex(), 0x10aa77);
+  const first = progress.value;
+  api.setRestingAccent(0x10aa77);
+  api.update(.05, 1.05);
+  assert.ok(progress.value > first);
+});
+
+test('ritual tether and release echoes scan, stagger, and dispose', () => {
+  const scene = new THREE.Scene();
+  const tether = buildRitualTether(scene, { tier: 'master' });
+  const first = tether.group.children[0].userData;
+  const second = tether.group.children[1].userData;
+  assert.equal(first.scan.progress, 0);
+  tether.update(.1, .1);
+  assert.ok(first.scan.progress > second.scan.progress && second.scan.progress > 0);
+  assert.ok(first.scan.group.visible);
+  tether.update(.5, .5);
+  assert.equal(first.scan.progress, 1);
+  tether.release(); tether.tickRelease(.31);
+  assert.equal(tether.finished, true);
+  tether.dispose();
+  const echo = buildRitualEcho(scene, { tier: 'master', at: [{x:0,y:0,z:0}, {x:2,y:0,z:0}] });
+  const a = echo.group.children[0].userData.scan;
+  const b = echo.group.children[1].userData.scan;
+  echo.update(.1);
+  assert.ok(a.progress > b.progress && b.progress > 0);
+  echo.update(.5);
+  assert.equal(a.progress, 1);
+  echo.dispose();
+  assert.equal(scene.children.length, 0);
+});
 
 test('each sigil is the hero circle itself, smaller', () => {
   const { api, sides } = rig();

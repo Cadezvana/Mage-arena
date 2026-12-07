@@ -8,6 +8,7 @@ import { advanceGuided, projectileRange } from './homing.js';
  */
 import * as THREE from 'three';
 import { buildField, buildManaZone } from './fieldfx.js';
+import { createCircleScan } from './circle-scan.js';
 import { ELEMENT_INFO } from './magic.js';
 import { blockedAtHeight, activeWalls } from './cover.js';
 import { CONSTRUCTS } from './constructs.js';
@@ -1940,6 +1941,10 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
       ring.material.side = THREE.DoubleSide;
       group.add(ring);
     }
+    const rings = [...group.children];
+    const scan = createCircleScan(rings.map((ring) => ring.material), 0.48);
+    scan.group.position.z = 0.005;
+    group.add(scan.group);
     group.position.copy(position);
     group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), direction.clone().normalize());
     scene.add(group);
@@ -1947,8 +1952,11 @@ export function createSpellSystem(scene, { getTargets, getPlayer, onHeal, getPla
       kind: 'cast-circle', object: group, t: 0,
       update(dt) {
         this.t += dt;
-        group.rotateZ(dt * 2);
-        for (const ring of group.children) ring.material.opacity = 0.8 * Math.max(0, 1 - this.t / 0.4);
+        const progress = Math.min(1, this.t / 0.26);
+        const fade = Math.max(0, 1 - this.t / 0.4);
+        scan.set(progress, fade, color);
+        if (progress >= 1) group.rotateZ(dt * 2);
+        for (const ring of rings) ring.material.opacity = 0.8 * fade;
         return this.t >= 0.4;
       },
       dispose() {
